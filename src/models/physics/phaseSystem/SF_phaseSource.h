@@ -2,6 +2,9 @@
 
 /// @file SF_phaseSource.h
 /// @brief 与方程装配解耦的 Eulerian 相源项接口和注册表。
+///
+/// @par 接口约定
+/// 使用当前相状态和模型设置提供所需的物性或源项。每相数据、混合量与共享压力量具有不同归属；上层按方程请求相应结果。
 
 #include "SF_phaseSystem.h"
 

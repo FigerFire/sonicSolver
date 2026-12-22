@@ -62,6 +62,8 @@ public:
                            int mpiRank);
 
     /// @brief 重建当前rank全部本地patch的IBM ghost状态。
+    /// @param[in] dt 当前物理步的时间增量。
+    /// @param[in] time 当前边界求值的物理时间。
     /// @param mesh 复合网格。
     /// @param localPatchIds 当前rank实际推进的patch编号。
     void applyLocalPatches(MultiBlockMesh& mesh,

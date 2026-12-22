@@ -1,5 +1,5 @@
 /// @file SF_phaseField.cpp
-/// @brief 相变模型、饱和性质与守恒传递实现。
+/// @brief 由迁移率、界面面积密度与相状态计算相场模型的相变贡献。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

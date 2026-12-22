@@ -1,0 +1,5 @@
+# sphereDuct model module.
+SonicFile:
+  object: models
+  type: sphereDuct
+file: mesh/geometry/sphereDuct.stl

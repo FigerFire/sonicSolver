@@ -1,5 +1,5 @@
 /// @file SF_multiphase.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 向宿主提供多相状态、物性、边界及方程源项。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -299,7 +299,7 @@ void MultiPhaseModel::initializeAlpha(const Field& field) {
         field, alpha_, config_.alpha.initialConditions);
     FDM::Scalar::applyBoundaryConditions(
         field, alpha_, config_.alpha.boundaryConditions,
-        scalarILWEnabled_, scalarILWAccuracyOrder_);
+        scalarReconstruction_);
     FDM::Scalar::applyBounds(field, alpha_, alphaBounds(config_));
     phaseMass_.setupLike(field,
                          "phaseMass." + config_.alpha.phaseName,
@@ -364,7 +364,7 @@ void MultiPhaseModel::initializeTemperature(const Field& field) {
         field, temperature_, config_.temperature.initialConditions);
     FDM::Scalar::applyBoundaryConditions(
         field, temperature_, config_.temperature.boundaryConditions,
-        scalarILWEnabled_, scalarILWAccuracyOrder_);
+        scalarReconstruction_);
     FDM::Scalar::applyBounds(field, temperature_, temperatureBounds(config_));
     Math::forInterior(field, [&](int i, int j, int k) {
         if (field.CellFlag(i, j, k) != FLUID_CELL) return;
@@ -617,7 +617,7 @@ void MultiPhaseModel::applyAuxiliaryBoundaryConditions(const Field& field) {
         const auto transport = phaseMassTransportConfig(config_);
         FDM::Scalar::applyBoundaryConditions(
             field, phaseMass_, boundaries,
-            scalarILWEnabled_, scalarILWAccuracyOrder_);
+            scalarReconstruction_);
         FDM::Scalar::applyBounds(field, phaseMass_, transport.bounds);
         updateAlphaFromPhaseMass(field);
         return;

@@ -2,6 +2,9 @@
 
 /// @file SF_method.h
 /// @brief 统一 IBM 方法调度 facade 与约束生命周期适配。
+///
+/// @par 接口约定
+/// 约束计算与诊断记录有不同的生命周期。结果只描述该次调用，诊断输出不能替代真实状态更新。
 
 #include "SF_ibmConfig.h"
 #include "SF_immersedConstraint.h"

@@ -1,5 +1,5 @@
 /// @file SF_parallelCoordinator.cpp
-/// @brief halo、GlobalDof 汇总与并行协调基础设施实现。
+/// @brief 根据字段的版本和交换语义调度复制、归约及共享面装配。
 
 #include "SF_parallelCoordinator.h"
 

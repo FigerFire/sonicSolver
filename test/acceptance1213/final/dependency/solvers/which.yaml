@@ -1,0 +1,24 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "which"
+  },
+  "bindings": [
+    {
+      "equation": "spreadDye",
+      "method": "ScalarDiffusionCentral2"
+    },
+    {
+      "equation": "spreadSalt",
+      "method": "ScalarDiffusionCentral2"
+    },
+    {
+      "equation": "evalB",
+      "method": "LocalAffine"
+    },
+    {
+      "equation": "evalA",
+      "method": "LocalAffine"
+    }
+  ]
+}

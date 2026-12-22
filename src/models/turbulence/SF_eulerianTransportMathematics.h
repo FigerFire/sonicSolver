@@ -1,17 +1,13 @@
 #pragma once
 /// @file SF_eulerianTransportMathematics.h
 /// @brief 相质量加权湍流 WHAT；对应既有 Eulerian 半隐式输运及模型闭合。
+///
+/// @par 接口约定
+/// 区分输运的未知量、模型闭合出的涡黏度和向已有方程提供的系数。模型选中一种闭合关系以后，仍需相应的状态和执行位置。
 #include "SF_transportMathematics.h"
 #include <stdexcept>
 
 namespace SF::Turbulence {
-inline System::Equation eulerianClosureMathematics(const std::string& model,
-        const std::string& phase) {
-    using E=System::FormulaExpr;
-    return {"mu_t."+phase,mathematicalSymbol("mu_t."+phase),
-        mathematicalSymbol(model+".eddyDynamicViscosity."+phase),
-        {System::OriginKind::Model,model}};
-}
 inline System::Equation eulerianTransportMathematics(const std::string& second,
         const std::string& phase,const std::string& variable) {
     using E=System::FormulaExpr;

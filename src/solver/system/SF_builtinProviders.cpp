@@ -1,9 +1,14 @@
+/// @file
+/// @brief 将已选内置数值能力绑定到方程数学并核对守恒阶段的覆盖。
+
+#include "SF_pressureWhat.h"
+#include "solver/algorithm/SF_faceBinding.h"
 #include "core/interfaces/SF_transportModel.h"
 #include "SF_fusedSpatial.h"
 #include "models/turbulence/SF_transportMathematics.h"
 /// Selected numerical implementations compile mathematics; HOW owns the process.
 #include "SF_methodObjects.h"
-#include "SF_immersedMethods.h"
+
 #include "SF_levelSetMethods.h"
 #include "SF_multiphaseMethods.h"
 #include "SF_eulerianCoupling.h"
@@ -56,126 +61,6 @@ SolvePlanNode methodLeaf(PlanNodeKind kind,std::string id,
     return leaf;
 }
 
-SolvePlanNode explicitFragment(const CompiledEquationCall& body,
-                               const CompiledTimeRecipe& recipe,
-                               const std::vector<CompiledMathRef>& calls,
-                               const std::vector<TemporalParticipant>& participants,
-                               const std::vector<SolvePlanNode>& prefix) {
-    if (!body.temporalResidual || calls.empty()
-        || body.backendOperation.empty())
-        throw std::runtime_error("TemporalMethod requires a compiled residual body and backend.");
-    SolvePlanNode root;
-    root.kind=PlanNodeKind::Sequence;
-    root.id="Explicit.step";
-    root.name="explicit time step";
-    if (!participants.empty()) {
-        const auto leaf=[&](const std::string& op,const std::string& owner,
-                const TemporalParticipant* participant=nullptr) {
-            auto node=methodLeaf(PlanNodeKind::Update,op,op,op,owner);
-            if (participant) {node.occurrence=participant->identity;node.equationCalls=participant->calls;}
-            return node;
-        };
-        for (const auto& p:participants) for (const auto& op:p.preparation)
-            root.children.push_back(leaf(op,p.provider,&p));
-        root.children.push_back(leaf(TemporalOps::Dt,TemporalOps::Provider));
-        root.children.insert(root.children.end(),prefix.begin(),prefix.end());
-        for (const auto& p:participants) root.children.push_back(leaf(p.snapshot,p.provider,&p));
-        auto stages=methodLeaf(PlanNodeKind::StageLoop,"Explicit.stages","synchronous explicit stages",{});
-        stages.repetitions=recipe.stageCount();
-        stages.children.push_back(leaf(TemporalOps::Open,TemporalOps::Provider));
-        for (const auto& p:participants) stages.children.push_back(leaf(p.prepareStage,p.provider,&p));
-        stages.children.push_back(leaf(TemporalOps::Ready,TemporalOps::Provider));
-        for(const auto& p:participants)if(!p.coefficientPrepare.empty())stages.children.push_back(leaf(p.coefficientPrepare,p.provider,&p));
-        for (const auto& p:participants) stages.children.push_back(leaf(p.rhs,p.provider,&p));
-        stages.children.push_back(leaf(TemporalOps::RhsReady,TemporalOps::Provider));
-        for (const auto& p:participants) stages.children.push_back(leaf(p.advance,p.provider,&p));
-        stages.children.push_back(leaf(TemporalOps::Close,TemporalOps::Provider));
-        root.children.push_back(std::move(stages));return root;
-    }
-    for (const auto& operation:body.temporalPreparation)
-        root.children.push_back(methodLeaf(PlanNodeKind::Update,
-            "Explicit.prepare","prepare physical step",operation,body.backendProvider));
-    if (body.temporalStepSize.empty() || body.temporalSnapshot.empty())
-        throw std::runtime_error("Temporal provider must declare step-size and snapshot operations.");
-    root.children.push_back(methodLeaf(PlanNodeKind::Update,
-        "Explicit.dt","compute time step",body.temporalStepSize,body.backendProvider));
-    root.children.insert(root.children.end(),prefix.begin(),prefix.end());
-    root.children.push_back(methodLeaf(PlanNodeKind::Update,
-        "Explicit.begin","begin explicit step",body.temporalSnapshot,body.backendProvider));
-    auto stages=methodLeaf(PlanNodeKind::StageLoop,"Explicit.stages",
-        std::string(FDM::toString(recipe.id()))+" fused explicit stages",{});
-    stages.repetitions=recipe.stageCount();
-    auto stage=methodLeaf(PlanNodeKind::Update,"Explicit.stage.execute",
-        "execute explicit stage",body.backendOperation,body.backendProvider);
-    stage.equationCalls=calls;
-    stages.children.push_back(std::move(stage));
-    root.children.push_back(std::move(stages));
-    return root;
-}
-
-class ForwardEulerMethod final : public ITemporalMethod {
-public:
-    FDM::TimeRecipeId id() const override { return FDM::TimeRecipeId::ForwardEuler; }
-    CompiledTimeRecipe compile(FDM::TimeRecipe selected) const override {
-        return CompiledTimeRecipe::fromMethod(selected,{{{0.0,0.0,1.0}}},1,
-            ExplicitStageBackend::ForwardEuler);
-    }
-    SolvePlanNode compileFragment(const CompiledTimeRecipe& compiled,
-                                  const CompiledEquationCall& body,
-                                  const std::vector<CompiledMathRef>& calls,
-                                  const std::vector<TemporalParticipant>& participants,
-                                  const std::vector<SolvePlanNode>& prefix) const override {
-        return explicitFragment(body,compiled,calls,participants,prefix);
-    }
-};
-
-class PartitionedFixedEulerMethod final : public ITemporalMethod {
-public:
-    FDM::TimeRecipeId id() const override{return FDM::TimeRecipeId::PartitionedFixedEuler;}
-    CompiledTimeRecipe compile(FDM::TimeRecipe selected) const override {
-        return CompiledTimeRecipe::fromMethod(selected,{{{1.0,0.0,1.0}}},1,ExplicitStageBackend::ForwardEuler);
-    }
-    SolvePlanNode compileFragment(const CompiledTimeRecipe&,const CompiledEquationCall&,
-            const std::vector<CompiledMathRef>&,const std::vector<TemporalParticipant>&,const std::vector<SolvePlanNode>&) const override {
-        throw std::runtime_error("partitionedFixedEuler has no RK Stage treatment; declare fixed-time Step calls and HOW loops");
-    }
-};
-
-class SSPRK3Method final : public ITemporalMethod {
-public:
-    FDM::TimeRecipeId id() const override { return FDM::TimeRecipeId::SSPRK3; }
-    CompiledTimeRecipe compile(FDM::TimeRecipe selected) const override {
-        return CompiledTimeRecipe::fromMethod(selected,
-            {{{0.0,0.0,1.0},{1.0,0.75,0.25},{0.5,1.0/3.0,2.0/3.0}}},3,
-            ExplicitStageBackend::SSPRK3);
-    }
-    SolvePlanNode compileFragment(const CompiledTimeRecipe& compiled,
-                                  const CompiledEquationCall& body,
-                                  const std::vector<CompiledMathRef>& calls,
-                                  const std::vector<TemporalParticipant>& participants,
-                                  const std::vector<SolvePlanNode>& prefix) const override {
-        return explicitFragment(body,compiled,calls,participants,prefix);
-    }
-};
-
-class ClassicalRK4Method final : public ITemporalMethod {
-public:
-    FDM::TimeRecipeId id() const override { return FDM::TimeRecipeId::ClassicalRK4; }
-    CompiledTimeRecipe compile(FDM::TimeRecipe selected) const override {
-        return CompiledTimeRecipe::fromMethod(selected,
-            {{{0.0,0.0,0.5},{0.5,0.0,0.5},{0.5,0.0,1.0},{1.0,0.0,0.0}}},
-            4,ExplicitStageBackend::ClassicalRK4,
-            {{1.0,2.0,2.0,1.0}},6.0);
-    }
-    SolvePlanNode compileFragment(const CompiledTimeRecipe& compiled,
-                                  const CompiledEquationCall& body,
-                                  const std::vector<CompiledMathRef>& calls,
-                                  const std::vector<TemporalParticipant>& participants,
-                                  const std::vector<SolvePlanNode>& prefix) const override {
-        return explicitFragment(body,compiled,calls,participants,prefix);
-    }
-};
-
 bool containsDdt(const FormulaExpr& expression, std::string_view target) {
     if (expression.kind()==FormulaExpr::Kind::Operator
         && expression.operation()==Math::Op::Ddt && expression.arguments().size()==1
@@ -183,11 +68,6 @@ bool containsDdt(const FormulaExpr& expression, std::string_view target) {
         && expression.arguments().front().name()==target) return true;
     return std::any_of(expression.arguments().begin(),expression.arguments().end(),
         [&](const FormulaExpr& child) { return containsDdt(child,target); });
-}
-
-void collectSymbols(const FormulaExpr& expression,std::vector<std::string>& result) {
-    for(const auto& symbol:inspectFormula(expression).symbols)
-        if(std::find(result.begin(),result.end(),symbol)==result.end())result.push_back(symbol);
 }
 
 void requireOutput(const ExecutableEquationSystem&,const EquationCall& step) {
@@ -220,6 +100,7 @@ CompiledEquationCall compileConservativeResidual(const ExecutableEquationSystem&
         result.source=step;
         result.target=bindTarget(system,step);
         result.equationMethod="ConservativeResidual";
+        result.backendProvider="flow.conservative";
         result.physicalPublication={OpIds::FlowStepCommit,"flow.conservative"};
         result.temporalResidual=true;
         result.temporalPreparation={OpIds::FlowStepPrepare};
@@ -254,8 +135,6 @@ CompiledEquationCall compileConservativeResidual(const ExecutableEquationSystem&
         if (!containsDdt(formula.lhs,symbol))
             throw std::runtime_error("ConservativeResidual equation has no ddt(target).");
         result.calls.push_back({formula.id,symbol});
-        collectSymbols(formula.lhs,result.reads);
-        collectSymbols(formula.rhs,result.reads);
         const auto stageSources=[&](const auto& self,const FormulaExpr& expression)->void {
             if (expression.kind()==FormulaExpr::Kind::Operator && expression.operation()==Math::Op::Source && expression.arguments().size()==4
                 && expression.arguments()[0].kind()==FormulaExpr::Kind::Symbol
@@ -274,205 +153,101 @@ CompiledEquationCall compileConservativeResidual(const ExecutableEquationSystem&
         stageSources(stageSources,formula.rhs);
         bindSourceInputs(system,step,formula,result);
         return result;
-    }// Capability matcher for the frozen backend, not an alternate WHAT registry.
-Equation supportedRasMathematics(const std::string& second,
-                                            const std::string& target) {
-    using E=FormulaExpr;
-    const auto s=[](const std::string& name) { return Turbulence::mathematicalSymbol(name); };
-    const auto mul=[](E a,E b) { return E::multiply(std::move(a),std::move(b)); };
-    const auto div=[](E a,E b) { return E::divide(std::move(a),std::move(b)); };
-    if ((second!="epsilon" && second!="omega") || (target!="k" && target!=second))
-        throw std::runtime_error("Unsupported single-fluid RAS mathematical contract.");
-    const bool epsilon=second=="epsilon";
-    const std::string model=epsilon ? "kEpsilon" : "kOmegaSST";
-    const auto coefficient=[&](const std::string& name) { return s(model+"."+name); };
-    const auto production=coefficient("limitedProduction");
-    E source;
-    E diffusivity;
-    if (target=="k") {
-        const auto sink=epsilon ? s("epsilon")
-            : mul(coefficient("betaStar"),mul(s("k"),s("omega")));
-        source=E::subtract(div(production,s("rho")),sink);
-    } else if (epsilon) {
-        source=E::subtract(div(mul(coefficient("C1"),mul(s("epsilon"),production)),
-                                  coefficient("maxRhoK")),
-            div(mul(coefficient("C2"),mul(s("epsilon"),s("epsilon"))),coefficient("maxK")));
-    } else {
-        source=E::subtract(div(mul(coefficient("gamma"),production),coefficient("maxMuT")),
-            mul(coefficient("beta"),mul(s("omega"),s("omega"))));
     }
-    diffusivity=epsilon ? div(s("mu_t"),coefficient(target=="k" ? "sigmaK" : "sigmaEpsilon"))
-        : E::add(coefficient("laminarMu"),mul(coefficient(target=="k" ? "sigmaK" : "sigmaOmega"),s("mu_t")));
-    auto diffusion=E::op(Math::Op::Diffusion,{diffusivity,s(target)});
-    if (!epsilon && target=="omega")
-        diffusion=E::add(std::move(diffusion),coefficient("crossDiffusion"));
-    return {target,E::op(Math::Op::Ddt,{s(target)}),
-        E::add(std::move(source),div(std::move(diffusion),s("rho"))),
-        {OriginKind::Model,model}};
+
+CompiledEquationCall compileTurbulenceTransport(const ExecutableEquationSystem& system,
+                            const EquationCall& step,
+                            const NumericalBinding& binding) {
+    if (binding.inputs.size()!=2 || binding.inputs[0]!="k"
+        || (binding.inputs[1]!="omega" && binding.inputs[1]!="epsilon"))
+        throw std::runtime_error("TurbulenceTransport requires an explicit complete RAS pair.");
+    const auto& second=binding.inputs[1];
+    const auto model=second=="omega" ? "kOmegaSST" : "kEpsilon";
+    if (step.target.kind!=TargetKind::Physical || step.target.symbol!=step.equation
+        || (step.equation!="k" && step.equation!=second))
+        throw std::runtime_error("TurbulenceTransport requires each equation's own Physical target.");
+    for (const auto& name:binding.inputs) {
+        const auto& state=system.state.at(name);
+        if (state.role!=StateRole::Transported || state.storageBinding!=StorageBinding::ProviderDistributed
+            || state.storageKey!=name || state.components!=1)
+            throw std::runtime_error("TurbulenceTransport requires provider-owned transported STATE: "+name);
+        if (canonicalFormula(system.registry.at(name))
+            !=canonicalFormula(Turbulence::transportMathematics(second,name)))
+            throw std::runtime_error("Unsupported TurbulenceTransport mathematics for "+name
+                +"; the frozen kernel implements source/diffusion with no convection.");
+    }
+    const auto& closure=system.state.at("mu_t");
+    if (closure.role!=StateRole::Derived || closure.storageBinding!=StorageBinding::ProviderDistributed
+        || closure.storageKey!="mu_t")
+        throw std::runtime_error("TurbulenceTransport requires the provider-owned mu_t closure.");
+    CompiledEquationCall result;
+    result.physicalResources.push_back({step.occurrence,"model.turbulence",typeid(FDM::ITransportModel),true});
+    result.source=step;result.target=bindTarget(system,step);
+    result.equationMethod=binding.method;
+    result.backendProvider="flow.turbulence";
+    result.modelPublishesFields=true;
+    result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::SSPRK3,FDM::TimeRecipeId::ClassicalRK4};
+    result.backendOperation=OpIds::TurbulenceAdvance;
+    result.calls={{step.equation,step.target.symbol}};
+    result.writes={step.target.symbol,"mu_t"};
+    result.stateUses={{"rho"},{"U"},{"k"},{second}};
+    result.coefficientProvides={"turbulence.mu_t.step"};result.coefficientStates={"mu_t"};
+    result.coefficientVersion=StateVersion::Frozen;
+    result.stateEffects={{"k",false,true},{second,false,true},{"mu_t",true,true},{"turbulence.mu_t.step",true,false}};
+    result.capabilityRequirements={{"velocity.immersed","turbulence.boundary.immersed",
+        "requires matching immersed mean-flow wall, wall distance, turbulence boundary and velocity time-level treatment",
+        "momentum","rhoU","immersed.ghost"}};
+    if (second=="omega" && system.immersed
+        && system.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip) {
+        if (!system.state.contains("immersed.wallDistance")
+            || !producedBy(system.state.at("immersed.wallDistance"),"geometry.immersedWallDistance"))
+            throw std::runtime_error("SST immersed wall requires the original geometry wall-distance view.");
+        result.stateUses.push_back({"immersed.wallDistance"});
+        result.boundCapabilities={{"turbulence.boundary.immersed","momentum","rhoU","immersed.ghost"}};
+        result.capabilityRequirements.push_back({{},"meanflow.boundary.immersed.viscous",
+            "SST wall closure must bind the same stationary no-slip mean-flow wall",
+            "momentum","rhoU","immersed.ghost"});
+    }
+    result.fusionKey=binding.method+"/"+model;
+    result.fusionMembers={{"k","k"},{second,second}};
+    result.temporalMethod="physical-step explicit in-place update";
+    result.requirements={"single-fluid serial single patch","complete adjacent RAS pair",
+        "boundary -> WriteOwned -> ReadHalo -> correction -> boundary -> WriteOwned -> ReadHalo"};
+    if (second=="omega" && system.immersed
+        && system.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip)
+        result.requirements.push_back("SST consumes boundary-ready step-entry velocity; mu_t frozen for this physical step");
+    result.operations.push_back({OpIds::TurbulenceAdvance,"advance frozen RAS pair once",
+        OperationStage::Prepare,{OperationCapability::SingleFluidTurbulenceTransport},
+        {OriginKind::Generated,binding.method}});
+    return result;
 }
 
-class TurbulenceTransportMethod final : public IProvider {
-public:
-    std::string_view id() const override { return "TurbulenceTransport"; }
-    std::string_view runtimeProvider() const override { return "flow.turbulence"; }
-    CompiledEquationCall compile(const ExecutableEquationSystem& system,
-                                const EquationCall& step,
-                                const NumericalBinding& binding) const override {
-        if (binding.inputs.size()!=2 || binding.inputs[0]!="k"
-            || (binding.inputs[1]!="omega" && binding.inputs[1]!="epsilon"))
-            throw std::runtime_error("TurbulenceTransport requires an explicit complete RAS pair.");
-        const auto& second=binding.inputs[1];
-        const auto model=second=="omega" ? "kOmegaSST" : "kEpsilon";
-        if (step.target.kind!=TargetKind::Physical || step.target.symbol!=step.equation
-            || (step.equation!="k" && step.equation!=second))
-            throw std::runtime_error("TurbulenceTransport requires each equation's own Physical target.");
-        for (const auto& name:binding.inputs) {
-            const auto& state=system.state.at(name);
-            if (state.role!=StateRole::Transported || state.storageBinding!=StorageBinding::ProviderDistributed
-                || state.storageKey!=name || state.components!=1)
-                throw std::runtime_error("TurbulenceTransport requires provider-owned transported STATE: "+name);
-            if (canonicalFormula(system.registry.at(name))
-                !=canonicalFormula(supportedRasMathematics(second,name)))
-                throw std::runtime_error("Unsupported TurbulenceTransport mathematics for "+name
-                    +"; the frozen kernel implements source/diffusion with no convection.");
-        }
-        const auto& closure=system.state.at("mu_t");
-        if (closure.role!=StateRole::Derived || closure.storageBinding!=StorageBinding::ProviderDistributed
-            || closure.storageKey!="mu_t")
-            throw std::runtime_error("TurbulenceTransport requires the provider-owned mu_t closure.");
-        CompiledEquationCall result;
-        result.physicalResources.push_back({step.occurrence,"model.turbulence",typeid(FDM::ITransportModel),true});
-        result.source=step;result.target=bindTarget(system,step);
-        result.equationMethod=std::string(id());
-        result.backendOperation=OpIds::TurbulenceAdvance;
-        result.calls={{step.equation,step.target.symbol}};
-        result.writes={step.target.symbol,"mu_t"};
-        result.reads={"rho","U","k",second,"mu_t"};
-        result.stateUses={{"rho"},{"U"},{"k"},{second}};
-        result.coefficientProvides={"turbulence.mu_t.step"};result.coefficientStates={"mu_t"};
-        result.coefficientVersion=StateVersion::Frozen;
-        result.stateEffects={{"k",false,true},{second,false,true},{"mu_t",true,true},{"turbulence.mu_t.step",true,false}};
-        result.capabilityRequirements={{"velocity.immersed","turbulence.boundary.immersed",
-            "requires matching immersed mean-flow wall, wall distance, turbulence boundary and velocity time-level treatment",
-            "momentum","rhoU","immersed.ghost"}};
-        if (second=="omega" && system.immersed
-            && system.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic) {
-            if (!system.state.contains("immersed.wallDistance")
-                || !producedBy(system.state.at("immersed.wallDistance"),"geometry.immersedWallDistance"))
-                throw std::runtime_error("SST immersed wall requires the original geometry wall-distance view.");
-            result.stateUses.push_back({"immersed.wallDistance"});
-            result.boundCapabilities={{"turbulence.boundary.immersed","momentum","rhoU","immersed.ghost"}};
-            result.capabilityRequirements.push_back({{},"meanflow.boundary.immersed.viscous",
-                "SST wall closure must bind the same stationary no-slip mean-flow wall",
-                "momentum","rhoU","immersed.ghost"});
-        }
-        result.fusionKey=std::string(id())+"/"+model;
-        result.fusionMembers={{"k","k"},{second,second}};
-        result.temporalMethod="physical-step explicit in-place update";
-        result.requirements={"single-fluid serial single patch","complete adjacent RAS pair",
-            "boundary -> WriteOwned -> ReadHalo -> correction -> boundary -> WriteOwned -> ReadHalo"};
-        if (second=="omega" && system.immersed
-            && system.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic)
-            result.requirements.push_back("SST consumes boundary-ready step-entry velocity; mu_t frozen for this physical step");
-        result.operations.push_back({OpIds::TurbulenceAdvance,"advance frozen RAS pair once",
-            OperationStage::Prepare,{OperationCapability::SingleFluidTurbulenceTransport},
-            {OriginKind::Generated,std::string(id())}});
-        return result;
-    }
-};
-
 // Smagorinsky refresh is an algebraic closure, never a transported RAS pair.
-class TurbulenceClosureMethod final : public IProvider {
-public:
-    std::string_view id() const override { return "TurbulenceClosure"; }
-    std::string_view runtimeProvider() const override { return "flow.turbulence-closure"; }
-    CompiledEquationCall compile(const ExecutableEquationSystem& system,
-                                const EquationCall& step,const NumericalBinding&) const override {
-        const Equation expected{"mu_t",Turbulence::mathematicalSymbol("mu_t"),
-            Turbulence::mathematicalSymbol("Smagorinsky.eddyDynamicViscosity"),{}};
-        if (step.equation!="mu_t" || step.target.symbol!="mu_t" || step.target.kind!=TargetKind::Physical
-            || canonicalFormula(system.registry.at(step.equation))!=canonicalFormula(expected)
-            || system.state.at("mu_t").storageBinding!=StorageBinding::ProviderDistributed)
-            throw std::runtime_error("Unsupported TurbulenceClosure equation/state contract.");
-        CompiledEquationCall result;
-        result.physicalResources.push_back({step.occurrence,"model.turbulence",typeid(FDM::ITransportModel),true});
-        result.source=step;result.target=bindTarget(system,step);
-        result.equationMethod=std::string(id());
-        result.backendOperation=OpIds::TurbulenceClosureRefresh;
-        result.calls={{"mu_t","mu_t"}};result.writes={"mu_t"};result.reads={"rho","U"};
-        result.coefficientProvides={"turbulence.mu_t.step"};result.coefficientStates={"mu_t"};
-        result.coefficientVersion=StateVersion::Frozen;
-        result.stateUses={{"rho"},{"U"}};result.stateEffects={{"mu_t",true,true},{"turbulence.mu_t.step",true,false}};
-        result.capabilityRequirements={{"velocity.immersed","turbulence.boundary.immersed",
-            "immersed strain-rate and wall/boundary closure treatment are unavailable"}};
-        result.operations.push_back({OpIds::TurbulenceClosureRefresh,"refresh algebraic eddy viscosity",
-            OperationStage::Prepare,{OperationCapability::SingleFluidTurbulenceClosure},{}});
-        return result;
-    }
-};
-
-class DirectEvaluationMethod final : public IProvider {
-public:
-    std::string_view id() const override { return "DirectEvaluation"; }
-    CompiledEquationCall compile(const ExecutableEquationSystem& system,
-                                const EquationCall& step,
-                                const NumericalBinding&) const override {
-        requireOutput(system,step);
-        if (step.target.symbol.empty())
-            throw std::runtime_error("DirectEvaluation requires one primary Output symbol.");
-        const auto& formula=system.registry.at(step.equation);
-        const auto& symbol=step.target.symbol;
-        if (formula.lhs.kind()!=FormulaExpr::Kind::Symbol
-            || formula.lhs.name()!=symbol)
-            throw std::runtime_error("DirectEvaluation Equation '"+formula.id
-                +"' does not assign the declared primary Output '"+symbol+"'.");
-        CompiledEquationCall result;
-        result.source=step;
-        result.target=bindTarget(system,step);
-        result.equationMethod=std::string(id());
-        result.backendOperation="formula.direct.evaluate."+step.equation;
-        result.calls={{formula.id,symbol}};
-        result.writes={symbol};
-        if (!result.target.workspace.empty())
-            result.workspaceProvides={result.target.workspace};
-        collectSymbols(formula.rhs,result.reads);
-        return result;
-    }
-};
-
-class LinearEquationMethod final : public IProvider {
-public:
-    std::string_view id() const override { return "LinearEquation"; }
-    CompiledEquationCall compile(const ExecutableEquationSystem& system,
-                                const EquationCall& step,
-                                const NumericalBinding&) const override {
-        requireOutput(system,step);
-        if (step.target.symbol.empty())
-            throw std::runtime_error("LinearEquation requires one primary Output symbol.");
-        const auto& formula=system.registry.at(step.equation);
-        const auto& symbol=step.target.symbol;
-        if(inspectFormula(formula.lhs,symbol).targetDegree>1 || inspectFormula(formula.rhs,symbol).targetDegree>1)
-            throw std::runtime_error("Unsupported: LinearEquation has no nonlinear/Jacobian implementation for target "+symbol);
-        if (!dependsOn(formula.lhs,symbol)
-            && !dependsOn(formula.rhs,symbol))
-            throw std::runtime_error("LinearEquation Equation '"+formula.id
-                +"' does not contain its declared Output '"+symbol+"'.");
-        CompiledEquationCall result;
-        result.source=step;
-        result.target=bindTarget(system,step);
-        result.equationMethod=std::string(id());
-        result.backendOperation="formula.linear.solve."+step.equation;
-        result.calls={{formula.id,symbol}};
-        result.writes={symbol};
-        if (!result.target.workspace.empty())
-            result.workspaceProvides={result.target.workspace};
-        result.requirements={"linear assembly provider","GlobalDofSystem",
-                             "linear solver backend"};
-        collectSymbols(formula.lhs,result.reads);
-        collectSymbols(formula.rhs,result.reads);
-        return result;
-    }
-};
+CompiledEquationCall compileTurbulenceClosure(const ExecutableEquationSystem& system,
+                            const EquationCall& step,const NumericalBinding& binding) {
+    const auto expected=Turbulence::eddyViscosityRelation("Smagorinsky");
+    if (step.equation!="mu_t" || step.target.symbol!="mu_t" || step.target.kind!=TargetKind::Physical
+        || canonicalFormula(system.registry.at(step.equation))!=canonicalFormula(expected)
+        || system.state.at("mu_t").storageBinding!=StorageBinding::ProviderDistributed)
+        throw std::runtime_error("Unsupported TurbulenceClosure equation/state contract.");
+    CompiledEquationCall result;
+    result.physicalResources.push_back({step.occurrence,"model.turbulence",typeid(FDM::ITransportModel),true});
+    result.source=step;result.target=bindTarget(system,step);
+    result.equationMethod=binding.method;
+    result.backendProvider="flow.turbulence-closure";
+    result.modelPublishesFields=true;
+    result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::SSPRK3,FDM::TimeRecipeId::ClassicalRK4};
+    result.backendOperation=OpIds::TurbulenceClosureRefresh;
+    result.calls={{"mu_t","mu_t"}};result.writes={"mu_t"};
+    result.coefficientProvides={"turbulence.mu_t.step"};result.coefficientStates={"mu_t"};
+    result.coefficientVersion=StateVersion::Frozen;
+    result.stateUses={{"rho"},{"U"}};result.stateEffects={{"mu_t",true,true},{"turbulence.mu_t.step",true,false}};
+    result.capabilityRequirements={{"velocity.immersed","turbulence.boundary.immersed",
+        "immersed strain-rate and wall/boundary closure treatment are unavailable"}};
+    result.operations.push_back({OpIds::TurbulenceClosureRefresh,"refresh algebraic eddy viscosity",
+        OperationStage::Prepare,{OperationCapability::SingleFluidTurbulenceClosure},{}});
+    return result;
+}
 
 /// Pressure methods compile only the local numerical topology. The existing
 /// PressureOperators callbacks retain gauge, boundary and canonical-face math.
@@ -607,40 +382,6 @@ void pressureLifecycleContract(CompiledEquationCall& call,bool conservative) {
     }
 }
 
-// The correction kernels still implement these finite structures, not a
-// general AST evaluator. Reject every extra term until its kernel is replaced.
-void requirePressureRelation(const Equation& equation,std::string_view method) {
-    using K=FormulaExpr::Kind;
-    const auto shape=[&](const auto& self,const FormulaExpr& e)->std::string {
-        if(e.kind()==K::Symbol)return e.name();
-        if(e.kind()==K::Operator && e.operation()==Math::Op::Extension
-            && e.extensionRule()!=PressureMathematics::op(e.name(),e.arguments()).extensionRule())
-            throw std::runtime_error("Pressure kernel requires its declared extension semantics: "+e.name());
-        std::string name;
-        switch(e.kind()) {
-        case K::Add:name="add";break;case K::Subtract:name="sub";break;
-        case K::Multiply:name="mul";break;case K::Divide:name="divide";break;
-        case K::Negate:name="neg";break;case K::Operator:name=e.name();break;
-        default:return "literal";
-        }
-        name+="(";bool first=true;
-        for(const auto& a:e.arguments()) {if(!first)name+=",";first=false;name+=self(self,a);}
-        return name+")";
-    };
-    std::string_view expected;
-    if(method=="RhieChow")expected="phi=surfaceFlux(U)";
-    else if(method=="PressureCorrection")expected="neg(div(mul(faceResponse,grad(deltaP))))=neg(faceVolumeDivergence(correctedFlux))";
-    else if(method=="PressureUpdate")expected="p=add(p,deltaP)";
-    else if(method=="VelocityCorrection")expected="U=sub(U,mul(rAU,grad(deltaP)))";
-    else if(method=="FluxCorrection")expected="phi=sub(phi,pressureFlux(faceResponse,deltaP))";
-    else if(method=="FixedTimeRelaxation")expected="iterate=relax(iterate,laggedIterate)";
-    else if(method=="FluxConsistency")expected="phi=consistentFlux(U,p)";
-    else if(method=="ResidualConvergence")expected="converged=residualConvergence(iterate,laggedIterate)";
-    else return;
-    if(shape(shape,equation.lhs)+"="+shape(shape,equation.rhs)!=expected)
-        throw std::runtime_error("Unsupported fixed pressure relation: equation="+equation.id+" method="+std::string(method)+"; kernel cannot consume the changed AST");
-}
-
 void lowerRhieChow(const ExecutableEquationSystem& system,CompiledEquationCall& call,
         const FDM::NumericalRecipeSet&,const TermProviderCatalog&,
         const std::vector<FormulaOperatorBinding>& bindings,CompiledNumericalSystem& result) {
@@ -667,12 +408,12 @@ void lowerFusedEquation(const ExecutableEquationSystem& system,CompiledEquationC
 class PressureMethod final {
 public:
     enum class OutputContract { Assignment, Relation };
-    PressureMethod(std::string_view method,std::string_view output,
+    PressureMethod(std::string_view method,std::string_view relation,std::string_view output,
                    OutputContract contract,std::vector<SolvePlanNode> leaves,
                    std::vector<std::string> needs,
                    std::vector<std::string> provides,
                    std::vector<std::string> requirements)
-        : id_(method),output_(output),contract_(contract),leaves_(std::move(leaves)),
+        : id_(method),relation_(relation),output_(output),contract_(contract),leaves_(std::move(leaves)),
           needs_(std::move(needs)),provides_(std::move(provides)),
           requirements_(std::move(requirements)) {}
     std::string_view id() const { return id_; }
@@ -696,7 +437,7 @@ public:
             throw std::runtime_error("EquationMethod '"+std::string(id_)
                 +"' requires explicit Output '"+std::string(output_)+"'.");
         const auto& formula=system.registry.at(step.equation);
-        requirePressureRelation(formula,id_);
+        requirePressureRelation(formula,relation_);
         if(!binding.parameters.empty())throw std::runtime_error("Pressure method has no per-call scalar parameter implementation: "+step.occurrence);
         if (contract_==OutputContract::Relation) {
             if (!dependsOn(formula.lhs,output_)
@@ -715,7 +456,8 @@ public:
         result.equationMethod=std::string(id_);
         result.target=bindTarget(system,step,provides_.empty() ? "" : provides_.back());
         result.target.viewOwner=StateViewOwner::NumericalProvider;
-        result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::PartitionedFixedEuler};
+        result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::PartitionedFixedEuler,
+            FDM::TimeRecipeId::SSPRK3,FDM::TimeRecipeId::ClassicalRK4};
         result.calls={{formula.id,std::string(output_)}};
         result.writes={std::string(output_)};
         result.requirements=requirements_;
@@ -723,9 +465,6 @@ public:
         result.workspaceProvides=provides_;
         result.stepWorkspaces=provides_;
         result.sourceMathInputs=binding.inputs;
-        result.reads=binding.inputs;
-        collectSymbols(formula.lhs,result.reads);
-        collectSymbols(formula.rhs,result.reads);
         result.fragment.kind=PlanNodeKind::Sequence;
         result.fragment.id=std::string(id_)+".fragment";
         result.fragment.name=std::string(id_)+" numerical fragment";
@@ -736,6 +475,7 @@ public:
             result.operations=pressureOperations();
         }
         if(id_=="RhieChow") {
+            result.bindRuntime=SolverAlgorithm::bindFaceFlux;
             if(binding.response.empty())throw std::runtime_error("RhieChow needs explicit WHICH response occurrence: "+step.occurrence);
             result.operations.push_back({OpIds::FaceFluxPredict,"construct predicted volume face flux",OperationStage::FluxCorrect,
                 {OperationCapability::FluxCorrection},{OriginKind::Generated,"RhieChow"}});
@@ -751,10 +491,7 @@ public:
                 const auto velocity=std::find_if(step.inputs.begin(),step.inputs.end(),[](const auto& use){return use.symbol=="U";});
                 if(velocity!=step.inputs.end() && velocity->kind==TargetKind::Physical)result.stateUses.front().kind=TargetKind::Physical;
             }
-            if((!step.inputs.empty() && (step.inputs.size()!=result.stateUses.size()
-                || !std::equal(step.inputs.begin(),step.inputs.end(),result.stateUses.begin(),[](const auto& a,const auto& b){
-                    return a.symbol==b.symbol && a.version==b.version && a.kind==b.kind && a.halo==b.halo && a.snapshot==b.snapshot && a.perIteration==b.perIteration;
-                }))))
+            if(!step.inputs.empty() && step.inputs.size()!=result.stateUses.size())
                 throw std::runtime_error("RhieChow requires published Working U/current p and frozen momentum response; no alternate version or inner-stencil override is implemented: "+step.occurrence);
             result.target.workspace="predictedFaceFlux";
             result.target.workspaceLocation=VariableLocation::EulerianFace;
@@ -765,23 +502,23 @@ public:
             result.faceFlux->numericalInputs.front()=targetText({"U",result.stateUses.front().kind});
             result.spatialTerms=true;
             result.lowerSpatial=lowerRhieChow;
-            for(const auto& selected:binding.operators)
-                if(selected.provider!="RhieChow")throw std::runtime_error("surfaceFlux occurrence="+selected.occurrence+" has no implementation "+selected.provider+" in selected RhieChow method");
             Math::requireCompatible(system.state.at("U").signature,PressureMathematics::signature("U"),"RhieChow velocity");
             Math::requireCompatible(system.state.at("p").signature,PressureMathematics::signature("p"),"RhieChow pressure");
             result.operatorBindings={"RhieChow"};
         }
-        result.fragment.children=leaves_;
-        for(auto& leaf:result.fragment.children)leaf.provider=operationProvider(leaf.operation);
-        result.fragment.children.back().equationCalls=result.calls;
         if(id_=="PressureUpdate") {
-            result.backendOperation=result.fragment.children.back().operation;
+            // The single update is also the producer for pressure state-change samples.
+            result.backendOperation=OpIds::PressureUpdatePrepare;
             result.residualCapabilities={ResidualKind::StateChange};
+        } else {
+            result.fragment.children=leaves_;
+            for(auto& leaf:result.fragment.children)leaf.provider=operationProvider(leaf.operation);
+            result.fragment.children.back().equationCalls=result.calls;
         }
         return result;
     }
 private:
-    std::string_view id_;
+    std::string_view id_,relation_;
     std::string_view output_;
     OutputContract contract_;
     std::vector<SolvePlanNode> leaves_;
@@ -793,23 +530,25 @@ private:
 // The conservative predictor publishes the packed physical state in the
 // frozen algorithm. Its fusion contract explicitly includes mass and energy;
 // Working(p) and Correction(p) alias the Corrector's existing workspace.
-class ConservativePressureMethod final : public IProvider {
+class ConservativePressureMethod final {
 public:
-    SpatialLowering spatialLowering() const override { return lowerFusedEquation; }
     ConservativePressureMethod(std::string_view method,std::string_view equation,
             std::string_view output,TargetKind kind,std::vector<const char*> operations,
             std::vector<std::string> needs={},std::vector<std::string> provides={})
         : method_(method),equation_(equation),output_(output),kind_(kind),
           operations_(std::move(operations)),needs_(std::move(needs)),provides_(std::move(provides)) {}
-    std::string_view id() const override { return method_; }
-    std::string_view runtimeProvider() const override { return "flow.conservative"; }
+    std::string_view id() const { return method_; }
+    std::string_view runtimeProvider() const { return "flow.conservative"; }
     CompiledEquationCall compile(const ExecutableEquationSystem& system,
-            const EquationCall& call,const NumericalBinding& binding) const override {
+            const EquationCall& call,const NumericalBinding& binding) const {
         requireOutput(system,call);
         if (call.target.symbol!=output_ || call.target.kind!=kind_)
             throw std::runtime_error("Unsupported: provider "+std::string(method_)+" requires "
                 +std::string(equation_)+" -> "+std::string(output_)+" with its declared semantic target.");
         CompiledEquationCall result;
+        result.backendProvider=runtimeProvider();
+        result.lowerSpatial=lowerFusedEquation;
+        result.modelPublishesFields=true;
         result.source=call;result.equationMethod=method_;
         result.target=bindTarget(system,call,provides_.empty() ? "" : provides_.back());
         result.target.viewOwner=StateViewOwner::NumericalProvider;
@@ -831,18 +570,16 @@ public:
                 if (!containsDdt(input.lhs,math.target))
                     throw std::runtime_error("Conservative pressure predictor requires ddt("+math.target+").");
                 result.calls.push_back(math);result.writes.push_back(math.target);
-                collectSymbols(input.lhs,result.reads);collectSymbols(input.rhs,result.reads);
             }
             result.requirements={"five-component packed conservative state","EOS closure",
                 "boundary-ready state","single-stage fused conservative residual"};
         } else {
             if (!binding.inputs.empty()) throw std::runtime_error("Unexpected conservative pressure source-math inputs.");
-            const auto relations=conservativePressureRelations();
+            const auto& relations=conservativePressureRelations();
             const auto expected=std::find_if(relations.begin(),relations.end(),[&](const auto& value) { return value.id==equation_; });
             if (expected==relations.end() || canonicalFormula(formula)!=canonicalFormula(*expected))
                 throw std::runtime_error("Unsupported: selected conservative pressure provider cannot execute changed mathematics: "+call.equation);
             result.calls={{formula.id,std::string(output_)}};result.writes={std::string(output_)};
-            collectSymbols(formula.lhs,result.reads);collectSymbols(formula.rhs,result.reads);
             result.requirements={"bound conservative pressure relation","EOS closure","pressure gauge/reference"};
         }
         result.fragment.kind=PlanNodeKind::Sequence;
@@ -870,8 +607,8 @@ private:
 
 class PressureRelation final {
 public:
-    PressureRelation(std::string id,std::string operation)
-        : id_(std::move(id)),operation_(std::move(operation)) {}
+    PressureRelation(std::string id,std::string relation,std::string operation)
+        : id_(std::move(id)),relation_(std::move(relation)),operation_(std::move(operation)) {}
     std::string_view id() const { return id_; }
     std::string_view runtimeProvider() const { return "flow.pressure-operators"; }
     CompiledEquationCall compile(const ExecutableEquationSystem& system,
@@ -880,12 +617,13 @@ public:
         if(!binding.inputs.empty() || !binding.parameters.empty() || !binding.operators.empty())
             throw std::runtime_error("Fixed pressure relation has no auxiliary input/parameter/operator implementation: "+call.occurrence);
         const auto& equation=system.registry.at(call.equation);
-        requirePressureRelation(equation,id_);
+        requirePressureRelation(equation,relation_);
         CompiledEquationCall result;
         result.source=call; result.equationMethod=id_;result.backendProvider=runtimeProvider();
         result.target=bindTarget(system,call);
         result.target.viewOwner=StateViewOwner::NumericalProvider;
-        result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::PartitionedFixedEuler};
+        result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::PartitionedFixedEuler,
+            FDM::TimeRecipeId::SSPRK3,FDM::TimeRecipeId::ClassicalRK4};
         result.backendOperation=operation_;
         if(id_=="ResidualConvergence") {
             result.residualCapabilities={ResidualKind::DiscreteEquation};result.residualTarget="p";result.residualComponents=2;
@@ -900,12 +638,10 @@ public:
         result.calls.push_back({equation.id,call.target.symbol});
         result.writes.push_back(call.target.symbol);
         if (!result.target.workspace.empty()) result.workspaceProvides.push_back(result.target.workspace);
-        collectSymbols(equation.lhs,result.reads);
-        collectSymbols(equation.rhs,result.reads);
         return result;
     }
 private:
-    std::string id_,operation_;
+    std::string id_,relation_,operation_;
 };
 
 /// @brief 直接方法的选择同时确定本地编译和空间 lowering；无第二套身份匹配。
@@ -919,11 +655,9 @@ const DirectMethod* directMethod(std::string_view name) {
         {"LocalAffine",compileLocalAffine},
         {"SSTCentral2",compileSstClosure},
         {"CellExplicit",compileCellEquation,lowerCellEquation},
-        {"ConservativeResidual",[](const auto& system,const auto& call,const auto& binding) {
-            auto result=compileConservativeResidual(system,call,binding);
-            result.backendProvider="flow.conservative";
-            return result;
-        },lowerFusedEquation}
+        {"ConservativeResidual",compileConservativeResidual,lowerFusedEquation},
+        {"TurbulenceTransport",compileTurbulenceTransport},
+        {"TurbulenceClosure",compileTurbulenceClosure}
     };
     const auto selected=std::find_if(std::begin(methods),std::end(methods),[&](const auto& method){return method.name==name;});
     return selected==std::end(methods)?nullptr:selected;
@@ -931,19 +665,70 @@ const DirectMethod* directMethod(std::string_view name) {
 
 } // namespace
 
-TemporalMethodRegistry builtinTemporalMethods() {
-    static const ForwardEulerMethod euler;
-    static const PartitionedFixedEulerMethod fixed;
-    static const SSPRK3Method ssp;
-    static const ClassicalRK4Method rk4;
-    TemporalMethodRegistry result;
-    result.add(euler);result.add(fixed);
-    result.add(ssp);
-    result.add(rk4);
-    return result;
+SolvePlanNode compileTemporalFragment(const CompiledEquationCall& body,
+                               const CompiledTimeRecipe& recipe,
+                               const std::vector<CompiledMathRef>& calls,
+                               const std::vector<TemporalParticipant>& participants,
+                               const std::vector<SolvePlanNode>& prefix, const std::vector<SolvePlanNode>& evaluations) {
+    if(recipe.topology()!=FDM::TimeTopology::ExplicitStages)
+        throw std::runtime_error("partitionedFixedEuler has no RK Stage treatment; declare fixed-time Step calls and HOW loops");
+    if (!body.temporalResidual || calls.empty()
+        || body.backendOperation.empty())
+        throw std::runtime_error("Explicit stage plan requires a compiled residual body and backend.");
+    SolvePlanNode root;
+    root.kind=PlanNodeKind::Sequence;
+    root.id="Explicit.step";
+    root.name="explicit time step";
+    if (!participants.empty()) {
+        const auto leaf=[&](const std::string& op,const std::string& owner,
+                const TemporalParticipant* participant=nullptr) {
+            auto node=methodLeaf(PlanNodeKind::Update,op,op,op,owner);
+            if (participant) {node.occurrence=participant->identity;node.equationCalls=participant->calls;}
+            return node;
+        };
+        for (const auto& p:participants) for (const auto& op:p.preparation)
+            root.children.push_back(leaf(op,p.provider,&p));
+        root.children.push_back(leaf(TemporalOps::Dt,TemporalOps::Provider));
+        root.children.insert(root.children.end(),prefix.begin(),prefix.end());
+        for (const auto& p:participants) root.children.push_back(leaf(p.snapshot,p.provider,&p));
+        auto stages=methodLeaf(PlanNodeKind::StageLoop,"Explicit.stages","synchronous explicit stages",{});
+        stages.repetitions=recipe.stageCount();
+        stages.children.push_back(leaf(TemporalOps::Open,TemporalOps::Provider));
+        for (const auto& p:participants) stages.children.push_back(leaf(p.prepareStage,p.provider,&p));
+        stages.children.push_back(leaf(TemporalOps::Ready,TemporalOps::Provider));
+        for(const auto& p:participants)if(!p.coefficientPrepare.empty())stages.children.push_back(leaf(p.coefficientPrepare,p.provider,&p));
+        if (evaluations.empty()) {
+            for (const auto& p:participants) stages.children.push_back(leaf(p.rhs,p.provider,&p));
+        } else {
+            stages.children.insert(stages.children.end(),evaluations.begin(),evaluations.end());
+        }
+        stages.children.push_back(leaf(TemporalOps::RhsReady,TemporalOps::Provider));
+        for (const auto& p:participants) stages.children.push_back(leaf(p.advance,p.provider,&p));
+        stages.children.push_back(leaf(TemporalOps::Close,TemporalOps::Provider));
+        root.children.push_back(std::move(stages));return root;
+    }
+    for (const auto& operation:body.temporalPreparation)
+        root.children.push_back(methodLeaf(PlanNodeKind::Update,
+            "Explicit.prepare","prepare physical step",operation,body.backendProvider));
+    if (body.temporalStepSize.empty() || body.temporalSnapshot.empty())
+        throw std::runtime_error("Temporal provider must declare step-size and snapshot operations.");
+    root.children.push_back(methodLeaf(PlanNodeKind::Update,
+        "Explicit.dt","compute time step",body.temporalStepSize,body.backendProvider));
+    root.children.insert(root.children.end(),prefix.begin(),prefix.end());
+    root.children.push_back(methodLeaf(PlanNodeKind::Update,
+        "Explicit.begin","begin explicit step",body.temporalSnapshot,body.backendProvider));
+    auto stages=methodLeaf(PlanNodeKind::StageLoop,"Explicit.stages",
+        std::string(FDM::toString(recipe.id()))+" fused explicit stages",{});
+    stages.repetitions=recipe.stageCount();
+    auto stage=methodLeaf(PlanNodeKind::Update,"Explicit.stage.execute",
+        "execute explicit stage",body.backendOperation,body.backendProvider);
+    stage.equationCalls=calls;
+    stages.children.push_back(std::move(stage));
+    root.children.push_back(std::move(stages));
+    return root;
 }
 
-std::optional<CompiledEquationCall> compileDirectEquation(const ExecutableEquationSystem& system,
+CompiledEquationCall compileDirectEquation(const ExecutableEquationSystem& system,
         const EquationCall& call,const NumericalBinding& binding) {
     if(binding.method=="CellExplicitEuler")throw std::runtime_error("Retired method CellExplicitEuler; select CellExplicit and an explicit Step/Stage scope");
     if(const auto* method=directMethod(binding.method)) {
@@ -951,14 +736,14 @@ std::optional<CompiledEquationCall> compileDirectEquation(const ExecutableEquati
         result.lowerSpatial=method->lower;
         return result;
     }
-    if(auto ordinary=compileScalarEquation(system,call,binding))return ordinary;
-    static const PressureMethod prediction("RhieChow","phi",PressureMethod::OutputContract::Assignment,
+    if(auto ordinary=compileScalarEquation(system,call,binding))return std::move(*ordinary);
+    static const PressureMethod prediction("RhieChow","predictFlux","phi",PressureMethod::OutputContract::Assignment,
         {methodLeaf(PlanNodeKind::Update,"RhieChow.predict","predict oriented face volume flux",OpIds::FaceFluxPredict)},
         {"pressure.predictor","rAU"},{"predictedFaceFlux","faceResponse","correctedFlux"},
         {"surfaceFlux(U): oriented integral U dot n dS; SI m^3/s",
          "Working U, current p, frozen rAU, face geometry and original boundary closure",
          "canonical face COPY; requires unchanged ready momentum inputs in the same scope"});
-    static const PressureMethod correction("PressureCorrection","deltaP",
+    static const PressureMethod correction("PressureCorrection","pSimple","deltaP",
         PressureMethod::OutputContract::Relation,
         {methodLeaf(PlanNodeKind::Update,"PressureCorrection.boundary",
             "prepare pressure boundary state",OpIds::PressureBoundaryPrepare),
@@ -969,19 +754,18 @@ std::optional<CompiledEquationCall> compileDirectEquation(const ExecutableEquati
         {"faceResponse","correctedFlux"},{"pressureCorrection"},
         {"pressure boundary","pressure gauge/reference","GlobalDofSystem",
          "linear solver backend"});
-    static const PressureMethod pressureUpdate("PressureUpdate","p",
+    static const PressureMethod pressureUpdate("PressureUpdate","correctP","p",
         PressureMethod::OutputContract::Assignment,
-        {methodLeaf(PlanNodeKind::Correct,"PressureUpdate.prepare",
-            "prepare pressure update",OpIds::PressureUpdatePrepare)},
+        {},
         {"pressureCorrection"},{},
         {"pressure gauge/reference","pressure boundary"});
-    static const PressureMethod velocityCorrection("VelocityCorrection","U",
+    static const PressureMethod velocityCorrection("VelocityCorrection","correctU","U",
         PressureMethod::OutputContract::Assignment,
         {methodLeaf(PlanNodeKind::Correct,"VelocityCorrection.correct",
             "correct velocity",OpIds::VelocityCorrect)},
         {"pressureCorrection","rAU"},{},
         {"velocity boundary closure"});
-    static const PressureMethod fluxCorrection("FluxCorrection","phi",
+    static const PressureMethod fluxCorrection("FluxCorrection","correctFluxp","phi",
         PressureMethod::OutputContract::Assignment,
         {methodLeaf(PlanNodeKind::Correct,"FluxCorrection.correct",
             "correct face flux",OpIds::FluxCorrect),
@@ -990,14 +774,40 @@ std::optional<CompiledEquationCall> compileDirectEquation(const ExecutableEquati
         {"pressureCorrection","faceResponse"},{"pressureFaceFlux"},
         {"RhieChow pressureFlux provider","canonical face COPY",
          "continuity defect"});
-    static const PressureRelation relax("FixedTimeRelaxation",OpIds::PressureRelaxationApply);
-    static const PressureRelation restore("FluxConsistency",OpIds::PressureFluxConsistencyRestore);
-    static const PressureRelation convergence("ResidualConvergence",OpIds::PressureConvergenceEvaluate);
+    static const PressureRelation relax("FixedTimeRelaxation","relaxIterate",OpIds::PressureRelaxationApply);
+    static const PressureRelation restore("FluxConsistency","restoreFlux",OpIds::PressureFluxConsistencyRestore);
+    static const PressureRelation convergence("ResidualConvergence","checkConvergence",OpIds::PressureConvergenceEvaluate);
     for(const auto* method:{&prediction,&correction,&pressureUpdate,&velocityCorrection,&fluxCorrection})
         if(binding.method==method->id())return method->compile(system,call,binding);
     for(const auto* method:{&relax,&restore,&convergence})
         if(binding.method==method->id())return method->compile(system,call,binding);
-    return std::nullopt;
+    static const ConservativePressureMethod conservativeMomentum("ConservativePressureMomentum","momentum","rhoU",TargetKind::Physical,
+        {OpIds::MomentumAssemble,OpIds::MomentumSolve},{},{"conservativePredictor"});
+    static const ConservativePressureMethod conservativeCorrection("ConservativePressureCorrection","pSimple","deltaP",TargetKind::Correction,
+        {OpIds::PressureBoundaryPrepare,OpIds::PressureAssemble,OpIds::PressureSolve},{"conservativePredictor"},{"pressureCorrection"});
+    static const ConservativePressureMethod conservativeVelocity("ConservativeVelocityCorrection","correctU","rhoU",TargetKind::Physical,
+        {OpIds::VelocityCorrect},{"pressureCorrection"});
+    static const ConservativePressureMethod conservativeUpdate("ConservativePressureUpdate","correctP","p",TargetKind::Working,
+        {OpIds::PressureUpdatePrepare},{"pressureCorrection"},{"preparedPressure"});
+    static const ConservativePressureMethod conservativeFlux("ConservativeFluxCorrection","correctFluxp","fluxValidity",TargetKind::Workspace,
+        {OpIds::FluxCorrect},{"pressureCorrection"},{"derivedFluxValidity"});
+    static const ConservativePressureMethod conservativePublication("ConservativePressurePublication","publishPressure","rhoE",TargetKind::Physical,
+        {OpIds::PressureCorrectionCommit},{"preparedPressure","derivedFluxValidity"});
+    static const ConservativePressureMethod conservativeRelax("ConservativeFixedTimeRelaxation","relaxIterate","iterate",TargetKind::Workspace,
+        {OpIds::PressureRelaxationApply});
+    static const ConservativePressureMethod conservativeRestore("ConservativeFluxConsistency","restoreFlux","fluxValidity",TargetKind::Workspace,
+        {OpIds::PressureFluxConsistencyRestore},{},{"derivedFluxValidity"});
+    static const ConservativePressureMethod conservativeConvergence("ConservativeResidualConvergence","checkConvergence","converged",TargetKind::Workspace,
+        {OpIds::PressureConvergenceEvaluate});
+    for (const auto* provider:{&conservativeMomentum,&conservativeCorrection,&conservativeVelocity,
+            &conservativeUpdate,&conservativeFlux,&conservativePublication,&conservativeRelax,
+            &conservativeRestore,&conservativeConvergence})
+        if(binding.method==provider->id())return provider->compile(system,call,binding);
+    if(auto selected=compileLevelSetMethod(system,call,binding))return std::move(*selected);
+    if(auto selected=compileMultiphaseMethod(system,call,binding))return std::move(*selected);
+    if(auto selected=compileEulerianMethod(system,call,binding))return std::move(*selected);
+    throw std::runtime_error("No numerical implementation for selected method: "+binding.method);
+
 }
 
 std::string validateCompiledConservativeStage(const ExecutableEquationSystem& equations,
@@ -1015,7 +825,7 @@ std::string validateCompiledConservativeStage(const ExecutableEquationSystem& eq
         return "Fused explicit stage has no compiled EquationCalls.";
     const auto& compiled=plan.compiledProgram;
     if (!compiled.hasTemporalRoot)
-        return "Fused conservative backend requires a TemporalMethod fragment.";
+        return "Fused conservative backend requires an explicit stage plan.";
     std::vector<System::CompiledMathRef> calls;
     for (const auto& occurrence:compiled.steps) {
         if (!occurrence.temporalResidual || (!compiled.temporalParticipants.empty() && occurrence.backendProvider!="flow.conservative")) continue;
@@ -1043,16 +853,16 @@ void validateDirectProgram(const ExecutableEquationSystem& equations,const Compi
     validateScalarExecution(equations,numerics,plan);
     if(!std::isfinite(numerics.dt.maxDeltaT) || numerics.dt.maxDeltaT==std::numeric_limits<double>::max()) {
         for(const auto& term:numerics.operators)
-            if(!term.coefficientState.empty() && term.primitiveSpatial==&Discretization::CellEquation::stressArithmeticCentral2)
+            if(!term.coefficientState.empty() && term.viscousForm==FDM::ViscousForm::DeviatoricStress)
                 throw std::runtime_error("Variable stress needs explicit maxDeltaT before coefficient publication: "+term.callOccurrence+" / "+term.occurrence);
     }
     if(numerics.time.recipe.id()==FDM::TimeRecipeId::PartitionedFixedEuler)
-        for(const auto& call:plan.compiledProgram.steps)if(call.temporalResidual || call.stageLocal || call.legacyProvider)
-            throw std::runtime_error("partitionedFixedEuler has no Stage/legacy method treatment: "+call.source.occurrence);
+        for(const auto& call:plan.compiledProgram.steps)if(call.temporalResidual || call.stageLocal)
+            throw std::runtime_error("partitionedFixedEuler has no Stage treatment: "+call.source.occurrence);
     const bool cells=std::any_of(plan.compiledProgram.steps.begin(),plan.compiledProgram.steps.end(),[](const auto& call){return cellEquation(call)!=nullptr && !call.temporalResidual;});
     if(cells && !plan.compiledProgram.temporalParticipants.empty())throw std::runtime_error("Cell Step and recipe-stage integration require a common participant treatment; not implemented");
-    if(cells && numerics.time.recipe.id()!=FDM::TimeRecipeId::ForwardEuler && numerics.time.recipe.id()!=FDM::TimeRecipeId::PartitionedFixedEuler)
-        throw std::runtime_error("Cell Step requires forwardEuler or partitionedFixedEuler; SSPRK3/classicalRK4 require explicit Stage participation, not a Step response");
+    if(cells && !numerics.projectedStages() && numerics.time.recipe.id()!=FDM::TimeRecipeId::ForwardEuler && numerics.time.recipe.id()!=FDM::TimeRecipeId::PartitionedFixedEuler)
+        throw std::runtime_error("Cell Step requires forwardEuler or partitionedFixedEuler; SSPRK3/classicalRK4 require Stage participation or a compiled stage pressure projection");
     if(!cells && plan.compiledProgram.temporalParticipants.empty()
         && std::any_of(numerics.operators.begin(),numerics.operators.end(),[](const auto& term){return bool(term.fieldSource.bind);}))
         throw std::runtime_error("Field source has no selected numerical reader binding");
@@ -1062,7 +872,9 @@ void validateDirectProgram(const ExecutableEquationSystem& equations,const Compi
         const auto* response=at==plan.compiledProgram.steps.end()?nullptr:cellEquation(*at);
         if(!response || at->temporalResidual || at->target.symbol!=face.velocity || response->potential!=face.numericalInputs.at(1)
             || response->gradients.size()!=1 || !response->gradients.front().kernel || !(response->capacityValue>0))
-            throw std::runtime_error("RhieChow response="+face.response+" needs a Step Euler response, not an RK participant, with actual negative scalar-gradient/positive-capacity response");
+            throw std::runtime_error("RhieChow response="+face.response+" needs a prepared endpoint or projected stage response with a negative gradient and positive capacity");
+        if(std::find(at->stateUses.begin(),at->stateUses.end(),StateUse{response->potential})==at->stateUses.end())
+            throw std::runtime_error("RhieChow response="+face.response+" and face construction need the same Current Physical pressure read: "+response->potential);
         if(face.velocityView==TargetKind::Working && at->target.kind!=TargetKind::Working
             && std::none_of(at->viewOutputs.begin(),at->viewOutputs.end(),[](const auto& view){return view.kind==StateViewKind::Working;}))
             throw std::runtime_error("RhieChow needs the declared response Working output: "+face.response);
@@ -1126,45 +938,5 @@ void validateDirectProgram(const ExecutableEquationSystem& equations,const Compi
         }
     }
 }
-
-ProviderRegistry builtinProviders() {
-    static const DirectEvaluationMethod evaluation;
-    static const LinearEquationMethod linear;
-    static const ConservativePressureMethod conservativeMomentum("ConservativePressureMomentum","momentum","rhoU",TargetKind::Physical,
-        {OpIds::MomentumAssemble,OpIds::MomentumSolve},{},{"conservativePredictor"});
-    static const ConservativePressureMethod conservativeCorrection("ConservativePressureCorrection","pSimple","deltaP",TargetKind::Correction,
-        {OpIds::PressureBoundaryPrepare,OpIds::PressureAssemble,OpIds::PressureSolve},{"conservativePredictor"},{"pressureCorrection"});
-    static const ConservativePressureMethod conservativeVelocity("ConservativeVelocityCorrection","correctU","rhoU",TargetKind::Physical,
-        {OpIds::VelocityCorrect},{"pressureCorrection"});
-    static const ConservativePressureMethod conservativeUpdate("ConservativePressureUpdate","correctP","p",TargetKind::Working,
-        {OpIds::PressureUpdatePrepare},{"pressureCorrection"},{"preparedPressure"});
-    static const ConservativePressureMethod conservativeFlux("ConservativeFluxCorrection","correctFluxp","fluxValidity",TargetKind::Workspace,
-        {OpIds::FluxCorrect},{"pressureCorrection"},{"derivedFluxValidity"});
-    static const ConservativePressureMethod conservativePublication("ConservativePressurePublication","publishPressure","rhoE",TargetKind::Physical,
-        {OpIds::PressureCorrectionCommit},{"preparedPressure","derivedFluxValidity"});
-    static const ConservativePressureMethod conservativeRelax("ConservativeFixedTimeRelaxation","relaxIterate","iterate",TargetKind::Workspace,
-        {OpIds::PressureRelaxationApply});
-    static const ConservativePressureMethod conservativeRestore("ConservativeFluxConsistency","restoreFlux","fluxValidity",TargetKind::Workspace,
-        {OpIds::PressureFluxConsistencyRestore},{},{"derivedFluxValidity"});
-    static const ConservativePressureMethod conservativeConvergence("ConservativeResidualConvergence","checkConvergence","converged",TargetKind::Workspace,
-        {OpIds::PressureConvergenceEvaluate});
-    static const TurbulenceTransportMethod turbulence;
-    ProviderRegistry result;
-    result.add(linearBlockMethod());
-    addEulerianMethods(result);
-    addImmersedMethods(result);
-    addLevelSetMethods(result);
-    addMultiphaseMethods(result);
-    result.add(turbulence);
-    static const TurbulenceClosureMethod turbulenceClosure;
-    result.add(turbulenceClosure);
-    for (const auto* provider:{&conservativeMomentum,&conservativeCorrection,&conservativeVelocity,
-            &conservativeUpdate,&conservativeFlux,&conservativePublication,&conservativeRelax,
-            &conservativeRestore,&conservativeConvergence}) result.add(*provider);
-    result.add(evaluation);
-    result.add(linear);
-    return result;
-}
-
 
 } // namespace SF::System

@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将输运场边界、初始化和校正操作绑定到运行计划。
+
 #pragma once
 #include "core/interfaces/SF_solverStepper.h"
 #include "solver/run/SF_planExecutor.h"

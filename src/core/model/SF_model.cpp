@@ -1,3 +1,6 @@
+/// @file
+/// @brief 校验参数映射并按名称登记、查找带读取回调的字段视图。
+
 #include "core/model/SF_model.h"
 namespace SF::Model {
 void Schema::validate(const Parameters& value,const std::string& context) const {

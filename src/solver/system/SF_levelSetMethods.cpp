@@ -1,3 +1,6 @@
+/// @file
+/// @brief 直接编译水平集方程与相关数值操作的编译入口。
+
 #include "models/physics/interfaceModel/levelSet/SF_levelSetSystemContribution.h"
 #include "SF_levelSetMethods.h"
 #include "core/system/SF_operationIds.h"
@@ -8,28 +11,20 @@
 
 namespace SF::System {
 namespace {
-using E=FormulaExpr;
-Equation supportedMathematics(std::string_view method) {
-    if (method=="LevelSetAdvection") return {"",E::add(E::op(Math::Op::Ddt,{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")}),
-        Physics::InterfaceModels::LevelSetContribution::Mathematics::op("advect",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("U"),Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")})),E::constantValue(0.0)};
-    if (method=="LevelSetReference") return {"",Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi0"),Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")};
-    if (method=="LevelSetReinitialization") return {"",Physics::InterfaceModels::LevelSetContribution::Mathematics::op("ddtau",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")}),
-        E::negate(E::multiply(Physics::InterfaceModels::LevelSetContribution::Mathematics::op("smoothedSign",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi0")}),
-            E::subtract(Physics::InterfaceModels::LevelSetContribution::Mathematics::op("gradientNorm",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")}),E::constantValue(1.0))))};
-    return {"",Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfaceCurvature"),Physics::InterfaceModels::LevelSetContribution::Mathematics::op("meanCurvature",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")})};
-}
-class LevelSetMethod final : public IProvider {
+namespace MathDecl=Physics::InterfaceModels::LevelSetContribution::Mathematics;
+class LevelSetMethod final {
     std::string method_,target_,operation_;
+    Equation (*formula_)();
 public:
-    LevelSetMethod(const char* method,const char* target,const char* operation)
-        :method_(method),target_(target),operation_(operation) {}
-    std::string_view id() const override { return method_; }
-    std::string_view runtimeProvider() const override {
+    LevelSetMethod(const char* method,const char* target,const char* operation,Equation (*formula)())
+        :method_(method),target_(target),operation_(operation),formula_(formula) {}
+    std::string_view id() const { return method_; }
+    std::string_view runtimeProvider() const {
         return method_=="LevelSetAdvection" ? "flow.conservative" : "interface.level-set";
     }
     CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& call,
-            const NumericalBinding& binding) const override {
-        auto expected=supportedMathematics(method_);expected.id=call.equation;
+            const NumericalBinding& binding) const {
+        const auto expected=formula_();
         if (canonicalFormula(system.registry.at(call.equation))!=canonicalFormula(expected)
             || call.target.symbol!=target_ || call.target.kind!=(method_=="LevelSetReference" ? TargetKind::Workspace : TargetKind::Physical))
             throw std::runtime_error("Unsupported level-set mathematical/output contract: "+method_);
@@ -60,12 +55,16 @@ public:
         const auto& phi=system.state.at("phi");
         if (phi.components!=1 || phi.storageKey!="phi" || phi.storageBinding!=StorageBinding::NamedDistributed)
             throw std::runtime_error("Level-set requires the registered scalar phi authority.");
-        CompiledEquationCall result;result.source=call;result.equationMethod=method_;
+        CompiledEquationCall result;
+        result.backendProvider=runtimeProvider();
+        result.modelPublishesFields=true;
+        result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::SSPRK3,FDM::TimeRecipeId::ClassicalRK4};
+        result.source=call;result.equationMethod=method_;
         result.temporalPreparation={OpIds::FlowStepPrepare};
         result.temporalStepSize=OpIds::FlowDtCompute;
         result.temporalSnapshot=OpIds::FlowStepBegin;
         result.target.symbol=target_;result.target.kind=call.target.kind;
-        result.calls={{call.equation,target_}};result.writes={target_};result.reads={"phi"};
+        result.calls={{call.equation,target_}};result.writes={target_};
         result.stateUses={{"phi"}};
         if (method_=="LevelSetAdvection") {result.stateUses.push_back({"U"});result.stateEffects={{"phi",false,true}};}
         if (method_=="LevelSetReference") result.stateEffects={{"levelSet.phi0",true,false}};
@@ -79,27 +78,21 @@ public:
         if (method_=="LevelSetAdvection") {
             result.temporalResidual=true;result.publishesStageToPhysicalTarget=true;
             result.oldTimeWorkspace="explicit.scalar.phi.q0";
-            result.reads.push_back("U");
             const auto csf=binding.parameters.at("csf"),ghost=binding.parameters.at("ghostFluid");
             if ((csf!=0 && csf!=1) || (ghost!=0 && ghost!=1) || (csf && ghost))
                 throw std::runtime_error("Invalid frozen interface source/jump selection.");
             if (csf) {
                 if (binding.parameters.at("width")<=0) throw std::runtime_error("CSF requires positive interface thickness.");
-                auto force=E::multiply(E::multiply(E::constantValue(-binding.parameters.at("sigma"),Math::signature(0,{1,0,-2,0,0,0,0})),Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfaceCurvature")),
-                    E::multiply(Physics::InterfaceModels::LevelSetContribution::Mathematics::op("regularizedDelta",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi"),E::constantValue(binding.parameters.at("width"),Math::signature(0,{0,1,0,0,0,0,0}))}),Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfaceNormal")));
-                Equation momentum{"interfaceMomentumSource",Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfaceForce"),force};
-                Equation energy{"interfaceEnergySource",Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfacePower"),E::op(Math::Op::Dot,{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("U"),force})};
+                const auto [momentum,energy]=MathDecl::surfaceSources(binding.parameters.at("sigma"),binding.parameters.at("width"));
                 if (canonicalFormula(system.registry.at(momentum.id))!=canonicalFormula(momentum)
                     || canonicalFormula(system.registry.at(energy.id))!=canonicalFormula(energy))
                     throw std::runtime_error("Unsupported compiled CSF momentum/energy contribution.");
                 result.calls.push_back({momentum.id,"rhoU"});result.calls.push_back({energy.id,"rhoE"});
                 result.writes.push_back("rhoU");result.writes.push_back("rhoE");
-                result.reads.push_back("interfaceNormal");result.reads.push_back("interfaceCurvature");
                 result.operatorBindings.push_back("fused CSF residual source and U.dot(force) energy exchange");
             }
             if (ghost) {
-                Equation jump{"interfacePressureJump",Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("pLiquidMinusGas"),
-                    E::multiply(E::constantValue(-binding.parameters.at("sigma"),Math::signature(0,{1,0,-2,0,0,0,0})),Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfaceCurvature"))};
+                const auto jump=MathDecl::pressureJump(binding.parameters.at("sigma"));
                 if (canonicalFormula(system.registry.at(jump.id))!=canonicalFormula(jump))
                     throw std::runtime_error("Unsupported frozen ghost-fluid pressure-jump relation.");
                 result.requirements.push_back("declared jump query; a pressure operator must explicitly consume it");
@@ -114,13 +107,13 @@ public:
                 result.workspaceProvides={"levelSet.phi0"};
             }
             if (method_=="LevelSetReinitialization") {
-                result.workspaceRequires={"levelSet.phi0"};result.reads.push_back("phi0");
+                result.workspaceRequires={"levelSet.phi0"};
                 result.requirements={"frozen phi0 throughout pseudo-time loop; physical clock unchanged"};
             }
             result.operations.push_back({operation_,method_,OperationStage::StepCommit,
                 {OperationCapability::LevelSetExecution},{OriginKind::Generated,method_}});
             if (method_=="LevelSetGeometry") {
-                Equation normal{"interfaceNormal",Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("interfaceNormal"),Physics::InterfaceModels::LevelSetContribution::Mathematics::op("normalizedGradient",{Physics::InterfaceModels::LevelSetContribution::Mathematics::symbol("phi")})};
+                const auto normal=MathDecl::normal();
                 if (canonicalFormula(system.registry.at("interfaceNormal"))!=canonicalFormula(normal))
                     throw std::runtime_error("Unsupported interface normal mathematical contract.");
                 const auto& view=system.state.at("interfaceNormal");
@@ -137,11 +130,14 @@ public:
     }
 };
 }
-void addLevelSetMethods(ProviderRegistry& providers) {
-    static const LevelSetMethod advection("LevelSetAdvection","phi",OpIds::ExplicitStageExecute);
-    static const LevelSetMethod reference("LevelSetReference","phi0",OpIds::LevelSetReference);
-    static const LevelSetMethod reinit("LevelSetReinitialization","phi",OpIds::LevelSetPseudoStage);
-    static const LevelSetMethod geometry("LevelSetGeometry","interfaceCurvature",OpIds::LevelSetGeometry);
-    for (const auto* method:{&advection,&reference,&reinit,&geometry}) providers.add(*method);
+std::optional<CompiledEquationCall> compileLevelSetMethod(const ExecutableEquationSystem& system,
+        const EquationCall& call,const NumericalBinding& binding) {
+    static const LevelSetMethod advection("LevelSetAdvection","phi",OpIds::ExplicitStageExecute,MathDecl::advection);
+    static const LevelSetMethod reference("LevelSetReference","phi0",OpIds::LevelSetReference,MathDecl::reference);
+    static const LevelSetMethod reinit("LevelSetReinitialization","phi",OpIds::LevelSetPseudoStage,MathDecl::reinitialization);
+    static const LevelSetMethod geometry("LevelSetGeometry","interfaceCurvature",OpIds::LevelSetGeometry,MathDecl::curvature);
+    for(const auto* method:{&advection,&reference,&reinit,&geometry})
+        if(binding.method==method->id())return method->compile(system,call,binding);
+    return std::nullopt;
 }
 }

@@ -2,6 +2,9 @@
 
 /// @file SF_faceAssembly.h
 /// @brief 数值面通量存储及结构方向残差装配。
+///
+/// @par 接口约定
+/// 先把通量写入对应方向的面槽，再用相邻槽的有向差形成残差。评估残差本身不等于完成一个物理时间步。
 
 #include "methods/numerics/structured/SF_faceGeometry.h"
 #include "core/flux/SF_flux.h"
@@ -17,6 +20,7 @@ namespace SF::Math {
 /// @brief GlobalFace 仅由 canonical owner 执行数值通量核。
 inline bool shouldCalculateFaceFlux(
         const Field& field, Dir d, int i, int j, int k) {
+    if(field.periodic.replicaFace(static_cast<int>(d),i,j,k)) return false;
     return !field.hasCanonicalFaceMetrics(
                static_cast<int>(d), i, j, k)
         || field.isCanonicalFaceOwner(
@@ -59,6 +63,7 @@ inline void storeFlux(FluxField& fluxField, const Field& field,
     }
 }
 
+/// @brief 把当前三方向的有向面对流通量写到 residual.x/y/z 的半面槽；相邻槽的通量差由后续操作计算。
 inline void assembleConvectiveFluxResidual(
         Field& field, const FluxField& fluxField, Residual& residual) {
     auto assembleDirection = [&](Dir d) {

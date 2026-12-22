@@ -2,11 +2,24 @@ add_library(SF_caseAdapter STATIC
     model/compatibility/private/SF_valueParser.cpp
     model/SF_model.cpp
     model/SF_output.cpp
-    model/SF_nativeBinding.cpp
+    model/SF_binding.cpp
     model/compatibility/SF_compatibility.cpp
     model/compatibility/SF_documents.cpp
-    model/compatibility/SF_nativeDecode.cpp
-    model/compatibility/private/SF_sourceParserUtils.cpp
+    model/compatibility/SF_decode.cpp
+    model/compatibility/SF_caseConfig.cpp
+    model/compatibility/SF_stateConfig.cpp
+    model/compatibility/SF_whatConfig.cpp
+    model/compatibility/SF_howConfig.cpp
+    model/compatibility/SF_whichConfig.cpp
+    model/compatibility/SF_fieldConfig.cpp
+    model/compatibility/SF_turbulenceConfig.cpp
+    model/compatibility/SF_thermalConfig.cpp
+    model/compatibility/SF_ibmConfig.cpp
+    model/compatibility/SF_sources.cpp
+    model/compatibility/SF_gravityConfig.cpp
+    model/compatibility/SF_mrfConfig.cpp
+    model/compatibility/SF_wallHeatConfig.cpp
+    model/compatibility/private/SF_decodeTools.cpp
  )
 target_include_directories(SF_caseAdapter PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/model/compatibility
@@ -23,6 +36,8 @@ add_library(SF_application STATIC
     SF_hostCapabilities.cpp
     SF_environment.cpp
     SF_inspection.cpp
+    SF_surfaceInspection.cpp
+    SF_compose.cpp
     adapters/SF_ibmAdapters.cpp
     execution/SF_eulerian.cpp
     execution/SF_execution.cpp

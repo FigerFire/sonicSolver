@@ -7,6 +7,10 @@ set_lib_output(SF_serialization io)
 add_library(SF_io STATIC
     registry/SF_IORegistry.cpp
     case/SF_case.cpp
+    case/SF_readDict.cpp
+    case/SF_ruler.cpp
+    case/SF_read.cpp
+    case/SF_write.cpp
     field/SF_field.cpp
     mesh/SF_meshParameters.cpp
     private/SF_casePath.cpp

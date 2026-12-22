@@ -1,5 +1,5 @@
 /// @file SF_corrector.cpp
-/// @brief 单相 SIMPLE/PISO/PIMPLE 压力—速度校正循环。
+/// @brief 在守恒字段上装配压力修正并发布动量与总能量。迭代由已编译计划调度。
 
 #include "solver/algorithm/pressureBased/SF_corrector.h"
 #include "solver/system/SF_stateRealizer.h"
@@ -204,12 +204,12 @@ FieldRowMaps makeRowMaps(
 
 } // namespace
 
-Corrector::Corrector(FDM::BoundaryConfig boundaries,
-                     FDM::PressureCorrectionConfig config,
+Corrector::Corrector(const std::vector<BCSetting<double>>& pressureBoundary,
+                     const System::PressureNumericalConfig& config,
                      double idealGasGamma)
-    : boundaries_(std::move(boundaries)), config_(std::move(config)),
+    : pressureBoundary_(pressureBoundary), config_(config),
       idealGasGamma_(idealGasGamma),
-      linearSolver_(config_.linear.pressure) {}
+      linearSolver_(config_.pressureLinear) {}
 
 struct Corrector::Workspace {
     std::vector<Field*> fields;
@@ -276,9 +276,6 @@ void Corrector::assemble(
         throw std::runtime_error(
             "pressureBase requires finite positive dt.");
     }
-    // pressure correction 只在 compiled plan 要求 pressure.* operations 时才
-    // 被构造与调用；这里只校验 typed coupling/linear-solver 配置本身。
-    FDM::validatePressureCorrectionConfig(config_);
     if (fields.size() > 1 && !runtime_) {
         throw std::runtime_error(
             "multi-field pressureBase requires Parallelism services.");
@@ -302,7 +299,7 @@ void Corrector::assemble(
     for (size_t block = 0; block < fields.size(); ++block) {
         Field& field = *fields[block];
         workspace->fixed[block].assign((size_t)field.TotalSize(), 0);
-        for (const auto& boundary : boundaries_.pressure) {
+        for (const auto& boundary : pressureBoundary_) {
             if (boundary.type != FIXED_VALUE) continue;
             const auto set = field.getAllSets().find(boundary.name);
             if (set == field.getAllSets().end()) continue;
@@ -374,7 +371,7 @@ void Corrector::assemble(
                     const int leftK = sign > 0 ? k : nk;
                     const FaceCorrectionJump jump = pressureCorrectionJump(
                         jumpCondition, field, leftI, leftJ, leftK, axis,
-                        config_.coupling.pressureRelaxation);
+                        config_.pressureRelaxation);
                     if (jump.active) {
                         const double oriented = sign > 0
                             ? jump.correctionRightMinusLeft
@@ -468,7 +465,7 @@ void Corrector::preparePressureUpdate() {
             int i=0,j=0,k=0;
             field.getIJK(cell,i,j,k);
             pressure[(size_t)cell] = Boundary::pressureAt(field,i,j,k)
-                + config_.coupling.pressureRelaxation
+                + config_.pressureRelaxation
                     * workspace_->correction[block][(size_t)cell];
             if (!std::isfinite(pressure[(size_t)cell])
                 || pressure[(size_t)cell] <= 0.0) {
@@ -510,7 +507,7 @@ void Corrector::correctVelocity() {
                     const FaceCorrectionJump upperJump =
                         pressureCorrectionJump(
                             jumpCondition, field, i,j,k,axis,
-                            config_.coupling.pressureRelaxation);
+                            config_.pressureRelaxation);
                     if (upperJump.active) {
                         knownJump += upperJump.correctionRightMinusLeft;
                     }
@@ -520,7 +517,7 @@ void Corrector::correctVelocity() {
                         pressureCorrectionJump(
                             jumpCondition, field,
                             i+im,j+jm,k+km,axis,
-                            config_.coupling.pressureRelaxation);
+                            config_.pressureRelaxation);
                     if (lowerJump.active) {
                         knownJump += lowerJump.correctionRightMinusLeft;
                     }
@@ -533,7 +530,7 @@ void Corrector::correctVelocity() {
             }
             for (int component = 0; component < 3; ++component) {
                 field(i,j,k,momentumIndex[(size_t)component]) -=
-                    config_.coupling.momentumRelaxation*workspace_->dt
+                    config_.velocityRelaxation*workspace_->dt
                     * gradient[(size_t)component];
             }
         }

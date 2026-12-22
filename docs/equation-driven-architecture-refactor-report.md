@@ -28,7 +28,7 @@ Eulerian PIMPLE、IBM、EOS、phase change 或 MPI 数学语义。
 |---|---|---|
 | single WENO7 Sod | WENO7 + Steger-Warming + Euler | `dt=6.681531e-04`，`rho_min=0.125`，`p_min=10000` |
 | Ghost IBM | WENO5 + Lax-Friedrichs + RK4 | `dt=4.392680e-04`，`rho_min=1.22383`，`p_min=101208` |
-| variational IBM | WENO3 + Lax-Friedrichs + Euler | `dt=8.564235e-05`，3882 body dofs，`max|Ju-Us|=0` |
+| variational IBM | WENO3 + Lax-Friedrichs + Euler | `dt=8.564235e-05`，3882 body dofs，`max\|Ju-Us\|=0` |
 | 4-rank Sod | TENO5 + Steger-Warming + Euler | `dt=6.681531e-04` |
 
 当前源码基线还包含三项既有 fail-fast 行为：homogeneous 六变量 EquationSet

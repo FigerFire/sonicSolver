@@ -5,6 +5,7 @@ SonicFile:
 time:
   default: classicalRK4
 convection:
+  method: StateWENO
   default: WENO5
   formulation: conservativeFluxDifference
   reconstruction: characteristic
@@ -12,3 +13,4 @@ convection:
   interfaceFlux: shared
 diffusion:
   default: CENTRAL2
+boundaryReconstruction: {method: Linear}

@@ -1,3 +1,6 @@
+/// @file
+/// @brief 核对 object、注册身份与文件路径，将注册项解析到对应文档。
+
 #include "SF_IORegistry.h"
 #include <algorithm>
 #include <cctype>

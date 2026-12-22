@@ -1,5 +1,9 @@
 #pragma once
+/// @file
 /// @brief Existing immersed mass/impulse/work relations; no lifecycle or numerical selection.
+///
+/// @par 接口约定
+/// Ghost 提供可读边界状态，forcing、投影以及约束方法另有输入输出。查询或解释一种方法不表示其他 IBM 方法也已执行。
 #include "core/system/SF_formula.h"
 #include "core/interfaces/SF_immersedSystem.h"
 #include <utility>

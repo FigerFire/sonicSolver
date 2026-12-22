@@ -1,7 +1,10 @@
 add_executable(sonicSolver
     main.cpp
     SF_cli.cpp
+    SF_geometryCommand.cpp
     SF_cli.h
+    SF_explain.cpp
+    SF_explain.h
     SF_resultCommands.cpp
     SF_resultCommands.h
 )

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "core/config/types/SF_boundaryReconstruction.h"
+
 /// @file SF_thermodynamicClosure.h
 /// @brief 标量热力学边界适配：压力输入转化为守恒总能量闭合。
 
@@ -11,9 +13,14 @@
 #include "SF_idealGasDefaults.h"
 
 #include <vector>
+#include <set>
 
 namespace SF {
 namespace Boundary {
+
+/// @brief 读取已经发布的密度分量之和 [kg/m³]。动量和能量尚未闭合时也可使用。
+/// @return 正有限总密度。只读守恒数组，不访问可能属于上一轮的 EOS 缓存。
+double densityAt(const Field& field,int i,int j,int k,const char* operation="Boundary");
 
 /// @brief 从守恒量计算压力。
 /// @param field 守恒量场。
@@ -52,26 +59,24 @@ void setEnergyFromTemperature(Field& field, int i, int j, int k,
 /// @brief 按压力边界条件闭合，并把结果回写到守恒总能量 E。
 /// @param field 守恒量场。
 /// @param pSettings IO读取的压力边界条件。
-/// @param useILW true时使用普通物理边界ILW闭合。
+/// @param reconstruction 已解析的外边界选择。
+/// @param[in] coupledEdges 由耦合端面提供能量的交棱节点，普通压力边界不写入。
 void updateEnergyFromPressure(Field& field,
                               const std::vector<BCSetting<double>>& pSettings,
-                              bool useILW = false,
-                              int ilwOrder = 0);
+                              FDM::ExteriorReconstruction reconstruction = {},const std::set<int>& coupledEdges = {});
 
 /// @brief 按温度/热流边界条件闭合，并把结果回写到守恒总能量 E。
 /// @param field 守恒量场。
 /// @param thermalSettings IO读取的温度/热流边界条件。
 /// @param dynamicViscosity 常动力粘度。
 /// @param prandtl Prandtl 数。
-/// @param useILW true时按显式 ILW 阶数重构温度或外法向热梯度。
-/// @param ilwOrder ILW=3/5/7/9；不允许隐式降阶。
+/// @param reconstruction 已解析的外边界选择。
 void updateEnergyFromThermalBoundary(
     Field& field,
     const std::vector<ThermalBCSetting>& thermalSettings,
     double dynamicViscosity,
     double prandtl,
-    bool useILW = false,
-    int ilwOrder = 0);
+    FDM::ExteriorReconstruction reconstruction = {});
 
 } // namespace Boundary
 } // namespace SF

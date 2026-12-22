@@ -1,5 +1,5 @@
 /// @file SF_kOmegaSST.h
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief 由 k、ω 及近壁信息计算 SST 闭合。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

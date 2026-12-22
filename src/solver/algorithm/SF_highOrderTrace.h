@@ -1,3 +1,9 @@
+/// @file
+/// @brief 读取阶段状态、残差和面数组以追踪高阶离散的首次差异。
+///
+/// @par 接口约定
+/// 跟踪读取已有数据，按物理步、阶段与点位对齐。诊断输出不构成下一步的状态发布。
+
 #pragma once
 
 // 临时高阶回归追踪：只读现有 state/workspace，默认关闭（SF_HIGH_ORDER_TRACE=1）。
@@ -111,6 +117,10 @@ struct Statistics {
 
 inline void printStatistics(const char* label, int component,
                             const Statistics& values) {
+    if (!values.count) {
+        printPrefix(std::cout)<<label<<" component="<<component<<" count=0 (no samples)\n";
+        return;
+    }
     printPrefix(std::cout << std::setprecision(17))
               << label << " component=" << component
               << " count=" << values.count
@@ -276,6 +286,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
         if(pointEnabled()) {
             auto out=pointOutput(checkpoint);out<<"x,y,z,id,owner,hasGlobal";
             for(int v=0;v<field->NVar();++v)out<<",RX"<<v<<",RY"<<v<<",RZ"<<v;
+            if(residual.hasBoundaryFlux())for(int v=0;v<field->NVar();++v)out<<",Rwall"<<v;
             if(local)for(int v=0;v<field->NVar();++v)out<<",RL"<<v;
             if(global)for(int v=0;v<field->NVar();++v)out<<",RG"<<v;
             out<<'\n';
@@ -284,6 +295,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
                 out<<field->X(i,j,k)<<','<<field->Y(i,j,k)<<','<<field->Z(i,j,k)<<','
                    <<field->globalDofId(i,j,k)<<','<<field->isGlobalDofOwner(i,j,k)<<','<<hasGlobal;
                 for(int v=0;v<field->NVar();++v)out<<','<<residual.x(i,j,k,v)<<','<<residual.y(i,j,k,v)<<','<<residual.z(i,j,k,v);
+                if(residual.hasBoundaryFlux())for(int v=0;v<field->NVar();++v)out<<','<<residual.boundaryFlux(i,j,k,v);
                 if(local)for(int v=0;v<field->NVar();++v)out<<','<<residual.local(i,j,k,v);
                 if(global)for(int v=0;v<field->NVar();++v)out<<','<<(hasGlobal?residual.global(i,j,k,v):0.);
                 out<<'\n';
@@ -292,6 +304,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
         std::vector<Statistics> x(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> y(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> z(static_cast<std::size_t>(field->NVar()));
+        std::vector<Statistics> wall(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> localValues(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> globalValues(static_cast<std::size_t>(field->NVar()));
         std::size_t globalMask = 0;
@@ -301,6 +314,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
                 x[static_cast<std::size_t>(v)].add(residual.x(i, j, k, v), point);
                 y[static_cast<std::size_t>(v)].add(residual.y(i, j, k, v), point);
                 z[static_cast<std::size_t>(v)].add(residual.z(i, j, k, v), point);
+                if (residual.hasBoundaryFlux()) wall[v].add(residual.boundaryFlux(i,j,k,v),point);
                 if (local) localValues[static_cast<std::size_t>(v)].add(
                     residual.local(i, j, k, v), point);
                 if (global && residual.hasGlobal(i, j, k)) {
@@ -312,6 +326,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
         });
         std::cout << "[SF TRACE] " << checkpoint << " patch=" << patch << '\n';
         for (int v = 0; v < field->NVar(); ++v) {
+            if (residual.hasBoundaryFlux()) printStatistics("residual-wall",v,wall[v]);
             printStatistics("residual-XI", v, x[static_cast<std::size_t>(v)]);
             printStatistics("residual-ETA", v, y[static_cast<std::size_t>(v)]);
             printStatistics("residual-ZETA", v, z[static_cast<std::size_t>(v)]);
@@ -432,6 +447,8 @@ inline void workspaceAfterClear(const Field& field,
                         point + ",ETA" + component);
                     residualValues.add(residual.z(i, j, k, variable),
                         point + ",ZETA" + component);
+                    if (residual.hasBoundaryFlux())
+                        residualValues.add(residual.boundaryFlux(i,j,k,variable),point+",boundaryFlux"+component);
                     residualValues.add(residual.source(i, j, k, variable),
                         point + ",source" + component);
                     residualValues.add(residual.local(i, j, k, variable),

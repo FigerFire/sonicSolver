@@ -1,10 +1,12 @@
+/// @file
+/// @brief 解析每次方程调用实际选用的 WHICH 绑定。
+
 #pragma once
 #include "SF_numericalSystem.h"
 #include "SF_termProviderCatalog.h"
 #include "core/system/SF_numericalBinding.h"
 #include "core/system/SF_solveProgram.h"
 namespace SF::System {
-struct BuildRequest;
 /// Composed WHICH; immutable input to binding/lowering. No execution topology.
 struct NumericalSelection {
     std::vector<NumericalBinding> bindings;
@@ -20,9 +22,11 @@ struct NumericalSelection {
 };
 /// @brief 一个 occurrence 的有效 WHICH；来源独立于实际数值匹配。
 struct ResolvedBinding { NumericalBinding value;std::vector<Provenance> origins; };
+/// @brief 检查 WHICH 的作用域；整体块只匹配实际步骤。
+bool appliesToCall(const NumericalBinding&,const EquationCall&,bool block);
 ResolvedBinding resolveNumerics(const EquationCall&,const std::vector<NumericalBinding>&,bool block=false,const ExecutableEquationSystem* system=nullptr);
 /// Builtin numerical defaults are composed before compilation begins.
-NumericalSelection selectNumerics(const FDM::SolverConfig&, const BuildRequest&,
-    const ExecutableEquationSystem&, std::vector<NumericalBinding>);
+NumericalSelection selectNumerics(const FDM::SolverConfig&, std::vector<NumericalBinding>,
+    std::vector<SourceTermProviderDescriptor>);
 }
 

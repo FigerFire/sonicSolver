@@ -2,6 +2,9 @@
 
 /// @file SF_stateRealizer.h
 /// @brief STATE runtime: bind physical authorities and realize requested views.
+///
+/// @par 接口约定
+/// OldTime 在本步快照发布后可读。Stage 在准备结束后可读，参与者全部 RHS 就绪后才能推进；视图句柄借用的存储须仍然有效。
 #include "core/system/SF_stateRegistry.h"
 #include "core/system/SF_stateViews.h"
 #include "SF_runtimeRequirements.h"
@@ -42,14 +45,25 @@ public:
     /// @brief 借用明确版本和分量的只读数据；不刷新、不同步、不替换版本。
     std::function<double(int,int)> reader(const StateUse&,int stages);
     /// @brief 数值 workspace 的发布代次；物理数组仍使用其原 registry generation。
+    /// Borrow an unsliced spatial input on this mesh. Stage and OldTime
+    /// access checks run on use, after the corresponding publication barrier.
+    std::function<State::DistributedFieldView&()> spatialReader(
+        const StateUse&,Field&,int stages);
+    using InputRevisions=std::vector<std::pair<StateUse,unsigned long long>>;
+    /// Capture dependencies after evaluation. Frozen consumers keep their own capture interval.
+    void captureInputs(const std::vector<StateUse>&,InputRevisions&,StateVersion version=StateVersion::Current) const;
+    void requireUnchanged(const InputRevisions&,const std::string& consumer) const;
     unsigned long long revision(std::string_view symbol) const;
     unsigned long long revision(const StateUse&) const;
     void publishWorkspace(std::string_view symbol);
     void publishWorkspace(std::string_view symbol,StateViewKind kind);
+    /// @brief 关闭上次快照的可读窗口，待全部本步快照完成后才能发布 OldTime。
     void beginOldTime();
     void publishOldTime();
+    /// @brief 开始从零计数的阶段，记录阶段时刻并失效该阶段的派生视图。
     void beginStage(int index,int count,double time);
     void stageReady();
+    /// @brief 将当前阶段从允许读取切换到允许推进；调用方已完成共同 RHS 屏障。
     void rhsReady();
     void finishStage();
     void requireStageRead(int index,double time) const;

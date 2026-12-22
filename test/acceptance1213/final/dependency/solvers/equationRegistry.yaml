@@ -1,0 +1,90 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "equationRegistry"
+  },
+  "use": [
+    "spreadDye",
+    "spreadSalt",
+    "evalB",
+    "evalA"
+  ],
+  "add": {
+    "spreadDye": {
+      "lhs": {
+        "op": "ddt",
+        "args": [
+          {
+            "symbol": "dye"
+          }
+        ]
+      },
+      "rhs": {
+        "op": "diffusion",
+        "args": [
+          {
+            "constant": 0.03,
+            "dimensions": [
+              0,
+              2,
+              -1,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "symbol": "dye"
+          }
+        ]
+      }
+    },
+    "spreadSalt": {
+      "lhs": {
+        "op": "ddt",
+        "args": [
+          {
+            "symbol": "salt"
+          }
+        ]
+      },
+      "rhs": {
+        "op": "diffusion",
+        "args": [
+          {
+            "constant": 0.08,
+            "dimensions": [
+              0,
+              2,
+              -1,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "symbol": "salt"
+          }
+        ]
+      }
+    },
+    "evalB": {
+      "lhs": {
+        "symbol": "B"
+      },
+      "rhs": {
+        "symbol": "A"
+      }
+    },
+    "evalA": {
+      "lhs": {
+        "symbol": "A"
+      },
+      "rhs": {
+        "symbol": "dye"
+      }
+    }
+  }
+}

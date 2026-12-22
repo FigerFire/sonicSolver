@@ -38,16 +38,6 @@ struct CaseConfig {
     std::string caseDir;
     std::string caseName;
     std::string jobName;
-    /// @brief Legacy 兼容输入标签（`algorithm.yaml: type:
-    ///        densityBase|pressureBase`）。
-    ///
-    /// 它只在 composition root 被翻译成**显式 equation request**
-    /// （conservative preset 或 pressure-constraint 方程族），既不进入
-    /// ResolvedSimulationSystem，也不参与任何 runtime dispatch。
-    /// 空字符串表示 case 没有声明该标签。
-    std::string compatFlowLabel;
-    /// @brief case 是否显式声明了 pressure-coupling preset（algorithm.yaml）。
-    bool pressureCouplingDeclared = false;
     std::shared_ptr<const MeshParameters> meshParameters;
     std::vector<std::string> meshFiles;
     std::vector<std::string> ibmGeometryFiles;

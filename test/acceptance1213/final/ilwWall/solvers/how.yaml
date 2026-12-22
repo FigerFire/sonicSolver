@@ -1,0 +1,24 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "how"
+  },
+  "root": {
+    "kind": "Push",
+    "id": "native.diffusion",
+    "children": [
+      {
+        "equation": "spreadDye",
+        "target": "dye",
+        "id": "advance.dye",
+        "frequency": "Stage"
+      },
+      {
+        "equation": "spreadSalt",
+        "target": "salt",
+        "id": "advance.salt",
+        "frequency": "Stage"
+      }
+    ]
+  }
+}

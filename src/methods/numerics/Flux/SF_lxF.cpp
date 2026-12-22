@@ -1,5 +1,5 @@
 /// @file SF_lxF.cpp
-/// @brief 可压缩通量或 Riemann 数值格式实现。
+/// @brief 计算守恒节点状态的 Lax–Friedrichs 分裂及两态通量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

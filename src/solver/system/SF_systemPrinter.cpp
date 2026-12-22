@@ -7,11 +7,11 @@
 /// @brief 打印 case 最终数学身份，不参与求解和状态修改。
 
 #include "SF_systemPrinter.h"
+#include "SF_numericalCompiler.h"
 #include "core/system/SF_operationIds.h"
 #include "SF_eulerianAssembly.h"
 #include "SF_eulerianTurbulence.h"
-#include "SF_immersedMethods.h"
-#include "SF_couplingStatus.h"
+
 
 #include "SF_config.h"
 #include "SF_executionContract.h"
@@ -24,6 +24,28 @@
 
 namespace SF::System {
 namespace {
+
+const char* boundaryLaw(BCType type) {
+    switch (type) {
+        case FIXED_VALUE: return "fixedValue";
+        case ZERO_GRADIENT: return "zeroGradient";
+        case SYMMETRY: return "symmetry";
+        case SLIP_WALL: return "slipWall";
+        case EMPTY: return "empty";
+    }
+    return "unknown";
+}
+
+const char* boundaryLaw(ThermalBCType type) {
+    switch (type) {
+        case ThermalBCType::FixedTemperature: return "fixedTemperature";
+        case ThermalBCType::ZeroGradient: return "zeroGradient";
+        case ThermalBCType::Adiabatic: return "adiabatic";
+        case ThermalBCType::HeatFlux: return "heatFlux";
+        case ThermalBCType::Empty: return "empty";
+    }
+    return "unknown";
+}
 
 const char* roleName(StateRole role) {
     switch (role) {
@@ -120,8 +142,14 @@ void printMathematicalCoverage(std::ostringstream& out,const ResolvedSimulationS
     if (program.hasTemporalRoot) {
         out << "  actual treatment: compiled recipe stages, count=" << system.numericalSystem.time.recipe.stageCount()
             << "; common physical dt, one terminal clock commit\n";
-        for (int i=0;i<system.numericalSystem.time.recipe.stageCount();++i)
-            out << "    stage " << i << " abscissa=" << system.numericalSystem.time.recipe.stage(i).abscissa << "\n";
+        const auto& recipe=system.numericalSystem.time.recipe;
+        for (int i=0;i<recipe.stageCount();++i) {
+            out << "    stage " << i << " abscissa=" << recipe.stage(i).abscissa;
+            if(system.numericalSystem.projectedStages())
+                out << " output abscissa=" << recipe.outputAbscissa(i)
+                    << " projection beta=" << recipe.responseWeight(i) << " rAU=beta*dt/rho";
+            out << "\n";
+        }
     } else out << "  actual treatment: authored fixed-time HOW with compiled numerical input/output operations; no recipe RK stages\n"
         << "  corrector/outer/pseudo-time loops do not advance the physical clock\n";
     out << "\nMATHEMATICAL EXECUTION COVERAGE\n";
@@ -203,10 +231,15 @@ void printNumericalSystem(
                << "; actual weighted spatial/point kernels; potential=" << momentum.potential << " capacity=" << momentum.capacity << " value=" << momentum.capacityValue << "\n";
     }
     if (numerical.pressureOperator) {
-        output << "  configured pressure treatment (active only with a compiled method/resource consumer) : one physical step; first predictor R(U_n); "
-               << "repeated outer predictors use U_n + dt R(U_k) (Legacy fixed-time iteration, "
-               << "not strict forwardEuler or a generic implicit recipe)\n";
-        output << "  pressure stopping : compiled residual definitions (normalized iterate change AND continuity); no runtime tolerance projection\n";
+        if(numerical.projectedStages())
+            output << "  pressure treatment: single serial patch, one explicit momentum evaluation per stage\n"
+                   << "    freeze H_i, iterate U*=H_i-beta_i*dt*grad(p)/rho and RhieChow with the same rAU\n"
+                   << "    publish corrected U, p and phi before the next stage. RK history uses projected velocity\n";
+        else
+            output << "  configured pressure treatment: one physical interval, first predictor R(U_n), "
+                   << "repeated outer predictors use U_n + dt R(U_k)\n";
+        if(!program.residuals.empty())
+            output << "  pressure stopping: compiled residual definitions for the current iterate and continuity\n";
     }
     if (numerical.operators.empty()) {
         output << "  bound Equation occurrences : (none)\n";
@@ -225,15 +258,32 @@ void printNumericalSystem(
                    << (term.compiledDataAvailable ? "available" : "none")
                    << " side="
                    << (term.side==CompiledSpatialBinding::Side::Right ? "right" : "left");
+            if(term.equationMethod=="ConservativeResidual" && term.operation==Math::Op::Diffusion && term.output=="rhoE")
+                output<<" (stress work and heat conduction)";
             output << " coefficient=" << term.coefficient;
+            if(term.primitiveSource) {
+                if(const auto* g=term.primitiveSource.uniform())
+                    output<<" uniform acceleration=("<<g->x<<","<<g->y<<","<<g->z<<") m/s^2";
+                else output<<" pointwise acceleration";
+                if(numerical.projectedStages()) output<<", once per explicit stage before pressure iterations";
+            }
             if(!term.coefficientState.empty())output<<" field coefficient="<<term.coefficientState;
-            if(term.primitiveSpatial==&Discretization::CellEquation::stressArithmeticCentral2)
+            if(term.viscousForm==FDM::ViscousForm::DeviatoricStress)
                 output<<"; arithmetic face dynamic viscosity; full deviatoric symmetric gradient; one oriented traction per face; serial orthogonal cell geometry";
             if (term.executionEquationId!=term.formulaId)
                 output << " execution=" << term.executionEquationId;
             if (term.recipe)
                 output << " [" << FDM::toString(term.recipe->temporalRole())
                        << ", halo=" << term.recipe->haloWidth() << "]";
+            if (term.recipe && term.recipe->fdWeno()) {
+                output << " [FDWENO5: split nodal flux with " << FDM::toString(term.recipe->flux());
+                if (term.recipe->waveSpeed()!=FDM::WaveSpeed::None)
+                    output << ", waveSpeed=" << FDM::toString(term.recipe->waveSpeed());
+                output << ", characteristic flux reconstruction]";
+            } else if (term.recipe && term.recipe->role()==FDM::TermRole::Convection
+                    && term.recipe->convection()!=FDM::ConvectionScheme::Upwind1) {
+                output << " [StateWENO: reconstruct states, face flux=" << FDM::toString(term.recipe->flux()) << "]";
+            }
             output << "\n";
             for(const auto& read:term.fieldSource.inputs) {
                 output << "      bound source input " << read.symbol << " version=" << toString(read.version) << " (publication checked by STATE reader)\n";
@@ -333,12 +383,28 @@ void printRawSystem(
         const ResolvedSimulationSystem& system) {
     if (system.executableSystem.immersed) {
         const auto& d=*system.executableSystem.immersed;
-        output << "\nFROZEN IBM SELECTION\n  implementation=" << (d.enforcement==FDM::IBMEnforcement::GhostCell ? "ghostCellIBM" : FDM::toString(d.algorithm))
-            << " enforcement=" << FDM::toString(d.enforcement) << " support=" << FDM::toString(d.support)
-            << " normalization=" << FDM::toString(d.surfaceNormalization)
-            << "\n  mathematical semantics: " << d.variational.stationaryFunctional
-            << "\n  fluid port: rho / U -> rhoU / rhoE; conservative five-variable implementation only"
-            << "\n  provider support and AST are validated independently of this selection.\n";
+        const bool ghost=d.enforcement==FDM::IBMEnforcement::GhostCell;
+        output << "\nFROZEN IBM SELECTION\n  implementation=" << (ghost ? "ghostCellIBM" : FDM::toString(d.algorithm))
+               << " enforcement=" << FDM::toString(d.enforcement) << " support=" << FDM::toString(d.support);
+        if (ghost) {
+            output << "\n  mathematical semantics: boundary closure before spatial operators"
+                   << "\n  wall closure="
+                << (d.wallClosure==FDM::ImmersedWallClosure::EulerSlip
+                    ?"eulerSlip":"noSlip") << "\n";
+            if (d.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip) {
+                using Law=FDM::WallTemperature::Law;
+                const auto& t=d.wallTemperature;
+                if(!t) output<<"  mechanical samples, no thermal field\n";
+                else if (t->law==Law::Adiabatic) output<<"  temperature=adiabatic\n";
+                else if (t->law==Law::FixedValue) output<<"  temperature=fixedValue "<<t->value<<" K\n";
+                else output<<"  temperature=fixedGradient "<<t->value<<" K/m into fluid\n";
+            }
+        } else {
+            output << " normalization=" << FDM::toString(d.surfaceNormalization)
+                << "\n  mathematical semantics: " << d.variational.stationaryFunctional
+                << "\n  fluid port: rho / U -> rhoU / rhoE; conservative five-variable implementation only"
+                << "\n  provider support and AST are validated independently of this selection.\n";
+        }
     }
     output << "\nRAW EQUATION SYSTEM\n  constraints:\n";
     if (system.rawSystem.constraints.empty()) output << "    (none)\n";
@@ -476,21 +542,110 @@ std::string describe(const ResolvedSimulationSystem& system) {
                << "\n  transport: " << (t.selection.transport.empty()?"not selected":t.selection.transport) << "\n";
         if (t.selection.equationOfState=="perfectGas")
             output << "  gamma=" << t.gamma << " R=" << t.gasConstant << " cp=" << t.cp()
-                   << " cv=" << t.cv() << " k=" << t.conductivity() << "\n";
+                   << " cv=" << t.cv() << (t.sutherland?" k(300 K)=":" k=") << t.conductivity() << "\n";
         else output << "  rho=" << t.selection.constantDensity << " (no PerfectGas caloric closure)\n";
-        output << "  mu=" << t.dynamicViscosity << " Pr=" << t.prandtl << "\n";
+        if(t.sutherland)output<<"  As="<<t.sutherland->As<<" Ts="<<t.sutherland->Ts<<" k(T)=mu(T)*cp/Pr\n";
+        output << (t.sutherland?"  mu(300 K)=":"  mu=") << t.dynamicViscosity << " Pr=" << t.prandtl << "\n";
         for (const auto& [name,source]:t.provenance) output << "  " << name << " origin: " << source << "\n";
     }
-    if(system.numericalSystem.conservative) {
-        const auto& c=*system.numericalSystem.conservative;
-        output<<"\nCONSERVATIVE EXECUTION INPUTS\n  static origin: "<<c.origin
-            <<"\n  IBM stencil policy="<<static_cast<int>(c.ibmBoundary)<<" ILW order="<<c.ilwOrder
-            <<" interface flux policy="<<static_cast<int>(c.interfaceFlux)
-            <<"\n  molecular compatibility mu="<<c.molecularViscosity<<" Pr="<<c.prandtl
-            <<" gamma="<<c.caloricGamma<<" R="<<c.gasConstant
+    const auto packed=requiredPackedComponents(system.executableSystem.state,system.solvePlan.compiledProgram,"conservative");
+    const auto* pressure=requiredPressureInputs(programOf(system));
+    if(const auto& boundary=system.numericalSystem.boundary) {
+        const auto& c=system.numericalSystem.conservative;
+        const auto& exterior=boundary->exteriorBoundary;
+        const auto& ghost=boundary->ghostReconstruction;
+        for(const auto& bc:exterior.characteristics) {
+            using Kind=FDM::CharacteristicPatch::Kind;
+            output<<"\n  "<<bc.name<<" characteristic ";
+            if(bc.kind==Kind::TotalInlet)
+                output<<"totalInlet p0="<<bc.pressure<<" T0="<<bc.temperature<<" direction="
+                      <<bc.direction[0]<<","<<bc.direction[1]<<","<<bc.direction[2];
+            else if(bc.kind==Kind::StaticOutlet)output<<"staticPressureOutlet p="<<bc.pressure;
+            else output<<"nonReflectingOutlet Tref="<<bc.temperature<<" unRef="<<bc.normalVelocity;
+            if(const auto& mean=bc.meanPressure)
+                output<<" meanPressure="<<mean->target<<" Pa relaxationTime="<<mean->relaxationTime
+                      <<" s, dJ-/dt=2 <p-pTarget>/(tau <rho c>), same RK stages, dt<=tau";
+            const auto selected=exterior.reconstructionFor(bc.name);
+            if(selected.usesILW())
+                output<<" ILW order="<<selected.order<<" normalSamples="<<2*selected.order
+                      <<" outgoing characteristics + tangential PDE"
+                      <<(NumericalCompiler::findUniqueRecipe(system.numericalSystem,FDM::TermRole::Diffusion)
+                        ? " + stress/heat" : "");
+            else output<<" first-order trace";
+        }
+        if(const auto& p=exterior.periodic)
+            output<<"\n  periodic translation "<<p->lower<<" -> "<<p->upper<<" axis="<<"xyz"[p->axis]
+                  <<" length="<<p->length<<" m, owner nodes and canonical faces COPY";
+        const auto& wd=exterior.wallDistance;
+        if(wd.requested) {
+            output<<"\n  wallDistance="<<(wd.sweep?"fastSweeping":"exact")<<" immersed="<<wd.immersed
+                  <<" band="<<wd.band<<" tolerance="<<wd.tolerance<<" iterations="<<wd.iterations;
+            for(const auto& patch:wd.patches) output<<" wall="<<patch;
+        }
+        const auto* convection = packed && c && c->ibmBoundary == FDM::IBMNearWallFlux::ClosedStencil
+            ? NumericalCompiler::findUniqueRecipe(system.numericalSystem,FDM::TermRole::Convection)
+            : nullptr;
+        output<<(packed ? "\nCONSERVATIVE EXECUTION INPUTS" :
+                  pressure ? "\nCELL VELOCITY / PRESSURE BOUNDARY INPUTS" : "\nEXTERIOR BOUNDARY INPUTS");
+        if(c) output<<"\n  static origin: "<<c->origin;
+        output<<"\n  exterior boundary reconstruction="<<FDM::toString(exterior.reconstruction.method);
+        if(exterior.reconstruction.usesDiffusionParity())
+            output<<" layers=active stencil radius"
+                  <<" origin="<<exterior.reconstructionOrigin
+                  <<"\n  affine Dirichlet: odd extension after subtracting the heat-equation particular solution"
+                  <<"\n  constant Neumann: evolved endpoint, even extension after subtracting the normal slope";
+        else output<<" accuracy="<<exterior.reconstruction.accuracy()
+                   <<" origin="<<exterior.reconstructionOrigin
+                   <<"\n  Taylor projectionCoefficient="<<exterior.reconstruction.projectionCoefficient;
+        if(ghost.usesViscousCompatibility())
+            output<<"\n  immersed projectionCoefficient="<<ghost.projectionCoefficient;
+        for(const auto& [patch,selected]:exterior.patchReconstruction)
+            output<<"\n    patch "<<patch<<" selects "<<FDM::toString(selected.method)
+                  <<(selected.usesViscousCompatibility() ? " derivativeOrder=" : " accuracy=")<<selected.order;
+        const auto printConditions = [&](const char* field, const auto& conditions) {
+            for (const auto& condition : conditions) {
+                const auto method=exterior.reconstructionFor(condition.name);
+                output<<"\n    "<<field<<" / "<<condition.name<<": "<<boundaryLaw(condition.type)
+                      <<" -> "<<FDM::toString(method.method)
+                      <<(method.usesViscousCompatibility() ? " derivativeOrder=" : " accuracy=")<<method.order;
+                if (std::string_view(boundaryLaw(condition.type))=="empty")
+                    output<<" (inactive direction storage)";
+                else if (method.usesILW())
+                    output<<" (planar Euler symmetry; normal momentum p_n=0; stage Q -> spatial RHS)";
+            }
+        };
+        printConditions("rho",exterior.density);
+        printConditions("U",exterior.velocity);
+        printConditions("p",exterior.pressure);
+        printConditions("T",exterior.thermal);
+        if (ghost.method != FDM::GhostReconstruction::Method::None) {
+            output<<"\n  IBM boundary reconstruction="<<FDM::toString(ghost.method)
+                <<(ghost.usesViscousCompatibility()?" second derivative target=":" accuracy=")<<ghost.accuracy();
+            if (pressure) output<<" flux=RhieChow on open links, zero on blocked links";
+            if (c) output<<" near-wall strategy="<<FDM::toString(c->ibmBoundary)
+                <<" flux="<<(c->nearWallFlux?FDM::toString(*c->nearWallFlux):convection?FDM::toString(convection->flux()):"none");
+        }
+        if (const auto& m=ghost.motion;m.moving())
+            output<<"\n    prescribed rigid motion, deformation=none, rate(rad/s)="<<m.rate
+                  <<" axis=("<<m.axis.x<<","<<m.axis.y<<","<<m.axis.z<<") motionCFL="<<ghost.motionCFL
+                  <<" geometryUpdate="<<(ghost.stepGeometry?"step (first order, nonconservative migration)":"stage (fixed mask)");
+        if (ghost.usesViscousCompatibility())
+            output<<"\n    stationary no-slip, "<<(std::any_of(exterior.velocity.begin(),exterior.velocity.end(),
+                [](const auto& bc){return bc.type==EMPTY;})?"2D ":"3D ")
+                  <<(ghost.surface==FDM::GhostReconstruction::Surface::Sheet ? "sheet" : "closed")
+                  <<", polynomial degree="<<ghost.order+1
+                  <<", joint wall momentum constraints"
+                  <<(pressure ? ", side-specific U,p samples, cut links closed for volume flux and correction"
+                      : convection ? ", side-specific "+std::string(FDM::toString(convection->id()))+" + CENTRAL6 samples"
+                                   : ", missing conservative convection binding");
+        if (pressure)
+            output<<"\n  physical BC: bound cell field ports for U and p, fixed-velocity flux or pressure reference for deltaP\n";
+        if (packed && c) output<<"\n  interface flux policy="<<static_cast<int>(boundary->interfaceFlux)
+            <<"\n  molecular compatibility mu="<<c->molecularViscosity<<" Pr="<<c->prandtl
+            <<" gamma="<<c->caloricGamma<<" R="<<c->gasConstant
             <<"\n  actual convection gamma/EOS: bound FluidStateModel capability; no runtime config selection"
             <<"\n  actual T/mu/conductivity: bound Field thermodynamic state, plus selected transport resource"
-            <<"\n  physical BC: bound boundary pipeline/applicator; pressure-corrector settings remain a separate legacy input\n";
+            <<"\n  physical BC: bound boundary pipeline/applicator\n";
     }
     printMathematicalCoverage(output,system);
     output << "\nWHAT / EQUATIONS\n";
@@ -500,29 +655,80 @@ std::string describe(const ResolvedSimulationSystem& system) {
     output << "\nBOUNDARY / STENCIL CONTRACTS\n";
     for (const auto& boundary:system.executableSystem.boundaryClosures) {
         output << "  " << boundary.id << " -> " << boundary.provider
-               << " [spatial stage time; no EquationCall]\n    reads:";
+               << (boundary.packedState ? " [spatial evaluation]" : " [current predictor/correction]")
+               << "\n    reads:";
         for (const auto& read:boundary.reads) output << " " << read;
         output << "\n    writes:";
         for (const auto& write:boundary.writes) output << " " << write;
         output << "\n    order:";
-        for (const auto& step:boundary.order) output << " -> " << step;
+        for (const auto& step:boundary.order) output << " -> " << toString(step);
+        output << " -> spatial operator";
+        if (const auto& wall=boundary.viscousWall) {
+            const auto& method=wall->method;
+            output << "\n    local ILW:";
+            for(auto step:method.steps) output << " -> " << FDM::toString(step);
+            if(wall->pressureOpening()) {
+                output << "\n    WHAT: p=" << std::get<double>(wall->prescribed)
+                       << " Pa, dU/dn=0, d2(U_n)/dn2=0, d2p/dn2=mu*d3(U_n)/dn3, n=inward";
+            } else {
+                const auto& u=std::get<ViscousWallLaw::Velocity>(wall->prescribed);
+                output << "\n    WHAT: U=(" << u[0] << "," << u[1] << "," << u[2] << ") m/s, grad(p)=mu*"
+                       << (method.momentum==FDM::ViscousForm::DeviatoricStress
+                           ? "(laplacian(U)+grad(div(U))/3)" : "laplacian(U)");
+                const bool advected=boundary.isPlaneWall() && !method.thermal && wall->advectionDensity!=0.;
+                if(advected) output << " - (rho*a) U_n dU/dn";
+                if(wall->forceDensity!=std::array<double,3>{}) output<<" + F";
+                if(advected) output << ", rho*a=" << wall->advectionDensity << " kg/m3, n=inward";
+            }
+            output << ", mu=" << wall->mu << " Pa.s";
+            if(const auto& f=wall->forceDensity;f!=std::array<double,3>{})
+                output << ", F=(" << f[0] << "," << f[1] << "," << f[2] << ") Pa/m"
+                       << (wall->pressureOpening() ? ", dF/dn=0"
+                           : ", hydrostatic pressure lift on active directions, 2D span force enters the viscous constraint");
+            if(const auto& t=method.thermal) {
+                if(boundary.isPlaneWall()) output << ", U.n=0 required at geometry binding";
+                if(t->law==FDM::WallTemperature::Law::FixedValue) output << ", T=" << t->value << " K";
+                else output << ", inward dT/dn=" << t->value << " K/m";
+                output << (boundary.isPlaneWall()
+                    ? "\n    HOW: stage Q -> wall and exterior Q before the spatial operator"
+                    : "\n    HOW: boundary-ready Q -> side-specific samples without physical Q writes");
+            } else if(wall->pressureOpening()) {
+                output << "\n    HOW: response=" << wall->response
+                       << ", interior U -> velocity trace, interior U_n,p -> exterior pressure layer 1 before Rhie-Chow"
+                       << "\n         Fixed p, deltaP=0, open face with pressure response.";
+            } else {
+                output << "\n    HOW: response=" << wall->response
+                       << ", current and predicted U,p -> "
+                       << (boundary.publishesSamples() ? "side-specific U,p samples" : "physical boundary pressure")
+                       << " before grad(p) and Rhie-Chow, refreshed after correction/relaxation"
+                       << (boundary.publishesSamples()
+                          ? "\n         blocked grid links: zero volume flux and response, zero same-side deltaP difference. No cut volumes."
+                          : "\n         Pressure correction uses the fixed-velocity flux row. All-Neumann correction requires balanced boundary flux.");
+                if(boundary.publishesSamples() && method.momentum==FDM::ViscousForm::DeviatoricStress)
+                    output<<"\n         stress: central tangential samples from the same fluid side, "
+                             "one traction per connected face or per disconnected wall side.";
+            }
+            output << "\n    WHICH: ViscousCompatibility, order=" << method.order << " (second derivative target)";
+            if(wall->pressureOpening())
+                output << ", velocity degree=" << method.order+2 << ", pressure degree=" << method.order+1
+                       << ", normal donors=" << method.order+3;
+            else output << ", degree=" << method.order+1;
+            output << ", projectionCoefficient=" << method.coefficient
+                   << (boundary.isPlaneWall() ? ", uniform Cartesian face" : ", immersed visible support")
+                   << ", serial. Support and rank checked before use.";
+        }
+        if (boundary.packedState) {
+            const auto& state=*boundary.packedState;
+            output << (boundary.publishesSamples() ? "\n    packed read -> side-specific sample publication: "
+                       : boundary.needsImmersedPort() ? "\n    packed read/write -> immersed Ghost: "
+                       : "\n    packed read/write -> physical boundary: ")
+                   << state.storage << " (" << state.components << " components)";
+            if (state.stationaryStageReady) output << "; prepare before stage RHS";
+            if (state.requiredDiffusion) output << "; requires diffusion " << FDM::toString(*state.requiredDiffusion);
+        }
         for (const auto& item:boundary.boundCapabilities) output << "\n    bound capability: " << item.name
             << " equation=" << item.equation << " fluid-port=" << item.fluidPort << " boundary=" << item.boundary;
         output << "\n";
-    }
-    output << "\nIMMERSED / COMPILED BLOCK CONTRACTS\n";
-    for (const auto& call:system.solvePlan.compiledProgram.steps) {
-        const auto* contract=std::any_cast<std::shared_ptr<const CompiledImmersedContract>>(&call.providerContract);
-        if (!contract || !*contract) continue;
-        const auto& c=**contract;
-        output << "  " << call.source.occurrence << ": " << FDM::toString(c.algorithm)
-               << " / " << FDM::toString(c.enforcement) << " -> " << c.equation << " / " << c.target
-               << " [" << call.backendProvider << "; complete predictor -> correction -> commit; targetTime=time+dt]\n";
-        if (c.support==FDM::IBMConstraintSupport::Surface)
-            output << "    surface transfer: " << FDM::toString(c.surfaceNormalization) << "; adjoint spreading\n";
-        if (c.solid==FDM::IBMSolidModel::SelfPropelledRigid && c.enforcement!=FDM::IBMEnforcement::MonolithicKKT)
-            output << "    virtual-fluid generalized mass; active rigid DOFs: "
-                   << (c.rigidMotionMode==FDM::IBMRigidMotionMode::Rotate?"rotation":"translation") << "\n";
     }
     output << "\nSTATE — selected solution variables\n  origin : "
            << system.executableSystem.state.selectionOrigin() << "\n  use :";
@@ -545,6 +751,7 @@ std::string describe(const ResolvedSimulationSystem& system) {
     }
     for (const auto& placement:system.solvePlan.sourceProgram.requirements) {
         output << "    HOW placement: " << placement.occurrence << " scope=" << (placement.scope.empty() ? "root" : placement.scope);
+        if(placement.priority)output<<" priority="<<*placement.priority;
         for (const auto& after:placement.after) output << " after=" << after;
         for (const auto& before:placement.before) output << " before=" << before;
         output << "\n";
@@ -590,6 +797,7 @@ std::string describe(const ResolvedSimulationSystem& system) {
             output << " " << node.step.equation;
             if (!node.step.occurrence.empty()) output << "@" << node.step.occurrence;
             output << " -> " << targetText(node.step.target);
+            if(node.priority)output << " priority=" << node.priority;
         } else if (!node.id.empty()) {
             output << " " << node.id;
         }
@@ -617,7 +825,14 @@ std::string describe(const ResolvedSimulationSystem& system) {
         if (!binding.occurrence.empty()) output << "@" << binding.occurrence;
         output << " -> " << binding.method << " response=" << binding.response << " origin=" << toString(binding.origin.kind) << ":" << binding.origin.source << "\n";
     }
-    if (const auto* pressure=requiredPressureInputs(programOf(system))) {
+    if (const auto& packed=system.numericalSystem.conservative;packed && packed->pressureCorrection) {
+        const auto& config=*packed->pressureCorrection;
+        output << "  conservative pressure correction: reference cell=" << config.reference.referenceCell
+               << " relaxation(momentum,p)=" << config.velocityRelaxation << "," << config.pressureRelaxation
+               << " pressure boundary entries=" << system.numericalSystem.boundaryInputs().exteriorBoundary.pressure.size()
+               << " linear=HYPRE\n";
+    }
+    if (pressure) {
         output << "  required pressure storage: U[3]/velocity owner=Field; p[1]/pressure owner=application; rho=rhoConst\n"
                << "    predictor Working/candidate/response owner=referenced cell occurrence; face geometry/arrays/publication owner=FaceFluxExecution; Correction and matrix owner=PressureOperators\n"
                << "    one orthogonal source zone, one patch per rank; fixed U/p/rho/phi/deltaP symbols; no implied phase/KKT or arbitrary scalar composition\n"
@@ -643,7 +858,6 @@ std::string describe(const ResolvedSimulationSystem& system) {
     for (const auto& call:system.solvePlan.compiledProgram.steps)
         output << "    " << call.source.equation << "@" << call.source.occurrence
                << " method=" << call.equationMethod << " provider=" << call.backendProvider << "\n";
-    const auto packed=requiredPackedComponents(system.executableSystem.state,system.solvePlan.compiledProgram,"conservative");
     if(packed)output << "  requested backing: conservative components=" << packed
         << " requiredOwner=Field borrowed by STATE; numerical workspace allocated during operation binding\n"
         << "    operations bind by required OpId; field ports by compiled physical resources; binding success is a runtime check; phase assembly remains transitional\n";
@@ -699,7 +913,9 @@ std::string describe(const ResolvedSimulationSystem& system) {
     }
     for (const auto& step:system.solvePlan.compiledProgram.steps) {
         if(const auto* block=std::any_cast<CompiledLinearBlock>(&step.providerContract)){output<<"  [";for(const auto& e:block->equations)output<<" "<<e;output<<" ] => [";for(const auto& u:block->targets)output<<" "<<u;output<<" ]\n";}else output<<"  "<<step.source.equation<<" -> "<<targetText(step.source.target)<<"\n";
-        output << "    equation method: " << step.equationMethod << "\n"
+        output << "    call: " << step.source.occurrence << "\n"
+               << "    equation method: " << step.equationMethod << "\n"
+               << "    required halo width: " << step.requiredHaloWidth << "\n"
                << "    selected runtime provider: " << step.backendProvider << "\n";
         for(const auto& origin:step.numericalOrigins)
             output<<"    WHICH selection layer: "<<toString(origin.kind)<<":"<<origin.source<<"\n";
@@ -767,21 +983,34 @@ std::string describe(const ResolvedSimulationSystem& system) {
             for(const auto& read:step.stateUses)output<<"      affine input="<<read.symbol<<" version="<<toString(read.version)<<"\n";
         }
         if(const auto* scalar=std::any_cast<CompiledScalarEquation>(&step.providerContract)) {
-            if(scalar->metric)output<<"    metric set-boundary: ILW="<<scalar->metric->ilw<<" order="<<scalar->metric->order
+            if(scalar->supportsDiffusionParity() && system.numericalSystem.boundary) {
+                const auto& bc=system.numericalSystem.boundary->exteriorBoundary;
+                if(bc.reconstruction.usesDiffusionParity())
+                    output<<"    scalar stage boundary: DiffusionParity, D="<<scalar->normalEquation->diffusivity
+                          <<", axial layers="<<step.requiredHaloWidth<<" minimum nodes/axis="<<std::max(3,step.requiredHaloWidth+1)<<"\n";
+                else if(scalar->stencil==CompiledScalarEquation::Stencil::Central6ILW)
+                    output<<"    scalar stage boundary: Cartesian Central6, D="<<scalar->normalEquation->diffusivity
+                          <<", ILW7 (NG>=4) or ILW9 (NG>=5) on each active face\n";
+            }
+            if(scalar->metric)output<<"    metric set-boundary: "<<FDM::toString(scalar->metric->reconstruction.method)
+                <<" accuracy="<<scalar->metric->reconstruction.accuracy()
                 <<" bounds="<<scalar->metric->bounds.enabled<<" ["<<scalar->metric->bounds.lower<<","<<scalar->metric->bounds.upper
                 <<"] mode="<<static_cast<int>(scalar->metric->bounds.mode)<<"; prepare before RHS, bounds after advance; ForwardEuler only\n";
+            if(!scalar->fixedTime)output<<"    dt: explicit spatial CFL and maxDeltaT; published stage flux and diffusion checked before advance; no source stiffness estimate\n";
             if(scalar->fixedTime)output<<"    relaxation="<<scalar->relaxation<<"; defect=a-a_old-dt*R(a,t_new), same units as target; phi uses actual published generation, pressure samples remain at t_old\n";
             output<<"    execution frequency: "<<(scalar->fixedTime?"Step: fixed OldTime base, endpoint RHS, relaxed iterate; no clock":scalar->sequential?"Step: one ForwardEuler evaluation/publication; host dt, no clock":"Stage: shared recipe RHS/advance barriers")<<"\n";
             if(!scalar->volumeFlux.empty())output<<"    face input="<<scalar->volumeFlux<<" corrected volume flux, positive computational direction, cofactor weighted; inverseVolume once; published physical interval\n";
             output<<"    compiled RHS normalization: "<<scalar->normalized<<" (authored order preserved)\n";
             output<<"    target-relative structure: "<<(scalar->nonlinear?"nonlinear explicit values; no implicit Jacobian":"affine candidate")<<"\n";
             for(const auto& d:scalar->diffusions) {
+                const auto read=std::find_if(scalar->valueReads.begin(),scalar->valueReads.end(),[&](const auto& use){return use.symbol==d.input;});
                 output<<"      diffusion occurrence="<<d.occurrence<<" input="<<d.input
-                    <<(scalar->conservativeTransport && !scalar->primitiveStorage?"/rho":"")<<" version="<<(scalar->sequential?"Current":"Stage")<<" coefficient=";
+                    <<(scalar->conservativeTransport && !scalar->primitiveStorage?"/rho":"");
+                if(read!=scalar->valueReads.end())output<<" version="<<toString(read->version)<<" view="<<targetText({read->symbol,read->kind});
+                output<<" coefficient=";
                 if(!d.coefficientState.empty())output<<d.coefficientState;
                 else if(scalar->diffusivityState.empty())output<<d.coefficient;else output<<scalar->diffusivityState<<"(Stage)";
-                output<<" components="<<d.components<<" implementation="
-                    <<(scalar->arithmeticFaces?"Central2 arithmetic faces; nodal coefficient; physical-node stencil":scalar->conservativeTransport?"rho-weighted Central2 concentration":"Central2 Cartesian")<<" halo=1\n";
+                output<<" components="<<d.components<<" halo=1\n";
             }
             for(const auto& read:scalar->valueReads) {
                 output<<"      numerical input="<<read.symbol<<" version="<<toString(read.version);
@@ -811,7 +1040,8 @@ std::string describe(const ResolvedSimulationSystem& system) {
             output << "    face resource: " << flux.symbol << " relates surfaceFlux(" << flux.velocity
                 << ") [0 3 -1 0 0 0 0] scalar/face; +computational direction; cofactor area; divergence / nodal volume\n"
                 << "      storage=" << flux.storage << " version=" << (flux.corrected?"corrected Physical":"predicted Working")
-                << " publication=" << flux.publication << "; canonical COPY; active physical step/time/dt only\n"
+                << " publication=" << flux.publication << "; canonical COPY; "
+                << (system.numericalSystem.projectedStages()?"current projection stage":"active physical step/time/dt") << " only\n"
                 << "      numerical inputs:";
             for(const auto& input:flux.numericalInputs)output << " " << input;
             output << "\n";
@@ -866,8 +1096,6 @@ std::string describe(const ResolvedSimulationSystem& system) {
         if (!step.fragment.children.empty())
             output << "    execution: selected provider [Implemented numerical backend]"
                       " (method owns operation order)\n";
-        else if (step.equationMethod=="DirectEvaluation")
-            output << "    execution: generic direct Equation method\n";
         else if (step.temporalResidual)
             output << "    execution: selected temporal stage provider\n";
         else
@@ -878,51 +1106,20 @@ std::string describe(const ResolvedSimulationSystem& system) {
             [](const CompiledEquationCall& step) {
                 return step.equationMethod=="CellExplicit";
             }))
-        output << "  execution authority: ordered ExecutionProgram.root\n";
+        output << (system.numericalSystem.projectedStages()
+            ?"  execution authority: compiled StageLoop over the ordered pressure body\n"
+            :"  execution authority: ordered ExecutionProgram.root\n");
 
     output << "SYSTEM / STATE / BACKEND DETAILS\n"
 
            << "  template origin : "
-           << (system.classification.defaultFluidPresetIncluded
-               ? toString(system.classification.templateOrigin) : "none (explicit contributions)")
+           << toString(system.classification.templateOrigin)
            << "\n"
            << "  density behavior: "
            << system.classification.densityBehavior << "\n"
            << "  thermo compress.: "
            << system.classification.thermodynamicCompressibility
            << "\n";
-
-    // REGISTERED MODELS / COUPLING：注册状态必须显式可见，禁止静默忽略。
-    output << "\nREGISTERED MODELS\n";
-    if (system.coupling.preset.empty()) {
-        output << "  coupling        : inactive\n"
-               << "  reason          : no coupling preset registered\n";
-    } else {
-        output << "  coupling " << system.coupling.preset << " : "
-               << toString(system.coupling.status) << "\n"
-               << "  reason          : " << system.coupling.reason << "\n";
-        if (!system.coupling.requirements.empty()) {
-            output << "  requirements    :";
-            for (const auto& requirement : system.coupling.requirements) {
-                output << " " << requirement << ";";
-            }
-            output << "\n";
-        }
-        if (!system.coupling.derivedEquations.empty()) {
-            output << "  derived equations:";
-            for (const auto& equation : system.coupling.derivedEquations) {
-                output << " " << equation;
-            }
-            output << "\n";
-        }
-        if (!system.coupling.derivedOperations.empty()) {
-            output << "  derived operations:";
-            for (const auto& operation : system.coupling.derivedOperations) {
-                output << " " << operation;
-            }
-            output << "\n";
-        }
-    }
 
     // STATE role summary is independent of HOW order.
     output << "\nSTATE REALIZATION\n"

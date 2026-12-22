@@ -1,0 +1,19 @@
+# Boundary conditions. SonicFile accepts patch: condition: value.
+SonicFile:
+  object: fields
+  type: boundaries
+U:
+  Left: zeroGradient
+  Right: zeroGradient
+  sideWalls: zeroGradient
+  frontBack: zeroGradient
+p:
+  Left: zeroGradient
+  Right: zeroGradient
+  sideWalls: zeroGradient
+  frontBack: zeroGradient
+rho:
+  Left: zeroGradient
+  Right: zeroGradient
+  sideWalls: zeroGradient
+  frontBack: zeroGradient

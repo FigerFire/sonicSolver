@@ -1,0 +1,12 @@
+SonicFile: {object: fields, type: boundaries}
+U:
+  sideWalls: symmetry
+  frontBack: symmetry
+rho:
+  sideWalls: symmetry
+  frontBack: symmetry
+p:
+  Left: {type: totalInlet, totalPressure: 100337.27603760011, totalTemperature: 300.0318510961256, direction: [1, 0, 0]}
+  Right: {type: nonReflectingOutlet, referenceTemperature: 300, referenceNormalVelocity: 8, meanPressure: 100000, relaxationTime: 0.00015}
+  sideWalls: symmetry
+  frontBack: symmetry

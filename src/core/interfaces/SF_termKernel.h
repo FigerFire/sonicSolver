@@ -1,11 +1,13 @@
 #pragma once
 
 /// @file SF_termKernel.h
-/// @brief Neutral compiled source operation on conservative state and residual.
+/// @brief 守恒源项及原始量加速度源项的编译结果。只提供方程贡献。
 
 #include <functional>
 #include <vector>
 #include <string>
+#include <utility>
+#include <variant>
 #include "core/state/SF_valueTypes.h"
 #include "core/system/SF_dataContract.h"
 
@@ -29,5 +31,25 @@ struct StageConservativeSource {
 using ConservativeSourceKernel = std::function<void(Field&,Residual&)>;
 using PrimitiveMomentumSource = std::function<Vector3(
     const Field&,int,int,int,const Vector3&)>;
+
+/// @brief 动量方程中一个源项的加速度 [m/s²]。全域常量和逐点函数只保留其中一种。
+/// @details 常量同时提供给边界动量平衡和内点求值。按点求值的源不推断为常量。
+class CompiledAcceleration {
+    std::variant<PrimitiveMomentumSource,Vector3> value_;
+public:
+    CompiledAcceleration()=default;
+    CompiledAcceleration(PrimitiveMomentumSource kernel):value_(std::move(kernel)) {}
+    explicit CompiledAcceleration(Vector3 uniform):value_(uniform) {}
+    const Vector3* uniform() const { return std::get_if<Vector3>(&value_); }
+    explicit operator bool() const {
+        return uniform() || bool(std::get<PrimitiveMomentumSource>(value_));
+    }
+    /// @return 本次调用的源项核。一次绑定后，单元循环只按方程权重累加。
+    PrimitiveMomentumSource bind() const {
+        if(const auto* g=uniform())
+            return [value=*g](const Field&,int,int,int,const Vector3&){return value;};
+        return std::get<PrimitiveMomentumSource>(value_);
+    }
+};
 }
 } // namespace SF

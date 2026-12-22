@@ -2,6 +2,9 @@
 
 /// @file SF_couplingGraph.h
 /// @brief 建立唯一 marker--Eulerian DOF 边及体积加权插值行。
+///
+/// @par 接口约定
+/// 约束和传递按实体、行及支撑间的映射访问。构造或查询离散系统不会自动求出乘子；对端必须使用相同实体顺序。
 
 #include "SF_field.h"
 #include "core/config/types/SF_ibmConfigTypes.h"

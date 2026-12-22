@@ -9,6 +9,9 @@
 ///
 /// 本文件实现 CENTRAL2/CENTRAL4 共享的黏性通量组装工具，由
 /// `discretization/diffusion/SF_laplacian.h` 调度调用。
+///
+/// @par 接口约定
+/// 从当前阶段节点值形成面梯度及黏性牵引，再把面贡献装配到残差。曲壁拟合中的诊断导数不能直接替代此处的离散梯度。
 
 #include "core/interfaces/SF_transportModel.h"
 #include "SF_field.h"
@@ -189,6 +192,7 @@ inline Vector3 physicalGradientAt(const SF::Field& field,
         field, i, j, k, component, order, TransportProperties{});
 }
 
+/// @brief 在面两端分别求物理梯度，返回二者的算术平均。读者须先准备所选阶数的邻域。
 inline Vector3 faceGradient(const SF::Field& field,
                             int i, int j, int k,
                             Math::Dir faceDir,
@@ -258,11 +262,27 @@ inline Primitive facePrimitive(const SF::Field& field, int i, int j, int k,
     return f;
 }
 
+/// @brief 写入该面经几何投影的黏性守恒通量。积分静滑移壁只保留法向牵引，切向牵引、热通量和壁面机械功为零。
 inline void viscousFluxAtFace(const SF::Field& field, int i, int j, int k,
                               Math::Dir faceDir, CentralOrder order,
                               const TransportProperties& transport,
                               std::vector<double>& flux) {
     flux.assign((size_t)field.NVar(), 0.0);
+    int wi,wj,wk;
+    if (Math::slipWallFaceNode(field,i,j,k,faceDir,wi,wj,wk)) {
+        const auto gradient=velocityGradientAt(field,wi,wj,wk,order,transport);
+        const auto stress=Constitutive::Newtonian::stress(
+            dynamicViscosityAt(field,wi,wj,wk,transport),gradient);
+        double cofactor[4];
+        Math::faceMetrics(field,i,j,k,faceDir,cofactor);
+        const int n=static_cast<int>(faceDir);
+        // Stationary free slip: only normal viscous traction, zero wall
+        // mechanical work, and zero normal heat flux.
+        const Vector3 area(cofactor[0],cofactor[1],cofactor[2]);
+        const auto traction=Constitutive::Newtonian::traction(stress,area);
+        flux[RU+n]=n==0?traction.x:n==1?traction.y:traction.z;
+        return;
+    }
     Primitive q = facePrimitive(field, i, j, k, faceDir, transport);
 
     const Tensor3 gradU = faceVelocityGradient(
@@ -326,6 +346,7 @@ inline void viscousFluxAtFace(const SF::Field& field, int i, int j, int k,
     }
 }
 
+/// @brief 在指定方向的半面槽中减去黏性通量，保留已有的对流贡献。
 inline void subtractFlux(SF::Field& field, SF::Residual& residual,
                          int i, int j, int k,
                          Math::Dir d, const std::vector<double>& flux) {
@@ -339,13 +360,15 @@ inline void subtractFlux(SF::Field& field, SF::Residual& residual,
     }
 }
 
+/// @brief 遍历活动方向的面，计算并从已有方向残差槽中扣除黏性通量。该函数不更新 Q。
 inline void computeCentralViscousRHS(SF::Field& field, SF::Residual& residual,
                                      CentralOrder order,
                                      const TransportProperties& transport) {
     auto computeDir = [&](Math::Dir d) {
         if (!Math::isDirectionActive(d)) return;
+        std::vector<double> flux;
         Math::forFaces(field, d, [&](int i, int j, int k) {
-            std::vector<double> flux;
+            if(field.periodic.replicaFace(d,i,j,k)) return;
             viscousFluxAtFace(field, i, j, k, d, order, transport, flux);
             subtractFlux(field, residual, i, j, k, d, flux);
         });

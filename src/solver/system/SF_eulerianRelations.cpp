@@ -1,3 +1,6 @@
+/// @file
+/// @brief 为分相守恒和平衡压力定义可引用的数学关系。
+
 #include "SF_eulerianRelations.h"
 namespace SF::System {
 namespace {
@@ -8,36 +11,33 @@ E op(const std::string& name,std::vector<E> args) { return EulerianMathematics::
 std::vector<Equation> eulerianPhaseRelations(const std::string& phase,bool reference) {
     const auto q=[&](const char* name) { return s(std::string(name)+"."+phase); };
     const std::string suffix="."+phase;
-    Equation mass{"E_CONTINUITY"+suffix,
-        E::add(op("ddt",{q("phaseMass")}),op("div",{q("phaseMassFlux")})),q("phaseMassSources"),{}};
-    if (reference) {
-        // The reference continuum realizes sum(alpha)=1, not a second explicit mass update.
-        mass.lhs=q("phaseMass");
-        mass.rhs=E::multiply(q("rho"),s("referencePhaseRemainder"));
-    }
+    const auto phaseMass=q("phaseMass"),alpha=q("alpha"),momentum=q("momentum"),enthalpy=q("enthalpy");
+    // Reference-phase mass follows the volume-fraction closure.
+    auto mass=reference
+        ? Equation{"E_CONTINUITY"+suffix,phaseMass,q("rho")*s("referencePhaseRemainder")}
+        : Equation{"E_CONTINUITY"+suffix,op("ddt",{phaseMass})+op("div",{q("phaseMassFlux")}),q("phaseMassSources")};
+    const auto pressureForce=alpha*op("gradient",{s("p")});
+    const auto pressureWork=alpha*q("materialPressureRate");
+    const auto volumeFlux=q("volumeFaceFlux"),massFlux=q("massFaceFlux");
+    const auto deltaP=s("deltaP");
+    const auto fluxCorrection=q("facePressureResponse")*op("faceGradient",{deltaP});
     return {std::move(mass),
-        {"momentum"+suffix,E::add(op("ddt",{q("momentum")}),
-            E::add(op("div",{q("phaseMomentumFlux")}),E::multiply(q("alpha"),op("gradient",{s("p")})))),
-            E::add(op("diffusion",{q("effectivePhaseViscosity"),q("U")}),q("phaseMomentumSources")),{}},
-        {"E_ENTHALPY"+suffix,E::add(op("ddt",{q("enthalpy")}),op("div",{q("phaseEnthalpyFlux")})),
-            E::add(op("diffusion",{q("effectivePhaseConductivity"),q("h")}),
-                E::add(q("phaseEnthalpySources"),E::multiply(q("alpha"),q("materialPressureRate")))),{}},
-        {"correctPhase"+suffix,q("momentum"),E::multiply(q("phaseMass"),
-            E::subtract(q("predictedVelocity"),E::multiply(E::divide(q("alpha"),q("momentumDiagonal")),op("gradient",{s("deltaP")})))),{}},
-        {"correctPhaseFlux"+suffix,op("pairedFaceFlux",{q("volumeFaceFlux"),q("massFaceFlux")}),
-            op("pairedFaceFlux",{
-                E::subtract(q("volumeFaceFlux"),E::multiply(q("facePressureResponse"),op("faceGradient",{s("deltaP")}))),
-                E::subtract(q("massFaceFlux"),E::multiply(q("faceDensity"),
-                    E::multiply(q("facePressureResponse"),op("faceGradient",{s("deltaP")}))))}),{}}
-
+        {"momentum"+suffix,op("ddt",{momentum})+(op("div",{q("phaseMomentumFlux")})+pressureForce),
+            op("diffusion",{q("effectivePhaseViscosity"),q("U")})+q("phaseMomentumSources")},
+        {"E_ENTHALPY"+suffix,op("ddt",{enthalpy})+op("div",{q("phaseEnthalpyFlux")}),
+            op("diffusion",{q("effectivePhaseConductivity"),q("h")})+(q("phaseEnthalpySources")+pressureWork)},
+        {"correctPhase"+suffix,momentum,
+            phaseMass*(q("predictedVelocity")-(alpha/q("momentumDiagonal"))*op("gradient",{deltaP}))},
+        {"correctPhaseFlux"+suffix,op("pairedFaceFlux",{volumeFlux,massFlux}),
+            op("pairedFaceFlux",{volumeFlux-fluxCorrection,massFlux-q("faceDensity")*fluxCorrection})}
     };
 }
 std::vector<Equation> eulerianPressureRelations() {
+    const auto p=s("p"),deltaP=s("deltaP");
     return {
-        {"E_SHARED_PRESSURE",E::subtract(E::multiply(s("mixtureCompressibilityOverDt"),s("deltaP")),
-            op("diffusion",{s("sumFaceAlphaSquaredOverDiagonal"),s("deltaP")})),
-            E::subtract(E::subtract(s("sumMassSourceOverDensity"),op("div",{s("mixtureVolumeFlux")})),s("pressureHistory")),{}},
-        {"correctSharedP",s("p"),E::add(s("p"),E::multiply(s("pressureRelaxation"),s("deltaP"))),{}}
+        {"E_SHARED_PRESSURE",s("mixtureCompressibilityOverDt")*deltaP-op("diffusion",{s("sumFaceAlphaSquaredOverDiagonal"),deltaP}),
+            (s("sumMassSourceOverDensity")-op("div",{s("mixtureVolumeFlux")}))-s("pressureHistory")},
+        {"correctSharedP",p,p+s("pressureRelaxation")*deltaP}
     };
 }
 }

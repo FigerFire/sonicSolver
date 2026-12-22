@@ -1,3 +1,6 @@
+/// @file
+/// @brief 由同一阶段的标量反馈计算线性体力密度及其机械功。
+
 #pragma once
 #include "core/interfaces/SF_termKernel.h"
 

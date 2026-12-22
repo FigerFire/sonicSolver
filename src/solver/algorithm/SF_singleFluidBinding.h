@@ -1,10 +1,13 @@
+/// @file
+/// @brief 将已编译的单流体调用、区间和状态端口绑定到运行操作表。
+
 #pragma once
 #include "core/interfaces/SF_solverStepper.h"
 #include "solver/run/SF_planExecutor.h"
 #include "solver/system/SF_stateRealizer.h"
+#include "solver/system/SF_runtimeRequirements.h"
 namespace SF::SolverAlgorithm {
-void bindSingleFluidOperations(Run::OpRegistry&,const FDM::BoundaryConfig&,const FDM::PressureCorrectionConfig&,double pressureGamma,
-    const System::ExecutableEquationSystem&,const System::CompiledNumericalSystem&,
-    const System::CompiledSolvePlan&,const System::RuntimeRequirements&,
+/// @brief 将已冻结的编译产物与物理状态视图绑定至操作表。操作持有工作区，调用者保活系统和状态。
+void bindSingleFluidOperations(Run::OpRegistry&,const System::Program&,
     State::StateBundle&,const FDM::SolverServices&,System::StateRealization&,const double& maximumTimeStep);
 }

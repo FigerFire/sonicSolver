@@ -1,5 +1,5 @@
 /// @file SF_turbulentDispersion.cpp
-/// @brief 双欧拉相间力、热或质量传递闭式模型实现。
+/// @brief 计算湍流扩散力对相间动量交换的贡献。
 
 #include "SF_interphase.h"
 

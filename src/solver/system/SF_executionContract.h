@@ -1,7 +1,13 @@
+/// @file
+/// @brief 校验调用位置、系数发布、方程覆盖及状态版本之间的数据依赖。
+
 #pragma once
 #include "core/system/SF_solveProgram.h"
 namespace SF::System {
-void composeDefaultPlacement(const ExecutionProgram& program,ExecutionScope& root);
+/// Move contributions to their declared scope before resolving STATE inputs.
+void placeDefaultScopes(const ExecutionProgram& program,ExecutionScope& root);
+/// Order default siblings using compiled ports and keep the flat occurrence list in tree order.
+void orderDefaultCalls(const ExecutionProgram&,const StateRegistry&,CompiledExecutionProgram&);
 void validatePlacement(const ExecutionProgram& program,const ExecutionScope& root);
 /// @brief 将已选择 provider 的版本能力与唯一发布者冻结为读取契约。
 void bindCoefficientContracts(const StateRegistry&,CompiledExecutionProgram&);

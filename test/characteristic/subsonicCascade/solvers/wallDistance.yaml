@@ -1,0 +1,4 @@
+SonicFile: {object: solver, type: wallDistance}
+method: fastSweeping
+sources: [immersedWalls]
+fastSweeping: {exactBand: 3, tolerance: 1e-10, maxIterations: 64}

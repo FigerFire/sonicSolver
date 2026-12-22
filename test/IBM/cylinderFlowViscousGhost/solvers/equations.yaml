@@ -2,4 +2,4 @@
 SonicFile:
   object: solver
   type: equations
-preset: compressible
+preset: conservativeExplicit

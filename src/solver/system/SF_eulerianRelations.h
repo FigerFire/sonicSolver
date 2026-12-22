@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_eulerianRelations.h
 /// @brief 现有双欧拉内核的数学关系；不含时间步或耦合顺序。
+///
+/// @par 接口约定
+/// 此处描述数学关系或其算子。符号和算子携带形状与量纲；得到表达式不等于已选择空间格式或求解顺序。
 #include "core/system/SF_equationIR.h"
 namespace SF::System {
 namespace EulerianMathematics {

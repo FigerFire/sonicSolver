@@ -177,7 +177,7 @@ CompiledSolvePlan
 | Velocity Forcing IBM | serial one-step 完成 | Implemented |
 | fractional DFM IBM | serial one-step 完成 | Implemented |
 | surface KKT IBM | 72 iterations，relative residual `8.04775e-10` | Implemented |
-| MPI-2 forcing IBM | closure `max|Ju-Us| = 1.9613e-12` | Implemented |
+| MPI-2 forcing IBM | closure `max\|Ju-Us\| = 1.9613e-12` | Implemented |
 | `numericalFluxContract` | 迁移前已存在的 reconstructed Rusanov constant-stencil mismatch；本轮未改公式、容差或期望 | Legacy |
 
 指定的 `build-phase1a-tests` build tree 当前不存在；最终 CTest 在已重新配置为 `BUILD_TESTS=ON` 的 `build-tests` 上执行。四项中三个本轮相关测试完成，唯一未完成项为上表既有数值通量问题。

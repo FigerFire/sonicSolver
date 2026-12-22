@@ -1,0 +1,13 @@
+SonicFile: {object: fields, type: boundaries}
+U:
+  Left: zeroGradient
+  Right: zeroGradient
+  frontBack: empty
+p:
+  Left: zeroGradient
+  Right: zeroGradient
+  frontBack: empty
+rho:
+  Left: zeroGradient
+  Right: zeroGradient
+  frontBack: empty

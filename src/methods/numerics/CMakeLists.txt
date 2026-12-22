@@ -16,7 +16,6 @@ set(SF_NUMERICS_INCLUDE_DIRS
     ${CMAKE_SOURCE_DIR}/src/methods/math/discrete
     ${CMAKE_SOURCE_DIR}/src/core/config
     ${CMAKE_SOURCE_DIR}/src/models/initial
-    ${CMAKE_SOURCE_DIR}/src/models/ibm
     ${CMAKE_SOURCE_DIR}/src/models/physics
 )
 

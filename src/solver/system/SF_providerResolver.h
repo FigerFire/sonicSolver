@@ -6,13 +6,8 @@
 #include "SF_runtimeRequirements.h"
 #include "SF_stateRealization.h"
 #include "core/interfaces/SF_buildCapabilities.h"
-#include "core/config/SF_equationComposition.h"
 
 namespace SF::System {
-
-/// Missing mathematical realizations fail before lowering unsupported operator operands.
-std::string validateSolutionProviderContract(const StateRegistry& state,
-    const EquationCompositionConfig& composition);
 
 ExecutionCapabilitySignature compileExecutionCapabilities(
     const ExecutableEquationSystem& equations,
@@ -22,8 +17,7 @@ ExecutionCapabilitySignature compileExecutionCapabilities(
 std::vector<ResolvedOperationBinding> compileOperationBindings(
     const ExecutableEquationSystem& equations,
     const CompiledNumericalSystem& numerics,
-    CompiledSolvePlan& plan,
-    bool additionalContributions);
+    CompiledSolvePlan& plan);
 
 RuntimeReport reportOperationBindings(
     const CompiledSolvePlan& plan,

@@ -1,5 +1,5 @@
 /// @file SF_edges.cpp
-/// @brief 结构网格 block、edge 与生成流程实现。
+/// @brief 由端点和定义参数计算直线或圆弧边上的位置。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -11,43 +11,8 @@
 namespace SF {
 
 void ArcEdge::buildFromThreePoints(const Vector3& v0, const Vector3& v1, const Vector3& mid) {
-    Vector3 v01 = v1 - v0, v0mid = mid - v0;
-    Vector3 normal = cross(v01, v0mid);
-    double len = norm(normal) + 1e-30;
-    geom.axis = (1.0 / len) * normal;
-
-    Vector3 m01 = (v0 + v1) * 0.5, m0m = (v0 + mid) * 0.5;
-    Vector3 n01 = cross(geom.axis, v01);
-    Vector3 n0m = cross(geom.axis, v0mid);
-
-    double det = dot(cross(n01, n0m), geom.axis);
-    double t1 = 0;
-    if (std::abs(det) > 1e-20) {
-        Vector3 delta = m0m - m01;
-        t1 = dot(cross(delta, n0m), geom.axis) / det;
-    }
-    geom.center = { m01.x + t1*n01.x, m01.y + t1*n01.y, m01.z + t1*n01.z };
-
-    Vector3 r0 = v0 - geom.center;
-    geom.radius = norm(r0);
-    geom.startDir = normalize(r0);
-    geom.bitangent = cross(geom.axis, geom.startDir);
-
-    Vector3 r1 = v1 - geom.center;
-    Vector3 endDir = normalize(r1);
-    double cosA = dot(geom.startDir, endDir);
-    if (cosA > 1.0) cosA = 1.0; if (cosA < -1.0) cosA = -1.0;
-    double fullAngle = std::acos(cosA);
-    if (dot(cross(geom.startDir, endDir), geom.axis) < 0) fullAngle = 2.0*M_PI - fullAngle;
-
-    Vector3 rMid = normalize(mid - geom.center);
-    double sinMid = dot(cross(geom.startDir, rMid), geom.axis);
-    double cosMid = dot(geom.startDir, rMid);
-    double midAngle = std::atan2(sinMid, cosMid);
-    if (midAngle < 0) midAngle += 2.0*M_PI;
-
-    geom.angle = (midAngle < fullAngle) ? fullAngle : (fullAngle - 2.0*M_PI);
-    if (geom.angle < 0) geom.angle += 2.0*M_PI;
+    arcGeometry(v0, v1, mid, geom.center, geom.radius, geom.axis, geom.angle,
+                geom.startDir, geom.bitangent);
 }
 
 void ArcEdge::buildFromCenter(const Vector3& v0, const Vector3& v1, const Vector3& origin) {

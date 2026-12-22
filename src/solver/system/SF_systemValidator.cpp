@@ -113,23 +113,21 @@ void validateStageStorage(const StateRegistry& state,const CompiledExecutionProg
     for(const auto& child:node.children)validateStageStorage(state,program,child);
 }
 
-void validatePlanNode(const SolvePlanNode& node) {
+void validatePlanNode(const SolvePlanNode& node,const std::string& path="root") {
     if (node.id.empty()) {
-        throw std::runtime_error("Compiled solve plan contains an unnamed node.");
+        throw std::runtime_error("Unnamed plan node at "+path+" children="+std::to_string(node.children.size())+" name="+node.name+" operation="+node.operation+" owner="+node.provider+" occurrence="+node.occurrence);
     }
     if (node.children.empty() && node.operation.empty()) {
         throw std::runtime_error(
             "Compiled solve-plan leaf '"+node.id
             +"' has no explicit runtime operation ID.");
     }
-    for (const auto& child : node.children) validatePlanNode(child);
+    for(std::size_t i=0;i<node.children.size();++i)validatePlanNode(node.children[i],path+"/"+node.id+"["+std::to_string(i)+"]");
 }
 
 } // namespace
 
 void validate(const ResolvedSimulationSystem& system) {
-    if (system.coupling.status==CouplingStatus::Invalid)
-        throw std::runtime_error("Invalid explicitly selected coupling preset: "+system.coupling.reason);
     validateComposition(system.rawSystem);
     validateTransformations(system);
     validatePlanNode(system.solvePlan.root);

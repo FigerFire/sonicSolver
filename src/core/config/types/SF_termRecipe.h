@@ -1,12 +1,16 @@
 #pragma once
 /// @file SF_termRecipe.h
 /// @brief 数学 term 的空间离散职责与 built-in recipe contract。
+///
+/// @par 接口约定
+/// 读取 recipe 的属性不会执行阶段或计算通量。时间阶段数与空间模板宽度分别随各自的方法传给编译层。
 
 #include "core/config/types/SF_timeRecipe.h"
 
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SF::FDM {
@@ -39,8 +43,11 @@ enum class FluxSplitter {
     UpwindAdvection
 };
 
+/// @brief 动量黏性项的数学形式。由实际公式确定，与中心差分阶数及场存储正交。
+enum class ViscousForm { VectorLaplacian, DeviatoricStress };
+
 /// @brief 黏性通量中心差分阶数。
-enum class ViscousScheme { Central2, Central4 };
+enum class ViscousScheme { Central2, Central4, Central6 };
 /// @brief 显式源项族。
 enum class SourceKind { Gravity, MRF, WallHeat };
 
@@ -49,6 +56,8 @@ enum class TermRole { Convection, Diffusion, Source };
 enum class TemporalRole { ExplicitResidual };
 
 /// @brief 已注册且具有 production provider 的 built-in term recipe。
+enum class WaveSpeed { None, StencilMax, CharacteristicStencilMax };
+
 enum class TermRecipeId {
     Weno3Steger, Weno3Rusanov, Weno3LaxFriedrichs, Weno3Roe,
     Weno3LaxWendroff,
@@ -60,7 +69,7 @@ enum class TermRecipeId {
     Weno7LaxWendroff,
     Central2Explicit, Central4Explicit,
     GravityExplicit, MRFExplicit, WallHeatExplicit,
-    PrimitiveUpwind1
+    PrimitiveUpwind1, FdWeno5LaxFriedrichs, FdWeno5CharacteristicLF, FdWeno5Steger, Central6Explicit
 };
 
 /// @brief 不可逐项修改的空间 term 数值 contract。
@@ -74,6 +83,15 @@ public:
         return reconstruction_;
     }
     constexpr FluxSplitter flux() const { return flux_; }
+    constexpr bool fdWeno() const {
+        return id_==TermRecipeId::FdWeno5LaxFriedrichs
+            || id_==TermRecipeId::FdWeno5CharacteristicLF || id_==TermRecipeId::FdWeno5Steger;
+    }
+    constexpr WaveSpeed waveSpeed() const {
+        if (id_==TermRecipeId::FdWeno5LaxFriedrichs) return WaveSpeed::StencilMax;
+        if (id_==TermRecipeId::FdWeno5CharacteristicLF) return WaveSpeed::CharacteristicStencilMax;
+        return WaveSpeed::None;
+    }
     constexpr ViscousScheme diffusion() const { return diffusion_; }
     constexpr SourceKind source() const { return source_; }
     constexpr int haloWidth() const { return haloWidth_; }
@@ -97,7 +115,7 @@ public:
                 ConvectionScheme::WENO5,
                 ReconstructionVariable::Characteristic,
                 FluxSplitter::StegerWarming,diffusion,
-                SourceKind::Gravity,0};
+                SourceKind::Gravity,diffusion==ViscousScheme::Central6?3:0};
     }
     static constexpr TermRecipe sourceRecipe(
             TermRecipeId id, SourceKind source) {
@@ -223,7 +241,7 @@ inline TermRecipe builtInDiffusionRecipe(ViscousScheme scheme) {
     return TermRecipe::diffusionRecipe(
         scheme == ViscousScheme::Central2
             ? TermRecipeId::Central2Explicit
-            : TermRecipeId::Central4Explicit,
+            : scheme==ViscousScheme::Central6 ? TermRecipeId::Central6Explicit : TermRecipeId::Central4Explicit,
         scheme);
 }
 inline TermRecipe builtInSourceRecipe(SourceKind source) {
@@ -251,11 +269,41 @@ inline const char* toString(TermRecipeId id) {
         "weno7LaxWendroff",
         "central2Explicit", "central4Explicit",
         "gravityExplicit", "mrfExplicit", "wallHeatExplicit",
-        "primitiveUpwind1"
+        "primitiveUpwind1", "fdWeno5LaxFriedrichs", "fdWeno5CharacteristicLF", "fdWeno5Steger", "central6Explicit"
     };
     const auto index = static_cast<std::size_t>(id);
     if (index >= sizeof(names)/sizeof(names[0])) return "unknown";
     return names[index];
+}
+inline const char* toString(WaveSpeed speed) {
+    switch (speed) {
+        case WaveSpeed::StencilMax: return "stencilMax";
+        case WaveSpeed::CharacteristicStencilMax: return "characteristicStencilMax";
+        case WaveSpeed::None: return "none";
+    }
+    return "unknown";
+}
+
+inline TermRecipe fdWeno5Recipe(FluxSplitter split, WaveSpeed speed) {
+    if (split==FluxSplitter::StegerWarming && speed==WaveSpeed::None)
+        return TermRecipe::convectionRecipe(TermRecipeId::FdWeno5Steger,ConvectionScheme::WENO5,split,3);
+    if (split==FluxSplitter::LaxFriedrichs && speed!=WaveSpeed::None) {
+        const auto id=speed==WaveSpeed::StencilMax ? TermRecipeId::FdWeno5LaxFriedrichs
+            : TermRecipeId::FdWeno5CharacteristicLF;
+        return TermRecipe::convectionRecipe(id,ConvectionScheme::WENO5,split,3);
+    }
+    throw std::invalid_argument("FDWENO5 requires StegerWarming without waveSpeed, or LaxFriedrichs with an explicit waveSpeed.");
+}
+
+inline constexpr TermRecipeId fdWeno5Ids[] = {
+    TermRecipeId::FdWeno5LaxFriedrichs, TermRecipeId::FdWeno5CharacteristicLF, TermRecipeId::FdWeno5Steger};
+
+inline TermRecipe fdWeno5Recipe(TermRecipeId id) {
+    for (const auto valid : fdWeno5Ids)
+        if (valid==id)
+            return TermRecipe::convectionRecipe(id,ConvectionScheme::WENO5,
+                id==TermRecipeId::FdWeno5Steger ? FluxSplitter::StegerWarming : FluxSplitter::LaxFriedrichs,3);
+    throw std::invalid_argument("Unknown FDWENO5 recipe.");
 }
 inline const char* toString(TermRole role) {
     switch (role) {
@@ -275,6 +323,7 @@ inline const char* toString(TemporalRole role) {
 inline const char* toString(ViscousScheme scheme) {
     switch (scheme) {
         case ViscousScheme::Central2: return "CENTRAL2";
+        case ViscousScheme::Central6: return "CENTRAL6";
         case ViscousScheme::Central4: return "CENTRAL4";
     }
     return "CENTRAL2";

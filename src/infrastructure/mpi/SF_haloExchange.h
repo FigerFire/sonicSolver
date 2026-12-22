@@ -7,6 +7,9 @@
 
 /// @file SF_haloExchange.h
 /// @brief 基于 Mesh communication plan 的 Field halo 与 processor-face 通量通信。
+///
+/// @par 接口约定
+/// 调用者应按对象语义选择通信。共享状态和同一物理面的数值通量从 owner 复制；同一自由度的残差贡献要求和。串行接口保留相同的调用边界。
 
 #include "SF_communicationPlan.h"
 #include "core/field/SF_field.h"

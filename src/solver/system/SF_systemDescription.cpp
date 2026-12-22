@@ -47,6 +47,8 @@ const char* toString(OperationCapability capability) {
     switch (capability) {
         case OperationCapability::PhysicalTimeCommit:return "physical.time.commit";
         case OperationCapability::LevelSetExecution: return "interface.levelSet";
+        case OperationCapability::SparseLinearSolve:return "linear.sparse";
+        case OperationCapability::EulerianTurbulenceExecution:return "eulerian.turbulence";
         case OperationCapability::ScalarExplicit: return "scalar.explicit";
         case OperationCapability::StatePublication: return "state.publication";
         case OperationCapability::TemporalSynchronization: return "temporal.synchronization";

@@ -2,6 +2,9 @@
 
 /// @file SF_eulerianEulerian.h
 /// @brief 每相独立 U/rho/T、共享压力的 Eulerian–Eulerian PhaseSystem。
+///
+/// @par 接口约定
+/// 使用当前相状态和模型设置提供所需的物性或源项。每相数据、混合量与共享压力量具有不同归属；上层按方程请求相应结果。
 
 #include "SF_phaseSystem.h"
 #include "SF_phaseBoundary.h"

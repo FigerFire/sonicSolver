@@ -135,7 +135,7 @@ boundary/halo
 | Eulerian representative 完整 case | Passed 至 `2e-4`；末步 pressure residual `3.413064e-16`，phase mass/enthalpy 保持既有量级 |
 | RPI wall boiling 完整 case | Passed 至 `2e-4`；不再出现 borrowed-workspace failure |
 | RPI 一步基线 | `dt=1e-5`，`pIter=5`，`pResidual=2.660242e-10`，`phaseMass=3.213304e+03`，`phaseEnthalpy=1.062648e+09` |
-| variational DFM IBM，一步 | Passed；`max|Ju-Us|=0`，`dt=4.392680e-04` |
+| variational DFM IBM，一步 | Passed；`max\|Ju-Us\|=0`，`dt=4.392680e-04` |
 | Architecture CTest binaries | 5/5 existing binaries passed，包括 MPI/HYPRE tests |
 
 完整 CTest 不能重建。当前工作树缺少 CMake 引用的

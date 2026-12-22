@@ -1,5 +1,8 @@
 /// @file SF_state.h
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 保存水平集、法向、曲率、窄带及材料属性的数组与就绪状态。
+///
+/// @par 接口约定
+/// phi 改写后要区分原始标量、法向、曲率和材料系数各自是否已发布。采样或记录其中一个量不会更新其他量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -36,18 +39,16 @@ public:
     void initializeFromSets(const Field& field,
                             const MultiPhaseConfig& config);
 
-    /// @brief 按 0/phi 中的 boundaryField 条件更新 Level Set 边界值。
-    /// @param field 已加载网格和 set 的流场。
-    /// @param config 多相配置。
-    /// @brief 消费边界真实 owner 写入标记，供现有 runtime 失效 halo。
-    /// @brief 曲率只能消费由同一次 phi 刷新产生并发布的 normal stencil。
+    /// @brief phi 改写后，其法向、曲率和物性缓存均需重新准备。
     void invalidateNormalStencil() { normalStencilReady_=false; curvatureStencilReady_=false; hasMaterialProperties_=false; }
     void publishNormalStencil() { normalStencilReady_=true; }
     bool normalStencilReady() const { return normalStencilReady_; }
     void publishCurvatureStencil() { curvatureStencilReady_=true; }
     bool curvatureStencilReady() const { return curvatureStencilReady_; }
+    /// @brief 读出并清除边界改写标志，供调用方失效 halo。
     bool takeBoundaryModification() { const bool value=boundaryModified_; boundaryModified_=false; return value; }
 
+    /// @brief 按字段配置写入 phi 边界值。
     void applyBoundaryConditions(const Field& field,
                                  const MultiPhaseConfig& config);
 
@@ -55,15 +56,6 @@ public:
     /// @param field 参考网格。
     /// @param gradientTolerance 用户输入的最小有效梯度。
     void computeGeometry(const Field& field, double gradientTolerance);
-
-    /// @brief 解重初始化方程, 将 phi 推向 signed-distance 场。
-    /// @param field 参考网格。
-    /// @param pseudoSteps 伪时间步数, 必须大于0。
-    /// @param pseudoTimeStep 伪时间步长, 必须为正。
-    /// @param order WENO阶数, 仅支持3/5/7。
-    /// @param wenoEpsilon,wenoPower HJ-WENO 非线性权重参数。
-    /// @param signSmoothingFactor 符号函数平滑宽度相对网格尺度倍率。
-
 
     /// @brief 根据phi更新相态密度和黏度缓存。
     /// @param field 参考网格。

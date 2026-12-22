@@ -3,6 +3,9 @@
 /// @file SF_stateRegistry.h
 /// @brief STATE — base variables and their physical storage/closure contracts.
 /// Call input versions do not choose equation destinations, order or numerical recipes.
+///
+/// @par 接口约定
+/// 状态符号、读取版本和目标视图分别描述“读什么”和“读哪份”。声明依赖或绑定输入时不刷新数据，实际可读性由发布过程决定。
 
 #include "core/system/SF_formula.h"
 #include "core/system/SF_dataContract.h"

@@ -352,7 +352,10 @@ struct HypreSolverSession::Impl {
                 return result;
             }
         }
-        const bool rebuilt = !samePattern(system);
+        // A local graph change requires collective matrix creation and Setup.
+        int rebuildRequired = samePattern(system) ? 0 : 1;
+        MPI_Allreduce(MPI_IN_PLACE, &rebuildRequired, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+        const bool rebuilt = rebuildRequired != 0;
         if (rebuilt) rebuild(system);
         updateMatrix(system);
         const auto rows = updateVectors(system);

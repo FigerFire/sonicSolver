@@ -69,8 +69,7 @@ namespace   SF{
             std::ostringstream oss;
             oss << label << " declares nGhost=" << nGhost
                 << ", but convection=" << config.convectionScheme
-                << " and ILW=" << config.ilwOrder
-                << " require at least " << required
+                << " and the enabled boundary reconstructions require at least " << required
                 << " ghost layers. Please regenerate or edit the SFM "
                 << "#Information ghost-count field explicitly.";
             SF::broadcast("Fatal: ", oss.str());
@@ -571,9 +570,6 @@ namespace   SF{
 
     
     /// @brief 线性外推坐标
-    /// @param targetIdx (i,j,k) 待生成的虚胞坐标
-    /// @param nearIdx (ni,nj,nk) 靠近边界的第一个点（供体1）
-    /// @param farIdx (fi,fj,fk) 远离边界的第二个点（供体2）
     void Mesh::extrapolateCoord(SF::Field& field, 
                                 int i,  int j,  int k, 
                                 int ni, int nj, int nk, 

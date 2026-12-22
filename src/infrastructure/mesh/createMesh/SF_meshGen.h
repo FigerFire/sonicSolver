@@ -1,5 +1,5 @@
 /// @file SF_meshGen.h
-/// @brief 结构网格 block、edge 与生成流程实现。
+/// @brief 用给定块、边和网格划分构造结构化插值网格。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -36,6 +36,7 @@ struct MeshEdge {
 struct MeshFacePatch {
     std::string name;
     std::vector<std::array<int, 4>> faces;
+    std::string type = "patch";
 };
 
 struct MeshParameters {
@@ -52,6 +53,16 @@ struct MeshParameters {
 // ============================================================
 
 namespace MeshGen {
+
+/// @brief 正向结构网格轴上的节点参数，grade 是相邻间距的公比。
+double blockAxisCoordinate(int node, int nodeCount, double grade);
+
+/// @brief Hex 各轴正向的四条边，供 TFI 和边上布种预览共用。
+inline constexpr int blockAxisEdges[3][4][2] = {
+    {{0,1}, {3,2}, {4,5}, {7,6}},
+    {{0,3}, {1,2}, {4,7}, {5,6}},
+    {{0,4}, {1,5}, {3,7}, {2,6}}
+};
 
 /// 从 meshParameters 生成所有 block 的结构化点
 /// @param params  解析后的网格参数

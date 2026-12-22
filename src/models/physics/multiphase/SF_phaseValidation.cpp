@@ -1,5 +1,5 @@
 /// @file SF_phaseValidation.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 检查相的角色、热物性和多相模型配置是否相容。
 
 #include "SF_phaseProperties.h"
 #include "SF_phaseChange.h"

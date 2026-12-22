@@ -2,6 +2,9 @@
 
 /// @file SF_planExecutor.h
 /// @brief Runtime-neutral traversal of structured compiled control flow.
+///
+/// @par 接口约定
+/// 计划解释器按树执行已绑定操作，循环停止由残差或信号决定。执行位置和采样可用性不同，应按本轮真实发布的残差判断。
 
 #include "core/system/SF_solveProgram.h"
 
@@ -82,6 +85,10 @@ public:
     /// @brief 启动时验证并封存，调用者必须保持该计划不变且存活至操作表释放。
     static void sealBindings(const System::CompiledSolvePlan& plan,OpRegistry& operations);
 
+    /// @brief 遍历已编译的作用域和循环，叶节点以当前执行位置调用已绑定操作。
+    /// @param[in] plan 在执行期间保持有效的控制流。
+    /// @param[in] operations 本次计划的运行操作及其所借用的资源。
+    /// @param[in] trace 可选的观测上下文，不用于选择算法。
     static void execute(const System::CompiledSolvePlan& plan,
                         const OpRegistry& operations,
                         const PlanTraceContext* trace = nullptr);

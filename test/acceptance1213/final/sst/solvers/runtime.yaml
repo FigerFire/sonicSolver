@@ -1,0 +1,25 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "runtime"
+  },
+  "startTime": 0,
+  "endTime": 10,
+  "endStep": 2,
+  "CFL": 0.5,
+  "maxDeltaT": 1e-05,
+  "writeControl": "timeStep",
+  "writeInterval": 1,
+  "writeInitial": true,
+  "createMesh": false,
+  "output": {
+    "jobName": "Poiseuille",
+    "outputDir": "result"
+  },
+  "parallel": {
+    "enabled": false,
+    "nProcs": 1,
+    "split": "auto",
+    "haloTolerance": 1e-05
+  }
+}

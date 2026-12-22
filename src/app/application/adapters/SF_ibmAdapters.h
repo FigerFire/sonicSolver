@@ -6,10 +6,13 @@
 /// Data flow:
 ///   IBM::IB / CompositeIB
 ///       -> application adapter
-///       -> IImmersedBoundary / IImmersedConstraint
+///       -> IImmersedBoundary
 ///       -> existing numerical caller
 ///
 /// Adapter 不选择 solver runner、IBM 数学方法或 timestep lifecycle。
+///
+/// @par 接口约定
+/// 调用方提供单 patch 或多 patch 的当前 Field、求值时刻和 dt。适配器把请求交给已绑定的 IBM Ghost 边界对象。
 
 #include "core/interfaces/SF_boundaryPipeline.h"
 #include "core/interfaces/SF_executionRuntime.h"
@@ -28,26 +31,9 @@ namespace Application::Adapters {
 class IBBoundaryAdapter final : public FDM::IImmersedBoundary {
 public:
     explicit IBBoundaryAdapter(IBM::IB* ibm);
+    bool commitGeometry(Field&,double) override;
+    FDM::IStencilBoundary* stencilBoundary() override;
     void apply(Field& field, double time, double dt) override;
-private:
-    IBM::IB* ibm_ = nullptr;
-};
-
-/// @brief 把 IBM manager 的变分乘子阶段注入统一 flow algorithm。
-class IBConstraintAdapter final : public FDM::IImmersedConstraint {
-public:
-    explicit IBConstraintAdapter(IBM::IB* ibm);
-    const FDM::IImmersedSystem* systemProvider() const override;
-    void setExecutionRuntime(FDM::IExecutionRuntime* runtime) override;
-    FDM::ImmersedConstraintResult projectPredictedState(
-        const std::vector<Field*>& fields,
-        double targetTime,
-        double dt) override;
-    const FDM::ImmersedSurfaceSystem& prepareMonolithicSystem(
-        Field& field, double targetTime, double dt) override;
-    FDM::ImmersedConstraintResult acceptMonolithicSolution(
-        Field& field, double targetTime, double dt,
-        const FDM::ImmersedKKTState& state) override;
 private:
     IBM::IB* ibm_ = nullptr;
 };

@@ -1,0 +1,10 @@
+# Mesh registry.
+SonicFile:
+  object: mesh
+  type: registry
+files: [mesh/mesh.sfm]
+generation:
+  type: structuredMesh
+  file: mesh/generation.yaml
+
+periodic: {axis: y, lower: Bottom, upper: Top, length: 1.1}

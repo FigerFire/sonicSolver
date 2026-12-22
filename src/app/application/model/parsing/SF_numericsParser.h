@@ -1,3 +1,9 @@
+/// @file
+/// @brief 将时间方法、对流重构、通量和扩散选项解析为离散配置。
+///
+/// @par 接口约定
+/// 输入为用户配置名称和参数，返回有类型的算法选择。这里只做解码；数值运行需要后续的方法绑定。
+
 #pragma once
 
 #include "SF_parserCommon.h"
@@ -92,25 +98,6 @@ inline FluxSplitter parseFluxSplitter(const std::string& value) {
           "regular cases, WENO3+LaxFriedrichs for IBM/ILW debug, Roe for "
           "direct face-flux checks.");
 }
-/// @brief Parse the IBM near-wall WENO closure mode.
-/// @param value User-facing string such as `"Downgrade"`, `"LowOrder"` or `"ILW"`.
-/// @return Strongly typed IBM boundary scheme; empty input keeps low-order.
-inline IBMBoundaryScheme parseIBMBoundaryScheme(const std::string& value) {
-    std::string t = normalizeToken(value);
-    if (t.empty() || t == "downgrade" || t == "loworder"
-        || t == "firstorder") {
-        return IBMBoundaryScheme::LowOrder;
-    }
-    if (t == "ilw" || t == "highorder" || t == "highorderilw") {
-        return IBMBoundaryScheme::ILW;
-    }
-    throw std::invalid_argument(
-        "Unsupported IBM WENO closure '" + value
-        + "'. Supported closures: Downgrade/LowOrder or ILW. "
-          "Use ILW only when [numerics].ILW is configured with the requested "
-          "WENO order; use Downgrade for explicit low-order IBM debugging.");
-}
-/// @brief 解析 IBM 主方法；未实现的 direct/continuous forcing 不会被替换。
 /// @brief Resolve one user token to a complete built-in time recipe.
 inline TimeRecipe resolveTimeRecipe(const std::string& value) {
     std::string t = normalizeToken(value);
@@ -130,16 +117,19 @@ inline TimeRecipe resolveTimeRecipe(const std::string& value) {
 inline ViscousScheme parseViscousScheme(const std::string& value) {
     std::string t = normalizeToken(value);
     if (t.empty() || t == "central2" || t == "cd2") return ViscousScheme::Central2;
+    if (t == "central6" || t == "cd6") return ViscousScheme::Central6;
     if (t == "central4" || t == "cd4") return ViscousScheme::Central4;
     throw std::invalid_argument(
         "Unsupported viscous scheme '" + value
-        + "'. Supported schemes: CENTRAL2, CENTRAL4. Recommended pairing: "
+        + "'. Supported schemes: CENTRAL2, CENTRAL4, CENTRAL6. Recommended pairing: "
           "CENTRAL2 for current viscous/turbulence validation; CENTRAL4 only "
           "after boundary stencils are verified.");
 }
 /// @brief Resolve only source-registered built-in convection recipe names.
 inline TermRecipe resolveConvectionTermRecipe(const std::string& value) {
     const std::string token = normalizeToken(value);
+    for (const auto id : fdWeno5Ids)
+        if (token == normalizeToken(toString(id))) return fdWeno5Recipe(id);
     if (token == "primitiveupwind1") {
         return TermRecipe::primitiveUpwindRecipe();
     }
@@ -166,12 +156,13 @@ inline TermRecipe resolveDiffusionTermRecipe(const std::string& value) {
     if (token == "central2explicit") {
         return builtInDiffusionRecipe(ViscousScheme::Central2);
     }
+    if (token == "central6explicit") return builtInDiffusionRecipe(ViscousScheme::Central6);
     if (token == "central4explicit") {
         return builtInDiffusionRecipe(ViscousScheme::Central4);
     }
     throw std::invalid_argument(
         "Unsupported diffusion term recipe '"+value
-        +"'. Supported recipe: central2Explicit or central4Explicit.");
+        +"'. Supported recipe: central2Explicit, central4Explicit or central6Explicit.");
 }
 // 校验已移入 core/config/SF_numericsPolicy.h（typed 值对象自校验）。
 } // namespace SF::FDM

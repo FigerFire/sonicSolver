@@ -1,0 +1,24 @@
+SonicFile:
+  object: fields
+  type: registry
+internalField:
+  type: internalField
+  file: fields/internalField.yaml
+boundaries:
+  type: boundary
+  file: fields/boundaries.yaml
+rho:
+  type: scalar
+  domain: fluid
+  location: point
+  storage: primary
+U:
+  type: vector
+  domain: fluid
+  location: point
+  storage: primary
+p:
+  type: scalar
+  domain: fluid
+  location: point
+  storage: primary

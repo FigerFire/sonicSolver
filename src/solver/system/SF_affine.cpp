@@ -1,3 +1,6 @@
+/// @file
+/// @brief 针对 HOW 目标分解局部仿射等式，生成系数和状态读取契约。
+
 #include "SF_affine.h"
 #include "SF_formulaCompiler.h"
 #include "SF_stateRealization.h"
@@ -49,7 +52,9 @@ CompiledEquationCall compileLocalAffine(const ExecutableEquationSystem& system,c
         throw std::runtime_error("Unsupported LocalAffine target structure");
     };
     auto pair=split(split,residual);contract.coefficient=std::move(pair.a);contract.remainder=std::move(pair.r);
-    CompiledEquationCall result;result.source=call;result.target.symbol=target.id;result.target.kind=call.target.kind;result.stageLocal=call.stageScoped;result.equationMethod="LocalAffine";result.backendProvider=ScalarOps::Provider;result.calls={{call.equation,target.id}};result.writes={target.id};result.stateUses=valueReads;for(const auto& input:valueReads)result.reads.push_back(input.symbol);result.stateEffects={{target.id,true,false,true,true}};
+    CompiledEquationCall result;
+    result.bindRuntime=SolverAlgorithm::bindAffine;
+    result.source=call;result.target.symbol=target.id;result.target.kind=call.target.kind;result.stageLocal=call.stageScoped;result.equationMethod="LocalAffine";result.backendProvider=ScalarOps::Provider;result.calls={{call.equation,target.id}};result.writes={target.id};result.stateUses=valueReads;result.stateEffects={{target.id,true,false,true,true}};
     if(call.target.kind!=TargetKind::Physical) {
         result.target.workspace="state."+target.id+(call.target.kind==TargetKind::Working?".Working":".Correction");
         result.stateEffects.clear();result.workspaceProvides={result.target.workspace};

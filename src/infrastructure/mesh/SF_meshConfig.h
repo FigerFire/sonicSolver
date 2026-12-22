@@ -19,7 +19,6 @@ struct MeshRuntimeConfig {
     double idealGasConstant = 287.05;
     int requiredGhostLayers = 1;
     std::string convectionScheme = "WENO5";
-    int ilwOrder = 0;
     bool parallelEnabled = false;
     int parallelProcessCount = 1;
     bool automaticPartition = false;

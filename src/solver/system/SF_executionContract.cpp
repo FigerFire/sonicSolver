@@ -1,3 +1,6 @@
+/// @file
+/// @brief 校验调用位置、系数发布、方程覆盖及状态版本之间的数据依赖。
+
 #include "SF_executionContract.h"
 #include "SF_numericalSystem.h"
 #include "SF_scalarMethod.h"
@@ -96,7 +99,7 @@ void validateMathematicalCoverage(const ExecutableEquationSystem& system,
     visit(visit,plan.root);
 }
 
-void composeDefaultPlacement(const ExecutionProgram& program,ExecutionScope& root) {
+void placeDefaultScopes(const ExecutionProgram& program,ExecutionScope& root) {
     // Explicit placement belongs to default composition, never to authored HOW.
     std::map<std::string,std::string> destinations;
     for(const auto& requirement:program.requirements)if(!requirement.scope.empty()) {
@@ -115,6 +118,97 @@ void composeDefaultPlacement(const ExecutionProgram& program,ExecutionScope& roo
         auto value=std::move(*source);root.children.erase(source);scopes.clear();locate(locate,root,scopes);scopes.front()->children.push_back(std::move(value));
     }
 
+}
+
+namespace {
+bool storageOverlaps(const StateRegistry& state,const std::string& a,const std::string& b) {
+        if (a==b) return true;
+        if (!state.contains(a) || !state.contains(b)) return false;
+        const auto& x=state.at(a);const auto& y=state.at(b);
+        if (x.readOnly() || y.readOnly()
+            || x.storageKey.empty() || x.storageKey!=y.storageKey
+            || x.storageBinding!=y.storageBinding
+            || x.location!=y.location) return false;
+        return x.componentOffset<y.componentOffset+y.components && y.componentOffset<x.componentOffset+x.components;
+}
+
+bool intersects(const std::vector<std::string>& a,const std::vector<std::string>& b) {
+    return std::any_of(a.begin(),a.end(),[&](const auto& key){return std::find(b.begin(),b.end(),key)!=b.end();});
+}
+
+// An explicit RHS reads the prepared stage and writes its residual. It does
+// not publish a new stage value before the collective advance barrier.
+bool supplies(const CompiledEquationCall& producer,const CompiledEquationCall& consumer) {
+    // A fused update reads one common input snapshot. Its member list
+    // determines adjacency and order, never mutual Current write dependencies.
+    if(!producer.fusionKey.empty() && producer.fusionKey==consumer.fusionKey)return false;
+    if(intersects(producer.workspaceProvides,consumer.workspaceRequires)
+        || intersects(producer.stageProvides,consumer.stageRequires))return true;
+    if(producer.temporalResidual)return false;
+    for(const auto& read:consumer.stateUses) {
+        if(read.version==StateVersion::OldTime || read.version==StateVersion::Lagged)continue;
+        if(read.version==StateVersion::Frozen) {
+            if(read.perIteration && !producer.stageLocal && producer.target.kind==read.kind
+                && producer.target.symbol==read.symbol)return true;
+            if(producer.coefficientVersion==StateVersion::Frozen &&
+               std::find(producer.coefficientStates.begin(),producer.coefficientStates.end(),read.symbol)!=producer.coefficientStates.end())return true;
+            continue;
+        }
+        if((read.version==StateVersion::Stage)!=producer.stageLocal)continue;
+        if(read.kind==producer.target.kind && read.symbol==producer.target.symbol)return true;
+        if(read.kind==TargetKind::Physical)for(const auto& effect:producer.stateEffects)
+            if(effect.publish && effect.symbol==read.symbol)return true;
+    }
+    return false;
+}
+
+bool independent(const StateRegistry& state,const CompiledEquationCall& a,const CompiledEquationCall& b) {
+    if(!a.fusionKey.empty() || !b.fusionKey.empty()
+        || (a.temporalResidual || a.stageLocal)!=(b.temporalResidual || b.stageLocal)
+        || a.source.stageScoped!=b.source.stageScoped
+        || a.source.stepScoped!=b.source.stepScoped || a.writes.empty() || b.writes.empty())return false;
+    const auto conflicts=[&](const CompiledEquationCall& x,const CompiledEquationCall& y) {
+        auto outputs=x.writes;
+        for(const auto& effect:x.stateEffects)outputs.push_back(effect.symbol);
+        auto other=y.writes;
+        for(const auto& effect:y.stateEffects)other.push_back(effect.symbol);
+        for(const auto& out:outputs) {
+            for(const auto& target:other)if(storageOverlaps(state,out,target))return true;
+            for(const auto& use:y.stateUses) {
+                if(use.version==StateVersion::OldTime || use.version==StateVersion::Lagged)continue;
+                if(x.temporalResidual && use.version==StateVersion::Stage)continue;
+                if(storageOverlaps(state,out,use.symbol))return true;
+                // A lazy reader also consumes the backing variables of its relation.
+                std::set<std::string> seen;
+                const auto depends=[&](const auto& self,const std::string& id)->bool {
+                    if(!state.contains(id) || !seen.insert(id).second)return false;
+                    const auto& symbol=state.at(id);
+                    if(symbol.evaluation!=StateEvaluation::Lazy)return false;
+                    for(const auto& input:symbol.dependencies)
+                        if(storageOverlaps(state,out,input) || self(self,input))return true;
+                    return false;
+                };
+                if(depends(depends,use.symbol))return true;
+            }
+        }
+        return intersects(x.workspaceProvides,y.workspaceProvides) || intersects(x.stageProvides,y.stageProvides)
+            || intersects(x.workspaceInvalidates,y.workspaceProvides) || intersects(x.workspaceInvalidates,y.workspaceRequires)
+            || intersects(x.workspaceInvalidates,y.workspaceInvalidates)
+            || intersects(x.coefficientProvides,y.coefficientProvides)
+            || intersects(x.numericalWorkspaces,y.numericalWorkspaces)
+            || (!x.stageWorkspace.empty() && x.stageWorkspace==y.stageWorkspace)
+            || (!x.oldTimeWorkspace.empty() && x.oldTimeWorkspace==y.oldTimeWorkspace)
+            || (!x.residualWorkspace.empty() && x.residualWorkspace==y.residualWorkspace)
+            || (!x.target.workspace.empty() && x.target.workspace==y.target.workspace);
+    };
+    return !conflicts(a,b) && !conflicts(b,a);
+}
+}
+
+void orderDefaultCalls(const ExecutionProgram& program,const StateRegistry& state,CompiledExecutionProgram& compiled) {
+    if(program.requirements.empty())return;
+    std::map<std::string,std::size_t> positions;
+    for(std::size_t i=0;i<compiled.steps.size();++i)positions.emplace(compiled.steps[i].source.occurrence,i);
     const auto compose=[&](const auto& self,ExecutionScope& scope,bool top)->void {
         const auto index=[&](const std::string& selector) {
             std::vector<std::size_t> found;
@@ -126,9 +220,18 @@ void composeDefaultPlacement(const ExecutionProgram& program,ExecutionScope& roo
         };
         std::vector<std::pair<std::size_t,std::size_t>> edges;
         std::set<std::size_t> inserted;
+        std::map<std::size_t,std::int16_t> priorities;
         for (const auto& requirement:program.requirements) {
             if (requirement.scope.empty()? !top:!matches(scope,requirement.scope)) continue;
             const auto subject=index(requirement.occurrence);inserted.insert(subject);
+            if(requirement.priority) {
+                auto& node=scope.children[subject];
+                if(node.kind!=ExecutionKind::EquationCall)
+                    throw std::runtime_error("Priority requires a single contributed equation: "+requirement.occurrence);
+                if(!priorities.emplace(subject,*requirement.priority).second && node.priority!=*requirement.priority)
+                    throw std::runtime_error("Conflicting priorities: "+requirement.occurrence);
+                node.priority=*requirement.priority;
+            }
             for (const auto& before:requirement.before) edges.push_back({subject,index(before)});
             for (const auto& after:requirement.after) edges.push_back({index(after),subject});
         }
@@ -138,12 +241,42 @@ void composeDefaultPlacement(const ExecutionProgram& program,ExecutionScope& roo
             for (std::size_t i=0;i<scope.children.size();++i) if (!inserted.count(i)) {
                 if (previous<scope.children.size()) edges.push_back({previous,i});previous=i;
             }
-            std::vector<std::size_t> order;std::set<std::size_t> done;
+            const auto call=[&](std::size_t i)->const CompiledEquationCall& {
+                return compiled.steps.at(positions.at(scope.children[i].step.occurrence));
+            };
+            for(auto i:inserted)for(auto j:inserted) {
+                if(i==j || scope.children[i].kind!=ExecutionKind::EquationCall ||
+                    scope.children[j].kind!=ExecutionKind::EquationCall)continue;
+                if(supplies(call(i),call(j)))edges.emplace_back(i,j);
+            }
+            // Check every unordered pair before picking a priority. Otherwise
+            // an early choice can conceal a conflicting writer not yet ready.
+            std::vector<std::vector<std::size_t>> successors(scope.children.size());
+            for(auto [from,to]:edges)successors[from].push_back(to);
+            std::map<std::size_t,std::set<std::size_t>> reachable;
+            for(auto from:inserted) {
+                auto& seen=reachable[from];
+                const auto walk=[&](const auto& self,std::size_t node)->void {
+                    for(auto next:successors[node])if(seen.insert(next).second)self(self,next);
+                };
+                walk(walk,from);
+            }
+            for(auto i:inserted)for(auto j:inserted) {
+                if(i>=j || reachable[i].count(j) || reachable[j].count(i))continue;
+                if(scope.children[i].kind!=ExecutionKind::EquationCall || scope.children[j].kind!=ExecutionKind::EquationCall)
+                    throw std::runtime_error("Unordered HOW groups need explicit placement in scope "+scope.id);
+                if(!independent(state,call(i),call(j)))
+                    throw std::runtime_error("HOW needs explicit ordering or versions for "+call(i).source.occurrence+" and "+call(j).source.occurrence+" in "+scope.id);
+            }
+            std::vector<std::size_t> order;
+            std::vector<std::size_t> pending(scope.children.size());
+            for(auto [from,to]:edges)++pending[to];
+            std::set<std::size_t> done;
             while (order.size()<scope.children.size()) {
                 std::vector<std::size_t> ready,placed;
                 for (std::size_t i=0;i<scope.children.size();++i) {
                     if (done.count(i)) continue;
-                    if (std::any_of(edges.begin(),edges.end(),[&](auto edge){return edge.second==i && !done.count(edge.first);})) continue;
+                    if(pending[i])continue;
                     ready.push_back(i);if (inserted.count(i)) placed.push_back(i);
                 }
                 if (ready.empty()) {
@@ -152,15 +285,31 @@ void composeDefaultPlacement(const ExecutionProgram& program,ExecutionScope& roo
                         unresolved+=(scope.children[i].id.empty()?scope.children[i].step.equation:scope.children[i].id)+" ";
                     throw std::runtime_error("HOW dependency cycle in default placement scope '"+scope.id+"'; blocked occurrences: "+unresolved);
                 }
-                if (ready.size()>1) throw std::runtime_error("Ambiguous default HOW placement in scope '"+scope.id+"'; select an explicit HOW or declare the numerical placement relation.");
-                const auto next=placed.empty()?ready.front():placed.front();done.insert(next);order.push_back(next);
+                if(ready.size()>1) {
+                    if(placed.size()!=ready.size() || std::any_of(ready.begin(),ready.end(),[&](auto i) {
+                        return scope.children[i].kind!=ExecutionKind::EquationCall;
+                    }))throw std::runtime_error("Ambiguous default HOW position relative to backbone in scope "+scope.id);
+                }
+                const auto next=*std::max_element(ready.begin(),ready.end(),[&](auto a,auto b){
+                    return scope.children[a].priority<scope.children[b].priority;
+                });
+                done.insert(next);order.push_back(next);
+                for(auto child:successors[next])--pending[child];
             }
             auto original=std::move(scope.children);
             for (auto i:order) scope.children.push_back(std::move(original[i]));
         }
         for (auto& child:scope.children) self(self,child,false);
     };
-    compose(compose,root,true);
+    compose(compose,compiled.root,true);
+    auto original=std::move(compiled.steps);
+    compiled.steps.clear();compiled.steps.reserve(original.size());
+    const auto flatten=[&](const auto& self,const ExecutionScope& node)->void {
+        if(node.kind==ExecutionKind::EquationCall || node.kind==ExecutionKind::BlockSolve)
+            compiled.steps.push_back(std::move(original.at(positions.at(node.step.occurrence))));
+        for(const auto& child:node.children)self(self,child);
+    };
+    flatten(flatten,compiled.root);
 }
 void validatePlacement(const ExecutionProgram& program,const ExecutionScope& root) {
     std::map<std::string,const ExecutionScope*> scopes;
@@ -502,16 +651,7 @@ void validateDataFlow(const StateRegistry& state,const CompiledExecutionProgram&
         stack.pop_back();color[id]=2;
     };
     for (const auto& symbol:state.symbols()) visit(visit,symbol.id);
-    const auto overlaps=[&](const std::string& a,const std::string& b) {
-        if (a==b) return true;
-        if (!state.contains(a) || !state.contains(b)) return false;
-        const auto& x=state.at(a);const auto& y=state.at(b);
-        if (x.readOnly() || y.readOnly()
-            || x.storageKey.empty() || x.storageKey!=y.storageKey
-            || x.storageBinding!=y.storageBinding
-            || x.location!=y.location) return false;
-        return x.componentOffset<y.componentOffset+y.components && y.componentOffset<x.componentOffset+x.components;
-    };
+    const auto overlaps=[&](const std::string& a,const std::string& b){return storageOverlaps(state,a,b);};
     std::map<std::string,Revision> revisions;
     std::map<std::string,std::map<std::string,int>> published;
     std::map<std::string,std::vector<StateUse>> relationInputs;

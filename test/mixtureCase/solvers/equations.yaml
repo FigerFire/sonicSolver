@@ -1,5 +1,0 @@
-# Flow equation system.
-SonicFile:
-  object: solver
-  type: equations
-preset: compressible

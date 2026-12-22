@@ -1,5 +1,5 @@
 /// @file SF_phaseProperties.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 查询相系统类型、相的身份与符号约定。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

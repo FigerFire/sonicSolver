@@ -1,3 +1,4 @@
+#include "core/system/SF_how.h"
 /// @file SF_turbulenceSystemContribution.cpp
 /// @brief Turbulence unknown, equation, closure, and schedule contributions.
 
@@ -40,7 +41,7 @@ void addEulerian(System::SystemContribution& system,const SystemContributionSpec
         const auto prefix="phase"+std::to_string(at-spec.phaseOrder.begin())+".";
         const auto closure="mu_t."+phase;closures.push_back(closure);
         addEulerianState(system,closure,prefix+"mu_t",phase,true);
-        system.addEquation(eulerianClosureMathematics(spec.model,phase));
+        system.addEquation(eddyViscosityRelation(spec.model,phase));
         if (transport) for (const auto& variable:std::vector<std::string>{"k",second}) {
             const auto id=variable+"."+phase;inputs.push_back(id);
             addEulerianState(system,id,prefix+variable,phase,false);
@@ -49,8 +50,7 @@ void addEulerian(System::SystemContribution& system,const SystemContributionSpec
     }
     const auto contributeCalls=[&](const auto& members,const char* method) {
         for (const auto& id:members) {
-            System::ExecutionScope call;call.kind=System::ExecutionKind::EquationCall;
-            call.step={id,{id}};system.addExecution(std::move(call));
+            system.addExecution(System::How::call({id,{id}}));
             system.bindNumerics({id,method,members});
         }
     };
@@ -94,13 +94,8 @@ void contribute(
             closure.initializationRequired=closure.boundaryRequired=closure.restartEligible=false;
             closure.origin={System::OriginKind::Model,spec.model};
             closure.signature=mathematicalSignature(closure.id);system.addState(std::move(closure));
-            system.addEquation(System::Equation{"mu_t",mathematicalSymbol("mu_t"),
-                mathematicalSymbol("Smagorinsky.eddyDynamicViscosity"),
-                {System::OriginKind::Model,spec.model}});
-            System::ExecutionScope call;
-            call.kind=System::ExecutionKind::EquationCall;
-            call.step={"mu_t",{"mu_t"}};
-            system.addExecution(std::move(call));
+            system.addEquation(eddyViscosityRelation(spec.model));
+            system.addExecution(System::How::call({"mu_t",{"mu_t"}}));
             system.bindNumerics({"mu_t","TurbulenceClosure"});
             system.placement.push_back({{},"equation:mu_t",{}, {"first-of:equation:continuity|equation:momentum"}});
         }
@@ -169,13 +164,12 @@ void contribute(
                 system.addEquation(std::move(equation));
             for(const auto& equation:localEquations)system.addEquation(equation);
             if(!spec.fixedVolumeTransport) {
-                System::ExecutionScope closure;closure.kind=System::ExecutionKind::EquationCall;
-                closure.frequency=System::ExecutionFrequency::Stage;closure.step={"SST.F1",{"SST.F1"},"sst.closure"};
-                System::ExecutionScope viscosityCall;viscosityCall.kind=System::ExecutionKind::EquationCall;
-                viscosityCall.frequency=System::ExecutionFrequency::Stage;
-                viscosityCall.step={viscosityEquation,{viscosityId},"sst.viscosity"};
-                system.addExecution(std::move(viscosityCall));
-                system.addExecution(std::move(closure));system.bindNumerics({"SST.F1","SSTCentral2",outputs});
+                using System::ExecutionFrequency;
+                system.addExecution(System::How::call({viscosityEquation,{viscosityId},"sst.viscosity"},
+                    0,{},ExecutionFrequency::Stage));
+                system.addExecution(System::How::call({"SST.F1",{"SST.F1"},"sst.closure"},
+                    0,{},ExecutionFrequency::Stage));
+                system.bindNumerics({"SST.F1","SSTCentral2",outputs});
                 std::vector<System::StateUse> reads={
                     {closureDensity,spec.closureDensity.empty()?System::StateVersion::Stage:System::StateVersion::Current},
                     {closureVelocity.empty()?"rhoU":closureVelocity,closureVelocity.empty()?System::StateVersion::Stage:System::StateVersion::Current},
@@ -191,9 +185,7 @@ void contribute(
                 std::string previous="SST.F1";
                 for(const auto& equation:localEquations) {
                     const auto id=equation.id,step="sst."+id.substr(4);
-                    System::ExecutionScope coefficient;coefficient.kind=System::ExecutionKind::EquationCall;
-                    coefficient.frequency=System::ExecutionFrequency::Stage;coefficient.step={id,{id},step};
-                    system.addExecution(std::move(coefficient));
+                    system.addExecution(System::How::call({id,{id},step},0,{},ExecutionFrequency::Stage));
                     std::vector<System::StateUse> reads;
                     const auto& output=*std::find_if(system.states.begin(),system.states.end(),[&](const auto& state){return state.id==id;});
                     for(const auto& input:output.dependencies)reads.push_back({input,System::StateVersion::Stage});
@@ -207,42 +199,38 @@ void contribute(
         for (const auto& id:std::vector<std::string>{"k",second}) {
             system.addEquation(spec.fixedVolumeTransport?fixedVolumeMathematics(id,spec.closureVelocity.empty()?"U":spec.closureVelocity):spec.stageConservativeTransport?stageTransportMathematics(id):transportMathematics(second,id));
             if(!spec.fixedVolumeTransport) {
-                System::ExecutionScope call;
-                call.kind=System::ExecutionKind::EquationCall;
-                call.step={id,{id}};
-                system.addExecution(std::move(call));
+                system.addExecution(System::How::call({id,{id}}));
                 system.bindNumerics({id,spec.stageConservativeTransport?"CapacityTransportSharedFluxCentral2":"TurbulenceTransport",{"k",second}});
             }
         }
         if(spec.fixedVolumeTransport) {
             if(spec.sharedVolumeFlux.empty())throw std::runtime_error("fixedVolume SST needs explicit sharedVolumeFlux STATE");
             const std::string velocity=spec.closureVelocity.empty()?"U":spec.closureVelocity;
-            System::ExecutionScope group;group.id="sst.iteration";group.frequency=System::ExecutionFrequency::Step;
-            const auto call=[&](const std::string& equation,const std::string& occurrence) {
-                System::ExecutionScope node;node.kind=System::ExecutionKind::EquationCall;
-                node.id=occurrence;node.step={equation,{equation},occurrence};return node;
-            };
-            auto viscosityCall=call(viscosityEquation,"sst.viscosity");
-            viscosityCall.step.target.symbol=viscosityId;
-            group.children.push_back(std::move(viscosityCall));
+            using System::How::call;
+            auto group=System::How::scope(System::ExecutionKind::Sequence,"sst.iteration",{
+                call({viscosityEquation,{viscosityId},"sst.viscosity"})
+            });
+            group.frequency=System::ExecutionFrequency::Step;
             if(builtinViscosity) {
                 System::NumericalBinding method{viscosityEquation,"SSTCentral2"};
                 method.parameters={{"constantDensity",1}};
                 system.bindNumerics(std::move(method));
                 system.bindInputs({"sst.viscosity",{{"rho",System::StateVersion::Current},{velocity,System::StateVersion::Current},{"k",System::StateVersion::Current},{"omega",System::StateVersion::Current}},{System::OriginKind::Model,"SST viscosity"},System::ReferenceKind::Step});
             }
-            group.children.push_back(call("SST.F1","sst.closure"));
+            group.children.push_back(call({"SST.F1",{"SST.F1"},"sst.closure"}));
             System::NumericalBinding closureMethod{"SST.F1","SSTCentral2",{"SST.F1","SST.production.k","SST.production.omega","SST.cross"}};
             closureMethod.parameters={{"constantDensity",1}};system.bindNumerics(std::move(closureMethod));
             system.bindInputs({"sst.closure",{{"rho",System::StateVersion::Current},{velocity,System::StateVersion::Current},{"k",System::StateVersion::Current},{"omega",System::StateVersion::Current},{viscosityId,System::StateVersion::Current}},{System::OriginKind::Model,"kOmegaSST.fixedVolume"},System::ReferenceKind::Step});
             for(const auto& equation:localEquations) {
                 const auto& id=equation.id;
                 const auto occurrence="sst."+id.substr(4);
-                group.children.push_back(call(id,occurrence));
+                group.children.push_back(call({id,{id},occurrence}));
                 system.bindNumerics({id,"LocalAffine"});
                 std::vector<System::StateUse> reads;
                 const auto& output=*std::find_if(system.states.begin(),system.states.end(),[&](const auto& value){return value.id==id;});
-                for(const auto& input:output.dependencies)reads.push_back({input,System::StateVersion::Current});
+                // Fixed-volume rhoConst is folded into the affine formula.
+                for(const auto& input:output.dependencies)if(input!="rho")
+                    reads.push_back({input,System::StateVersion::Current});
                 system.bindInputs({occurrence,std::move(reads),{System::OriginKind::Model,"kOmegaSST.fixedVolume"},System::ReferenceKind::Step});
             }
             if(spec.stressTarget) {
@@ -252,25 +240,24 @@ void contribute(
                 effective.dependencies={viscosityId};effective.workspaceBoundary=System::WorkspaceBoundary::NearestInterior;
                 effective.runtimeStorageRequired=effective.initializationRequired=effective.boundaryRequired=effective.outputEligible=effective.restartEligible=false;
                 system.addState(effective);
-                using E=System::FormulaExpr;
-                system.addEquation({effective.id,effective.expression(),E::add(mathematicalSymbol("kOmegaSST.laminarMu"),viscosity),{System::OriginKind::Model,"SST effective dynamic viscosity"}});
-                group.children.push_back(call(effective.id,"sst.effectiveViscosity"));system.bindNumerics({effective.id,"LocalAffine"});
+                system.addEquation(effectiveViscosity(effective.expression(),mathematicalSymbol("kOmegaSST.laminarMu"),viscosity));
+                group.children.push_back(call({effective.id,{effective.id},"sst.effectiveViscosity"}));system.bindNumerics({effective.id,"LocalAffine"});
                 system.bindInputs({"sst.effectiveViscosity",{{viscosityId,System::StateVersion::Current}},{System::OriginKind::Model,"SST stress"},System::ReferenceKind::Step});
                 const auto& [equation,occurrence]=*spec.stressTarget;
-                const auto stress=E::divide(E::op(Math::Op::Div,{E::multiply(effective.expression(),
-                    E::op(Math::Op::DevSymmGrad,{E::symbol(velocity,mathematicalSignature("U"))}))},occurrence),mathematicalSymbol("rho"));
-                system.mathematicalExtensions.push_back({{equation},stress,true,occurrence,Math::Op::Diffusion});
+                system.replaceTerm(equation,occurrence,Math::Op::Diffusion,
+                    specificStress(effective.expression(),System::FormulaExpr::symbol(velocity,mathematicalSignature("U")),
+                        mathematicalSymbol("rho"),occurrence));
                 System::NumericalBinding spatial;
                 spatial.equation=equation;
                 spatial.operators.emplace_back(equation,occurrence,"stress.central2.arithmetic-faces");
                 system.bindNumerics(std::move(spatial));
             }
-            System::ExecutionScope transport;transport.id="sst.transport";transport.frequency=System::ExecutionFrequency::Step;
+            auto transport=System::How::scope(System::ExecutionKind::Sequence,"sst.transport");
+            transport.frequency=System::ExecutionFrequency::Step;
             for(const auto& target:std::vector<std::string>{"k","omega"}) {
                 const auto occurrence="sst.iterate."+target,residual="sst.defect."+target;
-                System::ExecutionScope solve;solve.kind=System::ExecutionKind::While;solve.id="sst.solve."+target;
-                solve.condition="res("+residual+")";solve.repetitions=100;solve.minimumIterations=1;
-                solve.children.push_back(call(target,occurrence));transport.children.push_back(std::move(solve));
+                transport.children.push_back(System::How::whileResidual("sst.solve."+target,residual,100,
+                    {call({target,{target},occurrence})},1));
                 System::ResidualDefinition definition;definition.id=residual;definition.occurrence=occurrence;
                 definition.target=target;definition.kind=System::ResidualKind::DiscreteEquation;
                 definition.origin={System::OriginKind::Model,"kOmegaSST.fixedVolume/default residual"};

@@ -1,3 +1,6 @@
+/// @file
+/// @brief 把模型提供的场读取器接到应用输出管线。
+
 #include "SF_output.h"
 #include "core/field/SF_field.h"
 #include <map>

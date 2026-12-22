@@ -1,5 +1,8 @@
 /// @file SF_homogeneousMultiphaseStateModel.h
-/// @brief 守恒变量 FluidStateModel 与工厂实现。
+/// @brief 从均质多相守恒分量和相物性恢复混合流体状态。
+///
+/// @par 接口约定
+/// 先由活动状态模型查询密度、动量、能量的分量布局，再用相同顺序的守恒数组求热力学闭合。能量反演服务于给定压力或温度的状态构造。
 
 #pragma once
 

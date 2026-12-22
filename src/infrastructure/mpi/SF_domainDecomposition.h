@@ -2,6 +2,9 @@
 
 /// @file SF_domainDecomposition.h
 /// @brief 分布式自由度所有权和连续全局编号。
+///
+/// @par 接口约定
+/// 区分 mesh block、分区与 rank 的编号。使用当前网格配置建立的拓扑或交换计划，重分块后不应继续借用旧映射。
 
 #include "core/interfaces/SF_executionRuntime.h"
 #include "backend/SF_communicationBackend.h"

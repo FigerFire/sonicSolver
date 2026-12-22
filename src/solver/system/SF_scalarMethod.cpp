@@ -1,9 +1,14 @@
+/// @file SF_scalarMethod.cpp
+/// @brief 把普通标量方程的算子位置及资源需求编译为不可变的 RHS 契约。
+
 #include "SF_builtinState.h"
 #include "SF_scalarMethod.h"
 #include "SF_formulaCompiler.h"
 #include "SF_numericalSystem.h"
 #include "SF_stateRealization.h"
+#include "SF_termProviderCatalog.h"
 #include "solver/discretization/diffusion/SF_formulaCentral2.h"
+#include "solver/discretization/diffusion/SF_formulaCentral6.h"
 #include "solver/discretization/convection/SF_scalarUpwind.h"
 #include "core/system/SF_operationIds.h"
 #include <cmath>
@@ -17,7 +22,8 @@ FDM::ScalarBoundaryOptions metricOptions(const NumericalBinding& binding) {
         if(key=="bounded" || key=="ilw") {
             if(value!=0 && value!=1)throw std::runtime_error("Metric scalar flag must be 0/1: "+key);
             if(key=="bounded")options.bounds.enabled=value;
-            else options.ilw=value;
+            else options.reconstruction.method = value
+                ? FDM::ExteriorReconstruction::Method::ConstrainedTaylor : FDM::ExteriorReconstruction::Method::Linear;
         } else if(key=="lower")options.bounds.lower=value;
         else if(key=="upper")options.bounds.upper=value;
         else if(key=="boundMode") {
@@ -26,11 +32,12 @@ FDM::ScalarBoundaryOptions metricOptions(const NumericalBinding& binding) {
         } else if(key=="ilwOrder") {
             if(value!=3 && value!=5 && value!=7 && value!=9 && value!=0)
                 throw std::runtime_error("Metric scalar ILW order must be 3/5/7/9, or 0 when disabled");
-            options.order=(int)value;
+            options.reconstruction.order=(int)value;
         } else throw std::runtime_error("Unconsumed metric scalar parameter: "+key);
     }
-    if(options.bounds.lower>options.bounds.upper || (options.ilw && !options.order))
+    if(options.bounds.lower>options.bounds.upper || (options.reconstruction.usesTaylor() && !options.reconstruction.order))
         throw std::runtime_error("Invalid metric scalar bounds/ILW choice");
+    if (!options.reconstruction.usesTaylor()) options.reconstruction.order=0;
     return options;
 }
 double fixedRelaxation(const NumericalBinding& binding,const std::string& occurrence) {
@@ -43,7 +50,7 @@ double fixedRelaxation(const NumericalBinding& binding,const std::string& occurr
     return relaxation;
 }
 enum class ScalarImplementation {
-    Diffusion, ArithmeticDiffusion, VelocityTransport, VolumeTransport,
+    Diffusion, Central6, Central6Even, ArithmeticDiffusion, VelocityTransport, VolumeTransport,
     ConservativeTransport, SharedTransport, CapacityTransport,
     FixedPoint, FixedPointVolume, MetricTransport
 };
@@ -53,6 +60,8 @@ public:
     explicit ScalarMethod(ScalarImplementation implementation):implementation_(implementation) {}
     std::string_view id() const {
         switch(implementation_) {
+        case ScalarImplementation::Central6Even:return "ScalarDiffusionCentral6Even";
+        case ScalarImplementation::Central6:return "ScalarDiffusionCentral6";
         case ScalarImplementation::Diffusion:return "ScalarDiffusionCentral2";
         case ScalarImplementation::ArithmeticDiffusion:return "ExplicitCentral2Arithmetic";
         case ScalarImplementation::VelocityTransport:return "ScalarAdvectionCentral2";
@@ -76,9 +85,9 @@ public:
     CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& call,
             const NumericalBinding& binding) const {
         using M=ScalarImplementation;
-        const bool arithmeticFaces=implementation_==M::ArithmeticDiffusion
-            || ((implementation_==M::FixedPoint || implementation_==M::FixedPointVolume)
-                && std::any_of(binding.operators.begin(),binding.operators.end(),[](const auto& op){return op.provider=="scalar.central2.arithmetic-faces";}));
+        using Stencil=CompiledScalarEquation::Stencil;
+        const bool even=implementation_==M::Central6Even;
+        const bool defaultArithmetic=implementation_==M::ArithmeticDiffusion || even;
         const bool volumeFlux=implementation_==M::VolumeTransport || implementation_==M::FixedPointVolume;
         const bool metric=implementation_==M::MetricTransport;
         const bool fixedPoint=implementation_==M::FixedPoint || implementation_==M::FixedPointVolume;
@@ -86,6 +95,11 @@ public:
         const bool primitive=implementation_==M::CapacityTransport;
         const bool shared=primitive || implementation_==M::SharedTransport;
         const bool transport=shared || implementation_==M::ConservativeTransport;
+        const bool selectableDiffusion=!transport && !metric;
+        const bool arithmeticAccess=defaultArithmetic || (selectableDiffusion
+            && std::any_of(binding.operators.begin(),binding.operators.end(),[](const auto& op) {
+                return op.operation==Math::Op::Diffusion && op.provider=="scalar.central2.arithmetic-faces";
+            }));
         if(fixedPoint && (!call.stepScoped || call.stageScoped))throw std::runtime_error("Fixed-point equation needs explicit Step scope: "+call.occurrence);
         if ((!volumeFlux && !binding.inputs.empty()) || (!fixedPoint && !metric && !binding.parameters.empty()))
             throw std::runtime_error(std::string(id())+": unsupported extra inputs/parameters; coefficients belong to WHAT, method options must be explicitly supported.");
@@ -109,7 +123,7 @@ public:
                 throw std::runtime_error("Selected conservative transport implementation requires its declared capacity and mass-flux LHS; generic explicit mass inversion is not implemented.");
         }
         double transportD=0;
-        CompiledScalarEquation contract;contract.components=state.components;contract.arithmeticFaces=arithmeticFaces;contract.target=call.target.symbol;contract.sequential=call.stepScoped;contract.fixedTime=fixedPoint;contract.conservativeTransport=transport;contract.sharedMassFlux=shared;contract.primitiveStorage=primitive;
+        CompiledScalarEquation contract;contract.components=state.components;contract.target=call.target.symbol;contract.sequential=call.stepScoped;contract.fixedTime=fixedPoint;contract.conservativeTransport=transport;contract.sharedMassFlux=shared;contract.primitiveStorage=primitive;
         if(metric) {
             if(contract.components!=1 || call.stepScoped)throw std::runtime_error("Metric scalar requires a scalar recipe participant; Step/fixed-point treatment is not implemented: "+call.occurrence);
             contract.metric=metricOptions(binding);
@@ -167,13 +181,13 @@ public:
                 || partner.location!=VariableLocation::EulerianCell || partner.constantValue)
                 throw std::runtime_error("Unsupported scalar input shape/storage: "+name);
             if(partner.producer) {
-                if(!(arithmeticFaces || metric) || partner.evaluation!=StateEvaluation::Lazy)throw std::runtime_error("Unsupported coefficient producer: explicit materialized HOW equation/publication required: "+name);
+                if(!(arithmeticAccess || metric) || partner.evaluation!=StateEvaluation::Lazy)throw std::runtime_error("Unsupported coefficient producer: explicit materialized HOW equation/publication required: "+name);
                 const bool visited=std::any_of(contract.valueReads.begin(),contract.valueReads.end(),[&](const auto& r){return r.symbol==name;});
                 appendRead(name,version,kind);if(visited)return;
                 for(const auto& dep:partner.dependencies)self(self,dep,version);
                 return;
             }
-            if(partner.storageBinding!=StorageBinding::NamedDistributed && (!(primitive || arithmeticFaces || velocityTransport || fixedPoint) || (partner.storageBinding!=StorageBinding::ProviderDistributed && partner.storageBinding!=StorageBinding::TransientWorkspace && partner.storageBinding!=StorageBinding::PackedDistributed)))
+            if(partner.storageBinding!=StorageBinding::NamedDistributed && (!(primitive || arithmeticAccess || velocityTransport || fixedPoint) || (partner.storageBinding!=StorageBinding::ProviderDistributed && partner.storageBinding!=StorageBinding::TransientWorkspace && partner.storageBinding!=StorageBinding::PackedDistributed)))
                 throw std::runtime_error("Unsupported scalar input shape/storage: "+name);
             appendRead(name,version,kind);
         };
@@ -194,12 +208,22 @@ public:
                 stageSymbol(velocity.name());velocities.push_back(velocity.name());continue;
             }
             if (node.kind()==K::Operator && node.operation()==Math::Op::Diffusion) {
+                const auto* selected=selectableDiffusion
+                    ? selectFormulaBinding(equation,node,node.occurrence(),binding.operators) : nullptr;
+                const bool arithmeticFaces=selected?selected->provider=="scalar.central2.arithmetic-faces":defaultArithmetic;
+                contract.arithmeticFaces=contract.arithmeticFaces || arithmeticFaces;
                 if(node.arguments().size()!=2 || !(transport?sameFormulaExpression(node.arguments()[1],concentration)
                     :node.arguments()[1].kind()==K::Symbol))
-                    throw std::runtime_error("Unsupported: Central2 diffusion requires a declared Stage symbol/concentration operand");
+                    throw std::runtime_error("Unsupported: scalar diffusion requires a declared Stage symbol/concentration operand");
                 if(metric && node.arguments()[1].name()!=contract.target)throw std::runtime_error("Metric diffusion currently requires its own scalar target; cross-field spatial preparation is not implemented: "+call.occurrence);
                 if (++diffusion!=1 && transport) throw std::runtime_error("Scalar transport provider requires one diffusion term.");
                 if(!transport)stageSymbol(node.arguments()[1].name());
+                if(arithmeticFaces) {
+                    const auto& operand=node.arguments()[1].name();
+                    const auto read=std::find_if(contract.valueReads.begin(),contract.valueReads.end(),[&](const auto& use){return use.symbol==operand;});
+                    if(read==contract.valueReads.end() || read->version!=(call.stepScoped?StateVersion::Current:StateVersion::Stage))
+                        throw std::runtime_error("Unsupported diffusion operand version: selected Current (Step) or Stage publisher required: "+operand);
+                }
                 std::string coefficientState;
                 const FormulaExpr* coefficientPtr=&node.arguments()[0];
                 if (transport) {
@@ -214,11 +238,6 @@ public:
                 else if (coefficient.kind()==K::Symbol && system.state.at(coefficient.name()).constantValue)
                     transportD=*system.state.at(coefficient.name()).constantValue;
                 else if(arithmeticFaces && coefficient.kind()==K::Symbol) {
-                    const auto occurrence=node.occurrence().empty()?item.path:node.occurrence();
-                    if(fixedPoint && std::none_of(binding.operators.begin(),binding.operators.end(),[&](const auto& op) {
-                        return (op.formula.empty() || op.formula==equation.id) && op.occurrence==occurrence
-                            && op.provider=="scalar.central2.arithmetic-faces";
-                    }))throw std::runtime_error("Variable diffusion needs explicit WHICH arithmetic face interpolation: equation="+equation.id+" occurrence="+occurrence);
                     stageSymbol(coefficient.name());coefficientState=coefficient.name();
                     const auto& field=system.state.at(coefficient.name());
                     if(field.storageBinding==StorageBinding::TransientWorkspace && field.workspaceBoundary!=WorkspaceBoundary::NearestInterior)
@@ -249,12 +268,56 @@ public:
             if(system.state.contains(name) && system.state.at(name).constantValue)continue;
             stageSymbol(name);
         }
-        if (transport && diffusion!=1) throw std::runtime_error("Scalar transport provider requires one diffusion term.");
-        if(arithmeticFaces)for(const auto& d:contract.diffusions) {
-            const auto input=std::find_if(contract.valueReads.begin(),contract.valueReads.end(),[&](const auto& r){return r.symbol==d.input;});
-            if(input==contract.valueReads.end() || input->version!=(call.stepScoped?StateVersion::Current:StateVersion::Stage))
-                throw std::runtime_error("Unsupported diffusion operand version: selected Current (Step) or Stage publisher required: "+d.input);
+        // A boundary compatibility formula must account for the complete RHS.
+        // Match only the signed sum of constant diffusion and conservative transport.
+        if (!metric && !transport && !volumeFlux && !fixedPoint) {
+            CompiledScalarEquation::NormalEquation normal;
+            const auto collect=[&](const auto& self,const FormulaExpr& node,double sign)->bool {
+                if (node.kind()==K::Constant) return node.constant()==0.;
+                if (node.kind()!=K::Operator) return false;
+                const auto& args=node.arguments();
+                switch (node.operation()) {
+                case Math::Op::Add:
+                case Math::Op::Subtract:
+                    return self(self,args.at(0),sign)
+                        && self(self,args.at(1),node.operation()==Math::Op::Add?sign:-sign);
+                case Math::Op::Negate:
+                    return self(self,args.at(0),-sign);
+                case Math::Op::Div:
+                    if (sign!=-1. || !normal.velocity.empty() || args.size()!=2
+                        || args[0].kind()!=K::Symbol || args[1].kind()!=K::Symbol
+                        || args[1].name()!=contract.target
+                        || std::find(velocities.begin(),velocities.end(),args[0].name())==velocities.end()) return false;
+                    normal.velocity=args[0].name();
+                    return true;
+                case Math::Op::Diffusion:
+                    if (sign!=1. || diffusion!=1 || contract.diffusions.front().input!=contract.target
+                        || !contract.diffusions.front().coefficientState.empty()
+                        || !(contract.diffusions.front().coefficient>0.)) return false;
+                    normal.diffusivity=contract.diffusions.front().coefficient;
+                    return true;
+                default:
+                    return false;
+                }
+            };
+            if (collect(collect,rhs,1.) && (normal.diffusivity>0. || !normal.velocity.empty()))
+                contract.normalEquation=std::move(normal);
         }
+        if(even) {
+            if(!call.stageScoped || contract.components!=1 || !binding.operators.empty()
+               || diffusion!=1 || rhs.kind()!=K::Operator || rhs.operation()!=Math::Op::Diffusion
+               || contract.diffusions.front().input!=contract.target)
+                throw std::runtime_error("Central6Even requires a single scalar Stage diffusion(D,target)");
+            const auto& d=contract.diffusions.front();
+            if(d.coefficientState.empty() ? !(d.coefficient>0.) :
+               system.state.at(d.coefficientState).components!=1)
+                throw std::runtime_error("Central6Even requires a positive constant or scalar diffusivity field");
+            contract.stencil=Stencil::Central6Even;
+        } else if(implementation_==M::Central6) contract.stencil=Stencil::Central6ILW;
+        if(contract.stencil==Stencil::Central6ILW && (!contract.normalEquation || !contract.normalEquation->velocity.empty()
+            || contract.components!=1 || !call.stageScoped || !binding.operators.empty()))
+            throw std::runtime_error("ScalarDiffusionCentral6 requires pure positive constant scalar stage diffusion without operator overrides");
+        if (transport && diffusion!=1) throw std::runtime_error("Scalar transport provider requires one diffusion term.");
         for(const auto& read:call.inputs) {
             if((read.kind!=TargetKind::Physical && !(read.kind==TargetKind::Working && call.stepScoped && read.version==StateVersion::Current && !transport))
                 || read.halo || !read.snapshot.empty() || (read.perIteration && !(fixedPoint && read.version==StateVersion::Frozen)))throw std::runtime_error("Unsupported authored scalar read qualifier: "+read.symbol);
@@ -263,6 +326,8 @@ public:
         }
         std::vector<std::string> slots;for(const auto& read:contract.valueReads)slots.push_back(read.symbol);
         FormulaOperatorCatalog operators;
+        for(const auto& velocity:velocities)
+            contract.velocitySlots.push_back(std::find(slots.begin(),slots.end(),velocity)-slots.begin());
         if(velocityTransport) {
             FormulaOperatorProvider advection;advection.id=metric?"scalar.metric-upwind1":volumeFlux?"scalar.volume-upwind1":"scalar.velocity-upwind1";advection.mathematicalOperator=Math::Op::Div;
             advection.matches=[velocities,target=contract.target](const auto& e){return e.arguments().size()==2 && e.arguments()[0].kind()==K::Symbol && e.arguments()[1].kind()==K::Symbol && e.arguments()[1].name()==target && std::find(velocities.begin(),velocities.end(),e.arguments()[0].name())!=velocities.end();};
@@ -286,7 +351,27 @@ public:
             auto slot=std::find(slots.begin(),slots.end(),contract.diffusivityState)-slots.begin();
             operators.add(Discretization::conservativeScalarCentral2(transportD,contract.diffusivityState.empty()?-1:static_cast<int>(slot),primitive));
         } else if(transport)operators.add(Discretization::conservativeScalarCentral2(transportD));
-        else operators.add(Discretization::central2ScalarDiffusion(system.state,slots,arithmeticFaces));
+        else if(contract.stencil!=Stencil::Central2) {
+            const auto input=std::find(slots.begin(),slots.end(),contract.target);
+            if(input==slots.end()) throw std::runtime_error("Missing Central6 Stage operand");
+            FormulaOperatorProvider provider;
+            const auto& d=contract.diffusions.front();
+            const auto coeff=std::find(slots.begin(),slots.end(),d.coefficientState);
+            if(!d.coefficientState.empty() && coeff==slots.end())
+                throw std::runtime_error("Missing Central6 diffusivity binding");
+            provider.id=even?"scalar.central6.even":"scalar.central6.diffusion";
+            provider.mathematicalOperator=Math::Op::Diffusion;
+            provider.defaultSelection=true;
+            provider.matches=[](const auto&){return true;};
+            provider.compileValue=[D=d.coefficient,slot=input-slots.begin(),index=coeff==slots.end()?-1:int(coeff-slots.begin())](const auto&){
+                return Discretization::central6StageKernel(D,slot,index);
+            };
+            operators.add(std::move(provider));
+        } else for(bool arithmetic:{false,true}) {
+            auto provider=Discretization::central2ScalarDiffusion(system.state,slots,arithmetic);
+            provider.defaultSelection=arithmetic==defaultArithmetic;
+            operators.add(std::move(provider));
+        }
         FormulaOperatorProvider source;source.id="scalar.known-source";source.mathematicalOperator=Math::Op::Source;
         source.matches=[](const auto&) {return true;};
         source.compileValue=[offset=slots.size(),names=contract.sources,slots,&equation,&system](const FormulaExpr& expression) -> FormulaValueKernel {
@@ -302,9 +387,11 @@ public:
         };
         operators.add(std::move(source));
         CompiledEquationCall result;
+        result.bindRuntime=SolverAlgorithm::bindScalar;
         contract.nonlinear=structure.targetDegree>1;
         contract.normalized=formulaText(transport?equation:Equation{equation.id,FormulaExpr::op(Math::Op::Ddt,{target}),rhs,equation.origin});
         contract.rhs=compileFormulaValue(equation,rhs,operators,result.operatorBindings,slots,&system.state,&contract.lowering,binding.operators);
+        result.numericalOperators=binding.operators;
         if(transport)result.operatorBindings.push_back(shared?"scalar.canonical-mass-flux.upwind1":"scalar.independent-center-rhoU.upwind1");
         if(shared)result.stageRequires={"canonicalMassFlux(Stage)"};
         for(const auto& read:contract.valueReads) {
@@ -329,7 +416,6 @@ public:
             if(state.storageBinding==StorageBinding::ProviderDistributed)resource.owner="model.scalar";
             result.physicalResources.push_back(std::move(resource));
         }
-        result.providerContract=std::move(contract);
         result.source=call;result.target.symbol=call.target.symbol;result.target.kind=call.target.kind;
         result.equationMethod=id();result.temporalResidual=true;result.synchronousStages=true;
         result.temporalStepSize=ScalarOps::Dt;
@@ -342,20 +428,22 @@ public:
         result.oldTimeWorkspace="scalar."+call.target.symbol+".old";
         result.stageWorkspace="scalar."+call.target.symbol+".stage";
         result.residualWorkspace="scalar."+call.target.symbol+".rhs";
-        result.requiredHaloWidth=(metric || diffusion || !velocities.empty())?1:0;
+        result.requiredHaloWidth=contract.stencil!=Stencil::Central2?3:(metric || diffusion || !velocities.empty())?1:0;
         result.numericalWorkspaces={result.oldTimeWorkspace,result.stageWorkspace,result.residualWorkspace};
         result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::ClassicalRK4};
         if(!transport)result.temporalCapabilities.push_back(FDM::TimeRecipeId::SSPRK3);
         if(metric)result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler};
         result.calls={{call.equation,call.target.symbol}};
-        for(const auto& read:valueReads)result.reads.push_back(read.symbol);result.writes={call.target.symbol};
+        result.writes={call.target.symbol};
         result.stateUses=valueReads;
         if(volumeFlux) {result.stateUses.push_back({binding.inputs.front(),StateVersion::Current});result.workspaceRequires.push_back(faceFluxPublication(system.state.at(binding.inputs.front()).storageKey));}
         result.stateEffects={{result.residualWorkspace,true,false,false}};
         result.requirements={"serial single patch","common group dt","component-major scalar/vector workspace","stage-time known source"};
-        if(diffusion)result.requirements.push_back(arithmeticFaces
+        if(even)result.requirements.push_back("Cartesian Central6 conservative pair differences; smooth even scalar and diffusivity across every symmetry plane");
+        else if(contract.stencil==Stencil::Central6ILW)result.requirements.push_back("Cartesian Central6 (radius 3), pure constant diffusion, all active faces require compatible boundary data");
+        else if(diffusion)result.requirements.push_back(contract.arithmeticFaces
             ? "Cartesian Central2 arithmetic faces; existing nodal fixedValue/zeroGradient ghost; coefficient neighborhood reads mirrored physical nodes in the selected version"
-            : "Cartesian Central2; each stencil input requires its own fixedValue/zeroGradient Stage boundary");
+            : "Cartesian Central2; each stencil input requires its own compatible Stage boundary");
         if(metric)result.requirements={"serial single patch; ForwardEuler; metric Upwind1/Central2; explicit set-boundary/ILW/bounds; no EOS feedback", "velocity reads its declared version; no packed-state identity requirement"};
         if(primitive)result.requirements.push_back("primitive physical alias; rho-weighted conservative stage workspace; declared coefficient publishers");
         if(transport)result.requirements.push_back("conservative Upwind1 advection and rho-weighted Central2 concentration diffusion; boundary values refer to the declared physical scalar target");
@@ -393,6 +481,7 @@ public:
             for(const auto& operation:{result.backendOperation,std::string(OpIds::CellPrepare),std::string(OpIds::CellAccept)})
                 result.operations.push_back({operation,operation,OperationStage::Prepare,{OperationCapability::ScalarExplicit},{OriginKind::Generated,std::string(id())}});
         }
+        result.providerContract=std::move(contract);
         return result;
     }
 };
@@ -400,7 +489,7 @@ public:
 std::optional<CompiledEquationCall> compileScalarEquation(const ExecutableEquationSystem& system,const EquationCall& call,const NumericalBinding& binding) {
     using M=ScalarImplementation;
     static const ScalarMethod implementations[]={
-        ScalarMethod(M::Diffusion),ScalarMethod(M::ArithmeticDiffusion),
+        ScalarMethod(M::Diffusion),ScalarMethod(M::Central6),ScalarMethod(M::Central6Even),ScalarMethod(M::ArithmeticDiffusion),
         ScalarMethod(M::VelocityTransport),ScalarMethod(M::VolumeTransport),
         ScalarMethod(M::ConservativeTransport),ScalarMethod(M::SharedTransport),
         ScalarMethod(M::CapacityTransport),ScalarMethod(M::FixedPoint),

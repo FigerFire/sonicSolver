@@ -4,14 +4,21 @@
 /// @brief Composition snapshot of independent WHAT and STATE channels.
 /// EquationRegistry owns mathematics; StateRegistry owns base variables.
 /// Numerical storage and execution metadata remain separate from mathematical definitions.
+///
+/// @par 接口约定
+/// 此处描述数学关系或其算子。符号和算子携带形状与量纲；得到表达式不等于已选择空间格式或求解顺序。
 
 #include "core/system/SF_formula.h"
+#include "core/config/types/SF_termRecipe.h"
+#include "core/config/types/SF_boundaryReconstruction.h"
 #include "core/interfaces/SF_immersedSystem.h"
 #include "core/system/SF_stateRegistry.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace SF::System {
@@ -45,6 +52,43 @@ struct ConstraintDescriptor {
     std::vector<std::string> equations;
 };
 
+/// @brief 读守恒 backing 的 halo，按闭合类型写回节点或发布分侧模板。
+struct PackedBoundaryState {
+    std::string storage;
+    /// @brief 声明时 0 表示借用完整活动布局，编译后由实际执行的 STATE 给出正分量数。
+    int components = 0;
+    /// @brief 固定边界不依赖阶段时刻或 dt，能参加分离的 prepare/RHS 阶段。
+    bool stationaryStageReady = false;
+    std::optional<FDM::ViscousScheme> requiredDiffusion;
+};
+
+/// @brief 编译后的黏性相容关系。实际动量调用确定应力、对流系数、黏度和读版本。
+struct ViscousWallLaw {
+    FDM::ViscousWallRecipe method;
+    std::optional<std::string> exteriorPatch; ///< 规则外壁给出整面集合，浸入壁面由几何绑定读点和目标。
+    using Velocity=std::array<double,3>;
+    /// 全局定值速度 [m/s] 或配合速度零梯度的定值表压 [Pa]。静止 Ghost 为零速度。
+    std::variant<Velocity,double> prescribed=Velocity{};
+    double advectionDensity=0.; ///< 恒密度平面动量左端 div(U⊗U) 的权重乘密度，kg/m³。
+    std::array<double,3> forceDensity{}; ///< 实际速度 RHS 的均匀体力密度 ρ Σ wᵢ gᵢ，全局分量 [Pa/m]。
+    double mu=0.; ///< Pa s，与已编译动量项一致。
+    std::string response; ///< 需要 U、p 时引用实际面通量预测所借用的动量调用。
+    bool pressureOpening() const { return std::holds_alternative<double>(prescribed); }
+};
+
+enum class BoundaryStep { Physical, Halo, Reconstruct, Publish, ReplicaHalo };
+
+inline const char* toString(BoundaryStep step) {
+    switch (step) {
+    case BoundaryStep::Physical: return "physical boundary";
+    case BoundaryStep::Halo: return "halo COPY";
+    case BoundaryStep::Reconstruct: return "ghost reconstruction";
+    case BoundaryStep::Publish: return "ghost publication";
+    case BoundaryStep::ReplicaHalo: return "halo COPY for replicas";
+    }
+    return "unknown boundary operation";
+}
+
 /// @brief Boundary closure is a stencil contract, not an artificial equation.
 struct BoundaryClosureContract {
     std::string id;
@@ -53,10 +97,20 @@ struct BoundaryClosureContract {
     std::vector<std::string> writes;
     /// @brief Stage time is the spatial operator's time; final closure uses step-end time.
     bool atEverySpatialEvaluation = true;
-    std::vector<std::string> order;
+    std::vector<BoundaryStep> order;
     Provenance origin;
     std::vector<std::string> capabilities;
     std::vector<CapabilityBinding> boundCapabilities;
+    std::optional<PackedBoundaryState> packedState;
+    std::optional<ViscousWallLaw> viscousWall;
+
+    /// @brief 发布位置独立于状态布局。分侧样本可以服务守恒量或独立的速度和压力。
+    enum class Publication { PhysicalBoundary, ImmersedGhost, ImmersedSamples };
+    Publication publication = Publication::PhysicalBoundary;
+    bool publishesSamples() const { return publication==Publication::ImmersedSamples; }
+    bool needsImmersedPort() const { return publication!=Publication::PhysicalBoundary; }
+    bool isPlaneWall() const { return viscousWall && viscousWall->exteriorPatch.has_value(); }
+    bool usesVelocityPressureWall() const { return viscousWall && !packedState && !viscousWall->method.thermal; }
 };
 
 /// @brief 闭合说明引用现有数学/STATE；不复制公式或持有执行 authority。

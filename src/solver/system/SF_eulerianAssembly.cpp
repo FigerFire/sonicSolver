@@ -1,3 +1,6 @@
+/// @file
+/// @brief 解析分相装配需要的输入并核对 HOW 与已绑定的装配操作。
+
 #include "SF_eulerianAssembly.h"
 #include "SF_eulerianTurbulence.h"
 #include <stdexcept>

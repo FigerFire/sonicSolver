@@ -3,9 +3,10 @@ SonicFile:
   object: solver
   type: numerics
 time:
-  default: SSPRK3
+  default: classicalRK4
 convection:
-  default: TENO5
+  method: StateWENO
+  default: WENO5
   formulation: conservativeFluxDifference
   reconstruction: characteristic
   flux: StegerWarming

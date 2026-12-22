@@ -1,5 +1,5 @@
 /// @file SF_scalarField.cpp
-/// @brief canonical 场数据、索引与状态存储实现。
+/// @brief 保存与指定网格布局相容的命名标量数组。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

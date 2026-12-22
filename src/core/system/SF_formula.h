@@ -2,6 +2,9 @@
 
 /// @file SF_formula.h
 /// @brief Mathematical expression AST; EquationRegistry is the WHAT authority.
+///
+/// @par 接口约定
+/// 此处描述数学关系或其算子。符号和算子携带形状与量纲；得到表达式不等于已选择空间格式或求解顺序。
 
 #include "core/system/SF_provenance.h"
 #include "methods/math/SF_signature.h"

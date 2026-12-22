@@ -1,5 +1,5 @@
 /// @file SF_surfaceTension.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 由界面几何与表面张力系数计算连续表面力。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

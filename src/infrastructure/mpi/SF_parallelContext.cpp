@@ -1,5 +1,5 @@
 /// @file SF_parallelContext.cpp
-/// @brief halo、GlobalDof 汇总与并行协调基础设施实现。
+/// @brief 为当前分区和 rank 配置并行协调器及初次交换。
 
 #include "SF_parallelContext.h"
 

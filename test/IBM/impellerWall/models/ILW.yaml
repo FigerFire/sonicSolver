@@ -1,0 +1,3 @@
+SonicFile: {object: models, type: ILW}
+enabled: true
+projectionCoefficient: 12

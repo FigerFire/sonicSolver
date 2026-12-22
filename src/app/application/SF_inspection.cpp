@@ -5,19 +5,12 @@
 
 #include "SF_inspection.h"
 
-#include "SF_algorithmDescriptor.h"
-#include "SF_hostCapabilities.h"
-#include "SF_pressureCoupling.h"
-#include "SF_systemBuilder.h"
+#include "SF_compose.h"
 #include "SF_systemValidator.h"
-#include "SF_termProviderCatalog.h"
+#include "solver/system/SF_scalarMethod.h"
 #include "app/application/model/SF_model.h"
 #include "app/application/model/SF_runtimeConfig.h"
-#include "models/physics/gravity/SF_accelerationProvider.h"
-#include "models/physics/mrf/SF_frameProvider.h"
-#include "models/physics/heat/SF_wallFluxProvider.h"
 #include "models/physics/multiphase/SF_multiphaseSystemContribution.h"
-#include "models/ibm/SF_ibmSystemContribution.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -33,7 +26,7 @@ namespace {
 // inspectCase()
 //    ├─ 判断物理体系
 //    ├─ 解析 IBM
-//    ├─ 构造 BuildRequest
+//    ├─ 展开预制与模型声明
 //    ├─ build ResolvedSimulationSystem
 //    ├─ validate
 //    ├─ 根据数值系统反推出 halo width
@@ -71,108 +64,26 @@ System::PhysicsTemplateKind resolvePhysics(const CaseConfig& config) {
 CaseInspection inspectCase(const CaseConfig& config) {
     CaseInspection result;
     result.config = config;
-    // IBM algorithm selection is independent of halo depth. The final runtime
-    // config is rebuilt below from the compiled numerical requirement.
-    result.ibm = Runtime::makeIBMRuntimeConfig(config.solver,0);
-    if (result.ibm.enabled && result.ibm.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic) {
-        if (config.parallel.enabled || config.meshFiles.size()>1
-            || resolvePhysics(config)!=System::PhysicsTemplateKind::SingleFluid)
-            throw std::runtime_error("stationaryNoSlipAdiabatic currently requires a serial single-fluid patch; MPI/phase wall ports are Unsupported.");
-        if (result.ibm.method!=FDM::IBMMethod::Ghost || result.ibm.ilwEnabled)
-            throw std::runtime_error("stationaryNoSlipAdiabatic is the explicit quadratic Ghost closure; Euler ILW compatibility is not its numerical method. Set ILW off explicitly.");
-        if (config.solver.numerics.viscous!=FDM::ViscousScheme::Central2)
-            throw std::runtime_error("stationaryNoSlipAdiabatic currently validates only Central2 viscous gradients.");
-        if (!config.solver.numerics.viscousEnabled)
-            throw std::runtime_error("stationaryNoSlipAdiabatic requires active molecular viscous diffusion.");
-        if (config.solver.turbulence.enabled && config.solver.turbulence.model!=FDM::TurbulenceModelKind::kOmegaSST
-            && config.solver.turbulence.family!=FDM::TurbulenceFamily::DNS)
-            throw std::runtime_error("stationaryNoSlipAdiabatic turbulence port currently implements only SST.");
-    }
-
-    // 数据依赖方向：CaseConfig -> ResolvedSimulationSystem。
-    // 物理状态族直接从 case 的 physics/template 输入解析，不再由
-    // legacy WorkflowPlan.kind 决定。
-    FDM::ImmersedAlgorithmDescriptor immersedDescriptor;
-    System::BuildRequest systemRequest;
-    systemRequest.configuredSources=true;
-    systemRequest.userContributions=config.userContributions;
-    // Explicit WHAT decides whether the default fluid bundle is present;
-    // adding an unrelated user source must not change storage selection.
-    if(config.composition.declared || !config.userContributions.empty()) {
-        systemRequest.includeDefaultFluidPreset=std::any_of(config.composition.equations.begin(),config.composition.equations.end(),[](const auto& name) {
-            return name=="Continuity" || name=="Momentum" || name=="Energy" || name=="PressureConstraint";
-        });
-    }
-    systemRequest.templateOrigin = resolvePhysics(config);
-    systemRequest.authoredExecution=config.authoredExecution;
-    systemRequest.authoredNumerics=config.authoredNumerics;
-    systemRequest.phaseNames =
-        config.multiPhase.eulerianEulerian.phaseNames;
-    systemRequest.referencePhase = config.multiPhase.eulerianEulerian.referencePhase;
-    const bool levelSet = config.multiPhaseEnabled && config.multiPhase.enabled
-        && Physics::Multiphase::isLevelSetType(config.multiPhase.type);
-    if (config.multiPhaseEnabled && config.multiPhase.enabled && Physics::Multiphase::isThermalType(config.multiPhase.type)
+    if (config.multiPhaseEnabled && config.multiPhase.enabled
+        && Physics::Multiphase::isThermalType(config.multiPhase.type)
         && (config.parallel.enabled || config.meshFiles.size()!=1))
         throw std::runtime_error("Unsupported thermal transport: serial single patch boundary/halo binding required.");
-    systemRequest.homogeneousThermodynamics =
-        config.multiPhaseEnabled && config.multiPhase.enabled
-        && Physics::Multiphase::isHomogeneousType(config.multiPhase.type);
-    systemRequest.legacyMixture =
-        config.multiPhaseEnabled && config.multiPhase.enabled
-        && Physics::Multiphase::isMixtureType(config.multiPhase.type);
-    systemRequest.phaseChange = config.multiPhase.phaseChange.enabled;
-    systemRequest.transportedLegacyAlpha =
-        systemRequest.legacyMixture
-        && config.multiPhase.alpha.transportEnabled;
-    systemRequest.homogeneousTurbulenceUnsupported = config.solver.turbulence.enabled
-        && config.solver.turbulence.family != FDM::TurbulenceFamily::DNS;
-    systemRequest.modelRequiresDiffusion =
-        config.solver.turbulence.enabled || systemRequest.legacyMixture
-        || levelSet;
-    const bool fluidDiffusion = config.solver.numerics.viscousEnabled
-        || systemRequest.modelRequiresDiffusion;
-    if (systemRequest.templateOrigin==System::PhysicsTemplateKind::SingleFluid
-        && !config.composition.declared) {
-        if (config.composition.compatibilityPressureConstraint)
-            systemRequest.pressureConstraint=System::PressureConstraintSpec{fluidDiffusion};
-        else
-            systemRequest.singleFluidPreset=System::SingleFluidPresetSpec{fluidDiffusion};
+    result.system = composeSystem(config,resolvePhysics(config));
+    for(const auto& selection:config.solver.boundaries.patchReconstruction) {
+        const auto& patch=selection.first;
+        const auto hasPatch=[&](const auto& conditions) {
+            return std::any_of(conditions.begin(),conditions.end(),[&](const auto& bc){return bc.name==patch;});
+        };
+        bool declared=hasPatch(config.solver.boundaries.density) || hasPatch(config.solver.boundaries.velocity)
+            || hasPatch(config.solver.boundaries.pressure) || hasPatch(config.solver.boundaries.thermal);
+        if(config.modelDescription)for(const auto& field:config.modelDescription->fields)
+            declared=declared || field.boundaries.contains(patch);
+        for (const auto& state:result.system.executableSystem.state.symbols())
+            declared=declared || (state.fieldInput && hasPatch(state.fieldInput->boundaries));
+        if(!declared) throw std::runtime_error("WHICH exterior reconstruction patch has no field boundary: "+patch);
     }
-    if (config.pressureCouplingDeclared) {
-        // 显式注册的 coupling preset：是否生效由 resolved equation system
-        // 决定，状态在 explain/validation 中显式报告。
-        systemRequest.coupling = System::couplingRequestFrom(
-            config.solver.pressure,true);
-    }
-    systemRequest.parallel = config.parallel.enabled;
-    // host backend 能力来自真实链接的 backend，而不是 SystemBuilder 的假设。
-    systemRequest.capabilities = detectBuildCapabilities();
-    systemRequest.composition = config.composition;
-    systemRequest.modelContributions=ModelLoader::modelDeclarations(config);
-    if (result.ibm.enabled) {
-        immersedDescriptor = result.ibm.method == FDM::IBMMethod::Ghost
-            ? IBM::Descriptor::ghostCell() : IBM::Descriptor::variational(result.ibm.forcing);
-        immersedDescriptor.wallClosure=config.solver.ibm.wallClosure;
-    }
-    systemRequest.additionalExecutionContributions = result.ibm.enabled
-        || config.solver.turbulence.enabled || levelSet
-        || systemRequest.legacyMixture
-        || systemRequest.homogeneousThermodynamics
-        || systemRequest.phaseChange
-        || systemRequest.transportedLegacyAlpha;
-    systemRequest.phaseChangeExecutionAvailable =
-        !(systemRequest.phaseChange
-          && (levelSet || systemRequest.legacyMixture));
-    for (auto descriptor:Physics::Gravity::termProviders(
-             config.solver.sources.gravity))
-        systemRequest.termProviders.push_back(std::move(descriptor));
-    for (auto descriptor:Physics::MRF::termProviders(
-             config.solver.sources.rotating))
-        systemRequest.termProviders.push_back(std::move(descriptor));
-    systemRequest.termProviders.push_back(
-        Physics::WallHeat::termProvider(config.solver.sources.wallHeat));
-    result.ibmExplain = IBM::explainSnapshot(immersedDescriptor);
-    result.system = System::build(config.solver, systemRequest);
+    if (const auto& immersed=result.system.executableSystem.immersed)
+        result.ibmExplain=IBM::explainSnapshot(*immersed);
     System::validate(result.system);
     // Direct named provider storage declares its native initialization/BC backing.
     // Reconstructed phase primaries and specialized ports keep their owning binder contracts.
@@ -188,8 +99,30 @@ CaseInspection inspectCase(const CaseConfig& config) {
             throw std::runtime_error("Required native STATE boundary missing: "+symbol.id+" ("+symbol.origin.source+")");
     }
     result.mesh = Runtime::makeMeshRuntimeConfig(
-        config,config.solver,result.system.numericalSystem.requiredHaloWidth);
+        config,result.system.numericalSystem.boundaryInputs().exteriorBoundary,
+        result.system.numericalSystem.requiredHaloWidth);
     const auto* pressureInputs=System::requiredPressureInputs(System::programOf(result.system));
+    const auto& solver=config.solver;
+    const bool variable=solver.thermophysical && solver.thermophysical->sutherland;
+    if(variable || !solver.boundaries.characteristics.empty()) {
+        if(config.multiPhaseEnabled || pressureInputs || !result.system.numericalSystem.conservative ||
+           !System::requiresProvider(result.system,"thermodynamics.single-fluid"))
+            throw std::invalid_argument("Characteristic boundaries and Sutherland need explicit single-fluid execution");
+        if(variable && solver.turbulence.enabled && (solver.turbulence.model!=FDM::TurbulenceModelKind::kOmegaSST ||
+            solver.turbulence.stageConservativeTransport || solver.turbulence.fixedVolumeTransport))
+            throw std::invalid_argument("Sutherland turbulence requires once-step kOmegaSST");
+    }
+    if(config.solver.boundaries.periodic) {
+        const auto& turbulence=config.solver.turbulence;
+        if(turbulence.enabled && (turbulence.model!=FDM::TurbulenceModelKind::kOmegaSST ||
+            turbulence.stageConservativeTransport || turbulence.fixedVolumeTransport))
+            throw std::invalid_argument("Periodic turbulence supports once-step kOmegaSST only");
+        for(const auto& step:result.system.solvePlan.compiledProgram.steps)
+            if(std::any_cast<System::CompiledScalarEquation>(&step.providerContract))
+                throw std::invalid_argument("Independent scalar transport needs a periodic stencil binding");
+        if(config.multiPhaseEnabled || pressureInputs || !result.system.numericalSystem.conservative)
+            throw std::invalid_argument("Periodic translation requires single-fluid explicit conservative execution");
+    }
     result.mesh.initializeConservativeState=System::requiredPackedComponents(result.system.executableSystem.state,
         result.system.solvePlan.compiledProgram,"conservative")>0
         || System::requiredPhaseInputs(System::programOf(result.system))!=nullptr;
@@ -210,8 +143,7 @@ CaseInspection inspectCase(const CaseConfig& config) {
             result.mesh.configuredSetNames.push_back(value.name);result.mesh.physicalBoundaryNames.push_back(value.name);
         }
     }
-    result.ibm = Runtime::makeIBMRuntimeConfig(
-        config.solver,result.system.numericalSystem.requiredHaloWidth);
+    result.ibm = Runtime::makeIBMRuntimeConfig(config.solver,result.system);
 
     return result;
 }
@@ -233,8 +165,46 @@ std::string describeCase(const CaseInspection& inspection) {
     out << "  inactive model parameters/field files may remain authored; compiled consumers determine resources.\n";
     if(inspection.config.modelDescription) {
         out<<"REGISTERED FIELD BOUNDARY INPUTS (runtime resources validated on run)\n";
-        for(const auto& field:inspection.config.modelDescription->fields)if(inspection.system.executableSystem.state.contains(field.symbol))
-            for(const auto& item:field.boundaries.items())out<<"  "<<field.symbol<<" / "<<item.key()<<" : "<<item.value().dump()<<"\n";
+        for(const auto& field:inspection.config.modelDescription->fields) {
+            if(!inspection.system.executableSystem.state.contains(field.symbol))continue;
+            for(const auto& item:field.boundaries.items()) {
+                const auto type=item.value().value("type",std::string{});
+                const auto method=inspection.system.numericalSystem.boundaryInputs().exteriorBoundary.reconstructionFor(item.key());
+                out<<"  "<<field.symbol<<" / "<<item.key()<<" : "<<item.value().dump();
+                if(type=="empty") out<<" | inactive direction; no physical differential operator";
+                out<<"\n";
+                for(const auto& step:inspection.system.solvePlan.compiledProgram.steps) {
+                    const auto* scalar=std::any_cast<System::CompiledScalarEquation>(&step.providerContract);
+                    if(!scalar || scalar->target!=field.symbol || type=="empty"
+                        || std::none_of(step.physicalResources.begin(),step.physicalResources.end(),
+                            [](const auto& port){return port.fields && port.fields->boundaryRequired;}))continue;
+                    const auto selected=scalar->metric?scalar->metric->reconstruction:method;
+                    out<<"    equation="<<step.source.equation<<" step="<<step.source.occurrence
+                       <<" method="<<FDM::toString(selected.method);
+                    if(selected.usesDiffusionParity() && scalar->normalEquation) {
+                        out<<" D="<<scalar->normalEquation->diffusivity<<" s=outward distance";
+                        if(type=="fixedValue" || type=="fixedTemperature")
+                            out<<" relation=u(+s)=2g(t)-u(-s)+g'*s^2/D";
+                        else if(type=="heatFlux") out<<" relation=T(+s)=T(-s)+2s*q/k, q positive inward";
+                        else if(type=="zeroGradient" || type=="symmetry" || type=="adiabatic")
+                            out<<" relation=u(+s)=u(-s), evolved endpoint";
+                        else out<<" unsupported scalar condition";
+                        out<<" | axial layers="<<step.requiredHaloWidth<<" -> "<<step.temporalRhs<<", geometry checked at binding";
+                    } else out<<" accuracy="<<selected.accuracy();
+                    if(selected.usesILW() && scalar->normalEquation) {
+                        const auto& eq=*scalar->normalEquation;
+                        if(type=="fixedValue" || type=="fixedTemperature" || type=="noSlipWall" || type=="noSlip")
+                            out<<" relation=g'(t)=-a_n*u_n+D*u_nn";
+                        else if(type=="heatFlux") out<<" relation=k*T_n=q; higher odd derivatives from heat PDE";
+                        else if(type=="symmetry") out<<" relation=declared parity and normal diffusion";
+                        else out<<" relation=u_n=0; derivative compatibility from PDE";
+                        out<<" velocity="<<(eq.velocity.empty()?"zero":eq.velocity)<<" D="<<eq.diffusivity
+                           <<" | Stage boundary node + ghosts -> "<<step.temporalRhs<<"; geometry checked at binding";
+                    } else if (selected.usesILW()) out<<" | no compiled compatibility relation";
+                    out<<"\n";
+                }
+            }
+        }
     }
     return out.str()+System::describe(inspection.system)+IBM::renderExplain(inspection.ibmExplain);
 }

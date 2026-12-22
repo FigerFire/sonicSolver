@@ -1,9 +1,8 @@
 /// @file SF_mainWindowTree.cpp
-/// @brief GUI 主窗口布局、控件或视图切换实现。
+/// @brief 将项目模块和结果映射为主窗口的树节点与选择。
 
 #include "SF_mainWindow.h"
 
-#include "SF_GeometryPanel.h"
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
@@ -12,7 +11,6 @@
 #include <QAction>
 #include <QBrush>
 #include <QColor>
-#include <QComboBox>
 #include <QFont>
 #include <QHash>
 #include <QInputDialog>
@@ -52,8 +50,20 @@ QString displayProgress(double progress)
 } // namespace
 
 void MainWindow::setWorkspace(const QString& displayName,
-                              const QString& absolutePath)
+                              const QString& absolutePath,
+                              bool startInGeometry, bool reopen)
 {
+    const bool changed = workspacePath_ != absolutePath;
+    if (changed || reopen) {
+        workspacePath_ = absolutePath;
+        for (auto* page : pages_) page->resetCase();
+    }
+    if (changed) {
+        customSolver_ = setting() == nullptr;
+        if (startInGeometry && hasWorkspace(WorkspaceKind::Geometry)) showGeometryView();
+        else if (setting()) showSettingView();
+        updateSolverLock();
+    }
     workspaceLabel_->setText(displayName);
     workspaceLabel_->setToolTip(absolutePath);
 }
@@ -64,18 +74,8 @@ void MainWindow::setProject(const QVector<ConfigDocument>& documents,
     const int previousModule = currentModuleIndex_;
     documents_ = documents;
     modules_ = modules;
+    for (auto* page : pages_) page->setDocuments(documents_);
 
-    moduleSelectorMenu_->clear();
-    for (int i = 0; i < modules_.size(); ++i) {
-        const ProjectModule& module = modules_.at(i);
-        QAction* action = moduleSelectorMenu_->addAction(
-            moduleIcon(module.kind), module.title);
-        action->setCheckable(true);
-        action->setData(i);
-        connect(action, &QAction::triggered, this, [this, i] {
-            focusModule(i);
-        });
-    }
     const int selectedModule = modules_.isEmpty()
         ? -1 : std::clamp(previousModule, 0,
                           static_cast<int>(modules_.size()) - 1);
@@ -107,7 +107,7 @@ void MainWindow::rebuildTree() {
         }
         root->setExpanded(mi==currentModuleIndex_);
     }
-    rebuildingTree_=false;updateEnabledMenu();
+    rebuildingTree_=false;updateEnabledMenu();filterWorkspaceModules();
 }
 
 QString MainWindow::entryLabel(const ConfigEntry& entry) const {return entry.key;}
@@ -117,6 +117,7 @@ QString MainWindow::entryLabel(const ConfigEntry& entry) const {return entry.key
 void MainWindow::editTreeItem(QTreeWidgetItem* item) {
     if(!item || handleOutputTreeClick(item) || !item->data(0,DocumentRole).isValid())return;
     const int di=item->data(0,DocumentRole).toInt(),ei=item->data(0,EntryRole).toInt();
+    if (activePage_ && activePage_->editDocument(di, ei, documents_.at(di))) return;
     bool ok=false;const auto& entry=documents_.at(di).entries().at(ei);
     const auto text=QInputDialog::getMultiLineText(this,"Native YAML",documents_.at(di).path(),entry.value,&ok);
     if(ok && text!=entry.value)emit configValueEdited(di,ei,text);
@@ -127,6 +128,11 @@ void MainWindow::commitTreeItemEdit(QTreeWidgetItem*,int) {}
 bool MainWindow::handleOutputTreeClick(QTreeWidgetItem* item)
 {
     if (!item) return false;
+    if (item->data(0, ModuleRole).isValid()
+        && modules_.at(item->data(0, ModuleRole).toInt()).kind == ProjectModuleKind::Output) {
+        showOutputModule();
+        return true;
+    }
     const QString action = item->data(0, OutputActionRole).toString();
     const QString taskName = item->data(0, OutputTaskRole).toString();
     if (action == QStringLiteral("new")) { requestCreateOutputTask(); return true; }
@@ -160,21 +166,15 @@ void MainWindow::focusModule(int moduleIndex)
 {
     if (moduleIndex < 0 || moduleIndex >= modules_.size()) return;
     currentModuleIndex_ = moduleIndex;
-    syncModuleSelector(moduleIndex);
+    rememberModule(moduleIndex);
     for (int i = 0; i < configTree_->topLevelItemCount(); ++i) {
         auto* item = configTree_->topLevelItem(i);
-        if (item->data(0, ModuleRole).toInt() == moduleIndex) {
+        if (!item->isHidden() && item->data(0, ModuleRole).toInt() == moduleIndex) {
             configTree_->scrollToItem(item);
             configTree_->setCurrentItem(item);
             break;
         }
     }
-}
-
-void MainWindow::focusMeshModule()
-{
-    focusModule(ProjectModuleKind::Mesh);
-    showVisualizationView();
 }
 
 void MainWindow::focusModule(ProjectModuleKind kind)
@@ -184,13 +184,10 @@ void MainWindow::focusModule(ProjectModuleKind kind)
     }
 }
 
-void MainWindow::syncModuleSelector(int moduleIndex)
+void MainWindow::rememberModule(int moduleIndex)
 {
     if (moduleIndex < 0 || moduleIndex >= modules_.size()) return;
     currentModuleIndex_ = moduleIndex;
-    const ProjectModule& module = modules_.at(moduleIndex);
-    moduleSelector_->setText(module.title);
-    moduleSelector_->setIcon(moduleIcon(module.kind));
 }
 
 void MainWindow::updateEnabledMenu()
@@ -204,6 +201,10 @@ void MainWindow::updateEnabledMenu()
 
 void MainWindow::selectEntry(int documentIndex, int entryIndex)
 {
+    if(documentIndex>=0 && documentIndex<documents_.size()) {
+        const auto& header=documents_.at(documentIndex).entries().front();
+        if(header.section=="models" || header.section=="fields")showWorkspace(WorkspaceKind::Setting);
+    }
     for (int i = 0; i < configTree_->topLevelItemCount(); ++i) {
         auto* item = configTree_->topLevelItem(i);
         for (int j = 0; j < item->childCount(); ++j) {
@@ -223,6 +224,7 @@ void MainWindow::showModuleContextMenu(const QPoint& position) {
     if(item && item->data(0,DocumentRole).isValid()) {
         auto* edit=menu.addAction("Edit registered native YAML");connect(edit,&QAction::triggered,this,[this,item]{editTreeItem(item);});
     }
+    if (activePage_->kind() == WorkspaceKind::Setting)
     for(const auto& entry:QVector<QPair<QString,ProjectModuleKind>>{{"Register turbulence (inactive)",ProjectModuleKind::Turbulence},{"Register IBM (inactive)",ProjectModuleKind::IBM},{"Register MRF (inactive)",ProjectModuleKind::MRF}}) {
         auto* add=menu.addAction(entry.first);connect(add,&QAction::triggered,this,[this,kind=entry.second]{emit addModuleRequested(kind);});
     }
@@ -230,13 +232,5 @@ void MainWindow::showModuleContextMenu(const QPoint& position) {
 }
 
 
-
-void MainWindow::showOutputModule()
-{
-    focusModule(ProjectModuleKind::Output);
-}
-
-
-void MainWindow::handleTreeHover(QTreeWidgetItem*) {emit geometryHoverClear();}
 
 } // namespace SF::GUI

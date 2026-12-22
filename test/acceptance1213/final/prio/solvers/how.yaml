@@ -1,0 +1,41 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "how"
+  },
+  "root": {
+    "kind": "Sequence",
+    "id": "native.diffusion",
+    "children": [
+      {
+        "equation": "spreadDye",
+        "target": "dye",
+        "id": "advance.dye",
+        "frequency": "Stage"
+      },
+      {
+        "equation": "spreadSalt",
+        "target": "salt",
+        "id": "advance.salt",
+        "frequency": "Stage"
+      }
+    ]
+  },
+  "mode": "contribution",
+  "placement": [
+    {
+      "occurrence": "advance.dye",
+      "before": [
+        "kind:Commit"
+      ],
+      "priority": 10
+    },
+    {
+      "occurrence": "advance.salt",
+      "before": [
+        "kind:Commit"
+      ],
+      "priority": 20
+    }
+  ]
+}

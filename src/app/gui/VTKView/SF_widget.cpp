@@ -1,15 +1,16 @@
 #include "infrastructure/io/mesh/SF_meshParameters.h"
 #include "infrastructure/mesh/createMesh/SF_meshGen.h"
-/// @file SF_widget.cpp
-/// @brief GUI 内嵌 VTK 结果视图实现。
+#include "infrastructure/mesh/createMesh/SF_blockFaces.h"
+#include "infrastructure/mesh/createMesh/SF_edges.h"
 
 #include "SF_widget.h"
+#include "app/gui/SF_workspaceTheme.h"
+#include <QColor>
 
 #include "SF_toolbar.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
-#include <QCursor>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QEvent>
@@ -19,24 +20,28 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMap>
 #include <QHash>
 #include <QMouseEvent>
+#include <QHoverEvent>
+#include <QWheelEvent>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QStackedLayout>
-#include <QSet>
 #include <QTimer>
 #include <QVBoxLayout>
-#include <QVector3D>
 #include <QXmlStreamReader>
 
 #ifdef SONIC_GUI_WITH_VTK
+#include "infrastructure/mesh/MultiBlockMesh/SF_MultiBlockMesh.h"
+#include <vtkAppendFilter.h>
+#include <vtkCellType.h>
 #include "SF_interactorStyle.h"
 
 #include <QVTKOpenGLNativeWidget.h>
 #include <vtkActor.h>
+#include <vtkActor2D.h>
+#include <vtkCoordinate.h>
 #include <vtkCamera.h>
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
@@ -58,8 +63,10 @@
 #include <vtkPointData.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
+#include <vtkPolyDataMapper2D.h>
 #include <vtkPoints.h>
 #include <vtkProperty.h>
+#include <vtkProperty2D.h>
 #include <vtkRenderWindowInteractor.h>
 #include <vtkRenderer.h>
 #include <vtkScalarBarActor.h>
@@ -77,6 +84,7 @@
 #endif
 
 #include <cmath>
+#include <map>
 #include <algorithm>
 #include <utility>
 
@@ -200,7 +208,7 @@ vtkSmartPointer<vtkPolyData> cellsWithId(vtkDataSet* input,
 }
 
 struct SfmPreview {
-    vtkSmartPointer<vtkStructuredGrid> grid;
+    vtkSmartPointer<vtkDataSet> grid;
     QStringList setLabels;
 };
 
@@ -213,197 +221,122 @@ QString vtkSetScalarName(const QString& setName)
         sanitized.isEmpty() ? QStringLiteral("unnamed") : sanitized);
 }
 
-QString cleanSfmLine(QString line)
+vtkSmartPointer<vtkDataSet> sfmGrid(const RawMeshBlock& block)
 {
-    const int comment = line.indexOf(QStringLiteral("//"));
-    if (comment >= 0) line = line.left(comment);
-    return line.trimmed();
-}
-
-bool readSfmFile(const QString& path,
-                 int* nx,
-                 int* ny,
-                 int* nz,
-                 QVector<QVector3D>* points,
-                 QMap<QString, QVector<int>>* sets,
-                 QString* error)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        if (error) *error = file.errorString();
-        return false;
+    if (block.topology.points.empty()) return {};
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    points->SetNumberOfPoints(block.topology.points.size());
+    for (vtkIdType i = 0; i < points->GetNumberOfPoints(); ++i) {
+        const auto& p = block.topology.points[i];
+        points->SetPoint(i, p.x, p.y, p.z);
     }
 
-    QString section;
-    bool readingPoints = false;
-    while (!file.atEnd()) {
-        QString line = cleanSfmLine(QString::fromUtf8(file.readLine()));
-        if (line.isEmpty()) continue;
-        if (line.startsWith(QLatin1Char('#'))) {
-            section = line.mid(1).trimmed();
-            readingPoints = section.compare(QStringLiteral("Point"),
-                                            Qt::CaseInsensitive) == 0;
-            if (sets
-                && section.compare(QStringLiteral("Information"),
-                                   Qt::CaseInsensitive) != 0
-                && section.compare(QStringLiteral("Point"),
-                                   Qt::CaseInsensitive) != 0
-                && !section.isEmpty()) {
-                (*sets)[section];
-            }
-            continue;
-        }
-
-        const QStringList tokens = line.split(
-            QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (section.compare(QStringLiteral("Information"),
-                            Qt::CaseInsensitive) == 0) {
-            if (tokens.size() >= 3) {
-                if (nx) *nx = tokens.at(0).toInt();
-                if (ny) *ny = tokens.at(1).toInt();
-                if (nz) *nz = tokens.at(2).toInt();
-            }
-            continue;
-        }
-        if (readingPoints && points && tokens.size() >= 3) {
-            points->push_back(QVector3D(
-                static_cast<float>(tokens.at(0).toDouble()),
-                static_cast<float>(tokens.at(1).toDouble()),
-                static_cast<float>(tokens.at(2).toDouble())));
-            continue;
-        }
-        if (sets
-            && section.compare(QStringLiteral("Information"),
-                               Qt::CaseInsensitive) != 0
-            && section.compare(QStringLiteral("Point"),
-                               Qt::CaseInsensitive) != 0
-            && !section.isEmpty()) {
-            QVector<int>& indices = (*sets)[section];
-            for (const QString& token : tokens) {
-                bool ok = false;
-                const int index = token.toInt(&ok);
-                if (ok) indices.push_back(index);
-            }
-        }
+    if (block.topology.cells.empty()) {
+        auto grid = vtkSmartPointer<vtkStructuredGrid>::New();
+        grid->SetDimensions(block.nx, block.ny, block.nz);
+        grid->SetPoints(points);
+        return grid;
     }
-    return true;
+
+    auto grid = vtkSmartPointer<vtkUnstructuredGrid>::New();
+    grid->SetPoints(points);
+    grid->Allocate(block.topology.cells.size());
+    for (const auto& cell : block.topology.cells) {
+        std::array<vtkIdType, 8> ids;
+        std::copy(cell.pointIds.begin(), cell.pointIds.end(), ids.begin());
+        grid->InsertNextCell(VTK_HEXAHEDRON, ids.size(), ids.data());
+    }
+    return grid;
 }
 
-QStringList sfmSetCandidates(const QFileInfo& info)
+QStringList addSfmPointSets(vtkDataSet* grid, const RawMeshBlock& block)
 {
-    QStringList candidates;
-    Q_UNUSED(info);
-    return candidates;
-}
+    QVector<QString> orderedNames;
+    if (block.pointSets.count("all")) orderedNames.push_back(QStringLiteral("all"));
+    for (const auto& [name, indices] : block.pointSets) {
+        const auto label = QString::fromStdString(name);
+        if (label.compare(QStringLiteral("all"), Qt::CaseInsensitive) != 0)
+            orderedNames.push_back(label);
+    }
+    if (orderedNames.isEmpty()) return {};
 
-SfmPreview readSfmPreview(const QString& path, QString* error)
-{
-    int nx = 0;
-    int ny = 0;
-    int nz = 0;
-    QVector<QVector3D> points;
-    QMap<QString, QVector<int>> sets;
-    if (!readSfmFile(path, &nx, &ny, &nz, &points, &sets, error)) return {};
-
-    for (const QString& candidate : sfmSetCandidates(QFileInfo(path))) {
-        if (!QFileInfo::exists(candidate)
-            || QFileInfo(candidate).absoluteFilePath()
-                   == QFileInfo(path).absoluteFilePath()) {
-            continue;
-        }
-        QMap<QString, QVector<int>> companionSets;
-        int unusedNx = 0;
-        int unusedNy = 0;
-        int unusedNz = 0;
-        QVector<QVector3D> unusedPoints;
-        QString companionError;
-        if (readSfmFile(candidate, &unusedNx, &unusedNy, &unusedNz,
-                        &unusedPoints, &companionSets, &companionError)) {
-            for (auto it = companionSets.cbegin();
-                 it != companionSets.cend(); ++it) {
-                sets[it.key()] = it.value();
-            }
-            break;
+    const auto pointCount = grid->GetNumberOfPoints();
+    QVector<int> ids(pointCount, 0);
+    QStringList labels;
+    labels << QStringLiteral("0:none");
+    for (int i = 0; i < orderedNames.size(); ++i) {
+        const QString& name = orderedNames.at(i);
+        const int id = i + 1;
+        labels << QStringLiteral("%1:%2").arg(id).arg(name);
+        for (int index : block.pointSets.at(name.toStdString())) {
+            if (index >= 0 && index < ids.size()) ids[index] = id;
         }
     }
 
-    if (nx <= 0 || ny <= 0 || nz <= 0 || points.isEmpty()) {
-        if (error) *error = QStringLiteral("SFM 文件缺少有效网格点");
+    vtkNew<vtkIntArray> setArray;
+    setArray->SetName("SetID");
+    setArray->SetNumberOfComponents(1);
+    setArray->SetNumberOfTuples(ids.size());
+    for (qsizetype i = 0; i < ids.size(); ++i) {
+        setArray->SetValue(i, ids.at(i));
+    }
+    grid->GetPointData()->AddArray(setArray);
+    grid->GetPointData()->SetActiveScalars("SetID");
+
+    for (const QString& name : orderedNames) {
+        QVector<int> mask(pointCount, 0);
+        for (int index : block.pointSets.at(name.toStdString())) {
+            if (index >= 0 && index < mask.size()) mask[index] = 1;
+        }
+        vtkNew<vtkIntArray> setMask;
+        const QByteArray arrayName = vtkSetScalarName(name).toUtf8();
+        setMask->SetName(arrayName.constData());
+        setMask->SetNumberOfComponents(1);
+        setMask->SetNumberOfTuples(mask.size());
+        for (qsizetype i = 0; i < mask.size(); ++i) {
+            setMask->SetValue(i, mask.at(i));
+        }
+        grid->GetPointData()->AddArray(setMask);
+    }
+    return labels;
+}
+
+SfmPreview readSfmPreview(const QStringList& paths, bool showPointSets, QString* error)
+{
+    vtkNew<vtkAppendFilter> grids;
+    vtkSmartPointer<vtkDataSet> singleGrid;
+    QStringList labels;
+    for (const auto& path : paths) {
+        std::vector<RawMeshBlock> blocks;
+        if (!MultiBlockMesh::readSFMFile(path.toStdString(), blocks) || blocks.empty()) {
+            if (error) *error = QStringLiteral("无法读取已注册 SFM：%1").arg(path);
+            return {};
+        }
+        for (const auto& block : blocks) {
+            // A registered set-only file carries labels without a drawable zone.
+            if (block.x.empty() && (!block.pointSets.empty() || !block.topology.empty())) continue;
+            auto grid = sfmGrid(block);
+            if (!grid) {
+                if (error) *error = QStringLiteral("SFM 区段没有有效网格点：%1").arg(path);
+                return {};
+            }
+            if (showPointSets && blocks.size() == 1)
+                labels = addSfmPointSets(grid, block);
+            grids->AddInputData(grid);
+            singleGrid = grid;
+        }
+    }
+    const int count = grids->GetNumberOfInputConnections(0);
+    if (!count) {
+        if (error) *error = QStringLiteral("SFM 文件中没有可显示的网格区段：%1")
+            .arg(paths.join(QStringLiteral(", ")));
         return {};
     }
-    const qsizetype expected = static_cast<qsizetype>(nx) * ny * nz;
-    if (points.size() != expected) {
-        if (error) {
-            *error = QStringLiteral("SFM 点数与 #Information 不一致：%1 != %2")
-                .arg(points.size())
-                .arg(expected);
-        }
-        return {};
-    }
+    if (count == 1) return {singleGrid, labels};
 
-    vtkNew<vtkPoints> vtkPoints;
-    vtkPoints->SetNumberOfPoints(points.size());
-    for (qsizetype i = 0; i < points.size(); ++i) {
-        const QVector3D& point = points.at(i);
-        vtkPoints->SetPoint(i, point.x(), point.y(), point.z());
-    }
-
-    auto grid = vtkSmartPointer<vtkStructuredGrid>::New();
-    grid->SetDimensions(nx, ny, nz);
-    grid->SetPoints(vtkPoints);
-
-    if (!sets.isEmpty()) {
-        QVector<QString> orderedNames;
-        if (sets.contains(QStringLiteral("all"))) {
-            orderedNames.push_back(QStringLiteral("all"));
-        }
-        for (auto it = sets.cbegin(); it != sets.cend(); ++it) {
-            if (it.key().compare(QStringLiteral("all"),
-                                 Qt::CaseInsensitive) != 0) {
-                orderedNames.push_back(it.key());
-            }
-        }
-
-        QVector<int> ids(points.size(), 0);
-        QStringList labels;
-        labels << QStringLiteral("0:none");
-        for (int i = 0; i < orderedNames.size(); ++i) {
-            const QString& name = orderedNames.at(i);
-            const int id = i + 1;
-            labels << QStringLiteral("%1:%2").arg(id).arg(name);
-            for (int index : sets.value(name)) {
-                if (index >= 0 && index < ids.size()) ids[index] = id;
-            }
-        }
-
-        vtkNew<vtkIntArray> setArray;
-        setArray->SetName("SetID");
-        setArray->SetNumberOfComponents(1);
-        setArray->SetNumberOfTuples(ids.size());
-        for (qsizetype i = 0; i < ids.size(); ++i) {
-            setArray->SetValue(i, ids.at(i));
-        }
-        grid->GetPointData()->AddArray(setArray);
-        grid->GetPointData()->SetActiveScalars("SetID");
-
-        for (const QString& name : orderedNames) {
-            QVector<int> mask(points.size(), 0);
-            for (int index : sets.value(name)) {
-                if (index >= 0 && index < mask.size()) mask[index] = 1;
-            }
-            vtkNew<vtkIntArray> setMask;
-            const QByteArray arrayName = vtkSetScalarName(name).toUtf8();
-            setMask->SetName(arrayName.constData());
-            setMask->SetNumberOfComponents(1);
-            setMask->SetNumberOfTuples(mask.size());
-            for (qsizetype i = 0; i < mask.size(); ++i) {
-                setMask->SetValue(i, mask.at(i));
-            }
-            grid->GetPointData()->AddArray(setMask);
-        }
-        return {grid, labels};
-    }
-    return {grid, {}};
+    grids->Update();
+    return {copyDataSet(grids->GetOutput()), {}};
 }
 
 /// @brief 把切片轴枚举转成数组下标。
@@ -573,8 +506,14 @@ void boundsCenterAndRadius(vtkActor* actor, double center[3], double* radius)
 
 class VTKView::Impl {
 public:
+    static constexpr int geometryArcSegments = 32;
+    void drawSketchActor(vtkSmartPointer<vtkActor>& actor,
+                         const std::vector<Math::Vector3>& vertices,
+                         const std::vector<std::vector<Math::Vector3>>& paths,
+                         double r, double g, double b, double width, bool fill = false);
     /// @brief Qt/VTK OpenGL 画布。
     QVTKOpenGLNativeWidget* widget = nullptr;
+    bool renderPending = false;
     /// @brief VTK 渲染窗口和 renderer。
     vtkNew<vtkGenericOpenGLRenderWindow> window;
     vtkNew<vtkRenderer> renderer;
@@ -584,6 +523,10 @@ public:
     /// @brief Geometry 工作区的持久 actor；编辑只更新 mapper 输入数据。
     vtkSmartPointer<vtkPolyDataMapper> geometryLineMapper;
     vtkSmartPointer<vtkActor> geometryLineActor;
+    vtkSmartPointer<vtkActor> geometryVertexActor;
+    vtkSmartPointer<vtkActor> sketchActor, sketchSelectionActor, sketchFillActor, sketchReferenceActor;
+    vtkSmartPointer<vtkActor2D> sketchCursorActor;
+    vtkSmartPointer<vtkPolyData> sketchCursorData;
     vtkSmartPointer<vtkPolyDataMapper> geometryPatchMapper;
     vtkSmartPointer<vtkActor> geometryPatchActor;
     vtkSmartPointer<vtkPolyDataMapper> geometryDefaultFaceMapper;
@@ -604,7 +547,11 @@ public:
     /// @brief geometry cell-data 数组（供 vtkThreshold 按 ID 筛选）。
     vtkSmartPointer<vtkPolyData> geometryLineData;
     vtkSmartPointer<vtkPolyData> geometryBlockData;
+    vtkSmartPointer<vtkPolyData> geometryShell;
+    vtkSmartPointer<vtkUnsignedCharArray> geometryFaceColors;
     vtkSmartPointer<vtkPolyData> geometryPatchData;
+    std::vector<std::array<int, 8>> seedBlockVertices;
+    std::map<std::pair<int, int>, std::array<vtkIdType, geometryArcSegments + 1>> seedArcPaths;
     /// @brief 物理量标量着色表。
     vtkNew<vtkLookupTable> lookupTable;
 };
@@ -642,6 +589,7 @@ VTKView::VTKView(ViewerToolbar* toolbar, QWidget* parent)
 
     viewerArea_ = new QWidget(this);
     viewerArea_->setObjectName(QStringLiteral("viewerArea"));
+    viewerArea_->setAttribute(Qt::WA_StyledBackground);
     auto* viewerStack = new QStackedLayout(viewerArea_);
     viewerStack->setContentsMargins(0, 0, 0, 0);
     // StackAll 让切片输入面板叠在 VTK 画布左上角，而不是切换页面。
@@ -652,7 +600,6 @@ VTKView::VTKView(ViewerToolbar* toolbar, QWidget* parent)
     impl_ = new Impl;
     impl_->widget = new QVTKOpenGLNativeWidget(viewerArea_);
     impl_->widget->setMouseTracking(false);
-    impl_->widget->installEventFilter(this);
     impl_->window->AddRenderer(impl_->renderer);
     impl_->window->SetMultiSamples(0);
     impl_->renderer->SetPreserveColorBuffer(false);
@@ -664,9 +611,8 @@ VTKView::VTKView(ViewerToolbar* toolbar, QWidget* parent)
     // 启动时就绑定当前 renderer，避免首次鼠标进入窗口时 VTK 状态不完整。
     interactorStyle->SetCurrentRenderer(impl_->renderer);
     impl_->widget->interactor()->SetInteractorStyle(interactorStyle);
-    impl_->renderer->SetBackground(0.94, 0.91, 0.86);
-    impl_->renderer->SetBackground2(0.99, 0.97, 0.93);
-    impl_->renderer->GradientBackgroundOn();
+    const QColor canvas(QString::fromLatin1(workspaceBackground));
+    impl_->renderer->SetBackground(canvas.redF(), canvas.greenF(), canvas.blueF());
     impl_->lookupTable->SetHueRange(0.66, 0.0);
     impl_->lookupTable->SetSaturationRange(0.86, 0.88);
     impl_->lookupTable->SetValueRange(0.92, 0.96);
@@ -788,6 +734,24 @@ VTKView::~VTKView()
 #endif
 }
 
+void VTKView::requestRender()
+{
+#ifdef SONIC_GUI_WITH_VTK
+    if (impl_->renderPending) return;
+    impl_->renderPending = true;
+    // A tab switch can update actors before Qt has prepared its OpenGL framebuffer.
+    QTimer::singleShot(0, this, [this] {
+        impl_->renderPending = false;
+        auto* widget = impl_->widget;
+        if (!widget->isVisible()) return;
+        if (widget->isValid() && impl_->window->GetReadyForRendering())
+            impl_->window->Render();
+        else
+            widget->update();
+    });
+#endif
+}
+
 bool VTKView::vtkAvailable() const
 {
 #ifdef SONIC_GUI_WITH_VTK
@@ -800,16 +764,106 @@ bool VTKView::vtkAvailable() const
 bool VTKView::eventFilter(QObject* watched, QEvent* event)
 {
 #ifdef SONIC_GUI_WITH_VTK
-    if (impl_ && impl_->widget && impl_->widget->isVisible()) {
-        const bool cursorInViewer = impl_->widget->rect().contains(
-            impl_->widget->mapFromGlobal(QCursor::pos()));
+    if (watched == impl_->widget && event->type() == QEvent::Show) requestRender();
+    if (geometryPicking_ && watched == impl_->widget && event->type() == QEvent::MouseButtonPress) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            emit geometryPicked(mouse->position());
+#else
+            emit geometryPicked(mouse->localPos());
+#endif
+            return true;
+        }
+    }
+    if (sketchActive_ && watched == impl_->widget) {
+        auto* camera = impl_->renderer->GetActiveCamera();
+        switch (event->type()) {
+        case QEvent::MouseButtonPress: {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const auto point = mouse->position();
+#else
+            const auto point = mouse->localPos();
+#endif
+            if (mouse->button() == Qt::LeftButton) emit sketchPressed(point);
+            if (mouse->button() == Qt::MiddleButton) {
+                sketchPanning_ = true;
+                panFrom_ = point;
+            }
+            return true;
+        }
+        case QEvent::MouseButtonRelease:
+            sketchPanning_ = false;
+            return true;
+        case QEvent::MouseButtonDblClick:
+            return true;
+        case QEvent::MouseMove: {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const auto point = mouse->position();
+#else
+            const auto point = mouse->localPos();
+#endif
+            if (sketchPanning_) {
+                const auto from = sketchWorldAt(panFrom_);
+                const auto to = sketchWorldAt(point);
+                if (from && to) {
+                    const auto delta = *from - *to;
+                    const auto position = camera->GetPosition();
+                    const auto focal = camera->GetFocalPoint();
+                    camera->SetPosition(position[0]+delta.x,position[1]+delta.y,position[2]+delta.z);
+                    camera->SetFocalPoint(focal[0]+delta.x,focal[1]+delta.y,focal[2]+delta.z);
+                    requestRender();
+                }
+                panFrom_ = point;
+            }
+            emit sketchMoved(point);
+            return true;
+        }
+        case QEvent::HoverMove: {
+            if (!sketchPanning_) {
+                const auto* hover = static_cast<QHoverEvent*>(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+                emit sketchMoved(hover->position());
+#else
+                emit sketchMoved(hover->posF());
+#endif
+            }
+            return true;
+        }
+        case QEvent::Leave:
+            emit sketchLeft();
+            break;
+        case QEvent::Wheel: {
+            const auto* wheel = static_cast<QWheelEvent*>(event);
+            const double factor = std::pow(1.12, -wheel->angleDelta().y()/120.0);
+            camera->SetParallelScale(camera->GetParallelScale()*factor);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+            emit sketchMoved(wheel->position());
+#else
+            emit sketchMoved(wheel->posF());
+#endif
+            requestRender();
+            return true;
+        }
+        case QEvent::KeyPress:
+        case QEvent::NativeGesture:
+        case QEvent::TabletMove:
+            return true;
+        default:
+            break;
+        }
+    }
+    // Filter VTK interaction on the canvas only. QWidgetWindow must receive
+    // mouse moves first so Qt can dispatch them to the sketch widget.
+    if (watched == impl_->widget && impl_->widget->isVisible()) {
         // QVTK 在不同平台上会把 hover/tablet/native gesture 转成相机事件。
         // 这里吞掉“没有按键”的移动类事件，保留按住左/右键时的正常交互。
         if (event->type() == QEvent::MouseMove
             || event->type() == QEvent::HoverMove
             || event->type() == QEvent::TabletMove
             || event->type() == QEvent::NativeGesture) {
-            if (!cursorInViewer) return QWidget::eventFilter(watched, event);
             if (event->type() == QEvent::MouseMove) {
                 auto* mouseEvent = static_cast<QMouseEvent*>(event);
                 if (mouseEvent->buttons() != Qt::NoButton) {
@@ -825,16 +879,314 @@ bool VTKView::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
-bool VTKView::loadNativeGeometry(const QString& path, QString* error)
+void VTKView::lookAtSketch(Math::Vector3 origin, Math::Vector3 normal, Math::Vector3 up, double scale)
+{
+    sketchActive_ = true;
+#ifdef SONIC_GUI_WITH_VTK
+    impl_->widget->setMouseTracking(true);
+    impl_->widget->setAttribute(Qt::WA_Hover, true);
+    if (impl_->geometryLineActor) impl_->geometryLineActor->VisibilityOff();
+    if (impl_->geometryVertexActor) impl_->geometryVertexActor->VisibilityOff();
+    if (impl_->geometryDefaultFaceActor) impl_->geometryDefaultFaceActor->VisibilityOff();
+    auto* camera = impl_->renderer->GetActiveCamera();
+    camera->ParallelProjectionOn();
+    camera->SetParallelScale(scale);
+    camera->SetFocalPoint(origin.x, origin.y, origin.z);
+    const auto eye = origin + normal*10.0;
+    camera->SetPosition(eye.x, eye.y, eye.z);
+    camera->SetViewUp(up.x, up.y, up.z);
+    camera->SetClippingRange(0.01, 100.0);
+    requestRender();
+#else
+    Q_UNUSED(origin);
+    Q_UNUSED(normal);
+    Q_UNUSED(up);
+    Q_UNUSED(scale);
+#endif
+}
+
+void VTKView::showBodyCamera()
+{
+    sketchActive_ = false;
+    sketchPanning_ = false;
+#ifdef SONIC_GUI_WITH_VTK
+    impl_->widget->setMouseTracking(false);
+    impl_->widget->setAttribute(Qt::WA_Hover, false);
+    drawSketchCursor({});
+    if (impl_->geometryLineActor) {
+        impl_->geometryLineActor->VisibilityOn();
+        impl_->geometryLineActor->GetProperty()->SetOpacity(1.0);
+    }
+    drawSketchReferences({});
+    if (impl_->geometryVertexActor) impl_->geometryVertexActor->VisibilityOn();
+    if (impl_->geometryDefaultFaceActor) impl_->geometryDefaultFaceActor->VisibilityOn();
+    auto* camera = impl_->renderer->GetActiveCamera();
+    camera->SetParallelProjection(!perspectiveEnabled_);
+    camera->SetPosition(3, -4, 3);
+    camera->SetFocalPoint(0, 0, 0);
+    camera->SetViewUp(0, 0, 1);
+    impl_->renderer->ResetCamera();
+    requestRender();
+#endif
+}
+
+void VTKView::setSketchReferencesVisible(bool visible)
 {
 #ifdef SONIC_GUI_WITH_VTK
-    MeshParameters parameters;
-    try {MeshIO::readParameters(path.toStdString(),parameters);}catch(const std::exception& e){if(error)*error=QString::fromUtf8(e.what());return false;}
-    QVector<QVector3D> vertices;for(const auto& v:parameters.vertices)vertices.push_back(QVector3D(v.x,v.y,v.z));
-    auto points = vtkSmartPointer<vtkPoints>::New();
-    for (const QVector3D& vertexPoint : vertices) {
-        points->InsertNextPoint(vertexPoint.x(), vertexPoint.y(), vertexPoint.z());
+    if (impl_->geometryDataReady && impl_->geometryLineActor) {
+        impl_->geometryLineActor->SetVisibility(visible);
+        impl_->geometryLineActor->GetProperty()->SetOpacity(visible ? 0.27 : 1.0);
     }
+    requestRender();
+#else
+    Q_UNUSED(visible);
+#endif
+}
+
+void VTKView::drawSketchReferences(const std::vector<std::vector<Math::Vector3>>& paths)
+{
+#ifdef SONIC_GUI_WITH_VTK
+    std::vector<Math::Vector3> points;
+    std::vector<std::vector<Math::Vector3>> lines;
+    for (const auto& path : paths) {
+        if (path.size() == 1) points.push_back(path.front());
+        else if (!path.empty()) lines.push_back(path);
+    }
+    impl_->drawSketchActor(impl_->sketchReferenceActor, points, lines, 0.52, 0.55, 0.57, 1.2);
+    if (sketchActive_) {
+        const auto* bounds = impl_->renderer->ComputeVisiblePropBounds();
+        auto* camera = impl_->renderer->GetActiveCamera();
+        const auto* focal = camera->GetFocalPoint();
+        const auto* direction = camera->GetDirectionOfProjection();
+        const Math::Vector3 origin{focal[0], focal[1], focal[2]};
+        const Math::Vector3 normal{-direction[0], -direction[1], -direction[2]};
+        double front = 0.0, back = 0.0;
+        if (bounds[0] <= bounds[1]) {
+            for (int x : {0, 1}) for (int y : {2, 3}) for (int z : {4, 5}) {
+                const auto depth = dot(Math::Vector3{bounds[x], bounds[y], bounds[z]} - origin, normal);
+                front = std::max(front, depth);
+                back = std::min(back, depth);
+            }
+        }
+        const double padding = std::max(1.0, 0.05*(front-back));
+        const double distance = std::max(10.0, front + padding);
+        const auto position = origin + normal*distance;
+        camera->SetPosition(position.x, position.y, position.z);
+        camera->SetClippingRange(0.5*padding, distance - back + padding);
+    }
+    requestRender();
+#else
+    Q_UNUSED(paths);
+#endif
+}
+
+std::optional<Math::Vector3> VTKView::sketchWorldAt(QPointF pixel) const
+{
+#ifdef SONIC_GUI_WITH_VTK
+    if (!sketchActive_ || !impl_->widget->width() || !impl_->widget->height()) return {};
+    auto* renderer = impl_->renderer.GetPointer();
+    const auto* dimensions = impl_->window->GetSize();
+    const double x = pixel.x() * dimensions[0]/impl_->widget->width();
+    const double y = (impl_->widget->height()-pixel.y()) * dimensions[1]/impl_->widget->height();
+    const auto* focus = renderer->GetActiveCamera()->GetFocalPoint();
+    renderer->SetWorldPoint(focus[0],focus[1],focus[2],1);
+    renderer->WorldToDisplay();
+    const double depth = renderer->GetDisplayPoint()[2];
+    renderer->SetDisplayPoint(x,y,depth);
+    renderer->DisplayToWorld();
+    const auto* p = renderer->GetWorldPoint();
+    if (p[3] != 0) return Math::Vector3{p[0]/p[3],p[1]/p[3],p[2]/p[3]};
+#else
+    Q_UNUSED(pixel);
+#endif
+    return {};
+}
+
+QPointF VTKView::sketchScreenAt(Math::Vector3 position) const
+{
+#ifdef SONIC_GUI_WITH_VTK
+    auto* renderer = impl_->renderer.GetPointer();
+    const auto* dimensions = impl_->window->GetSize();
+    if (!dimensions[0] || !dimensions[1]) return {};
+    renderer->SetWorldPoint(position.x,position.y,position.z,1);
+    renderer->WorldToDisplay();
+    const auto* p = renderer->GetDisplayPoint();
+    return {p[0] * impl_->widget->width()/dimensions[0],
+            impl_->widget->height() - p[1] * impl_->widget->height()/dimensions[1]};
+#else
+    Q_UNUSED(position);
+    return {};
+#endif
+}
+
+#ifdef SONIC_GUI_WITH_VTK
+void VTKView::Impl::drawSketchActor(vtkSmartPointer<vtkActor>& actor,
+                                   const std::vector<Math::Vector3>& vertices,
+                                   const std::vector<std::vector<Math::Vector3>>& paths,
+                                   double r, double g, double b, double width, bool fill)
+{
+    if (actor) renderer->RemoveActor(actor);
+    actor = nullptr;
+    if (vertices.empty() && paths.empty()) return;
+    vtkNew<vtkPoints> positions;
+    positions->SetDataTypeToDouble();
+    vtkNew<vtkCellArray> markers;
+    vtkNew<vtkCellArray> lines;
+    for (auto p : vertices) {
+        const auto id = positions->InsertNextPoint(p.x,p.y,p.z);
+        markers->InsertNextCell(1, &id);
+    }
+    for (const auto& path : paths) {
+        lines->InsertNextCell(static_cast<vtkIdType>(path.size()));
+        for (auto p : path)
+            lines->InsertCellPoint(positions->InsertNextPoint(p.x,p.y,p.z));
+    }
+    vtkNew<vtkPolyData> data;
+    data->SetPoints(positions);
+    data->SetVerts(markers);
+    if (fill) data->SetPolys(lines);
+    else data->SetLines(lines);
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputData(data);
+    actor = vtkSmartPointer<vtkActor>::New();
+    actor->SetMapper(mapper);
+    actor->GetProperty()->SetColor(r,g,b);
+    actor->GetProperty()->SetLineWidth(width);
+    actor->GetProperty()->SetPointSize(6);
+    actor->GetProperty()->LightingOff();
+    renderer->AddActor(actor);
+}
+#endif
+
+void VTKView::drawSketchCursor(const std::vector<std::vector<Math::Vector3>>& paths)
+{
+#ifdef SONIC_GUI_WITH_VTK
+    if (paths.empty()) {
+        if (impl_->sketchCursorActor && impl_->sketchCursorActor->GetVisibility()) {
+            impl_->sketchCursorActor->VisibilityOff();
+            requestRender();
+        }
+        return;
+    }
+
+    if (!impl_->sketchCursorActor) {
+        impl_->sketchCursorData = vtkSmartPointer<vtkPolyData>::New();
+        vtkNew<vtkPolyDataMapper2D> mapper;
+        vtkNew<vtkCoordinate> coordinate;
+        coordinate->SetCoordinateSystemToWorld();
+        mapper->SetTransformCoordinate(coordinate);
+        mapper->TransformCoordinateUseDoubleOn();
+        mapper->SetInputData(impl_->sketchCursorData);
+        impl_->sketchCursorActor = vtkSmartPointer<vtkActor2D>::New();
+        impl_->sketchCursorActor->SetMapper(mapper);
+        auto* style = impl_->sketchCursorActor->GetProperty();
+        style->SetColor(0.84, 0.34, 0.08);
+        style->SetLineWidth(2.5);
+        style->SetDisplayLocationToForeground();
+        impl_->renderer->AddViewProp(impl_->sketchCursorActor);
+    }
+
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    vtkNew<vtkCellArray> lines;
+    for (const auto& path : paths) {
+        lines->InsertNextCell(static_cast<vtkIdType>(path.size()));
+        for (const auto& p : path)
+            lines->InsertCellPoint(points->InsertNextPoint(p.x, p.y, p.z));
+    }
+    impl_->sketchCursorData->SetPoints(points);
+    impl_->sketchCursorData->SetLines(lines);
+    impl_->sketchCursorActor->VisibilityOn();
+    requestRender();
+#else
+    Q_UNUSED(paths);
+#endif
+}
+
+void VTKView::drawSketch(const std::vector<Math::Vector3>& points,
+                         const std::vector<std::vector<Math::Vector3>>& edges,
+                         const std::vector<std::vector<Math::Vector3>>& selection,
+                         const std::vector<std::vector<Math::Vector3>>& filled)
+{
+#ifdef SONIC_GUI_WITH_VTK
+    auto fillPaths = filled;
+    auto* camera = impl_->renderer->GetActiveCamera();
+    const auto* direction = camera->GetDirectionOfProjection();
+    const double offset = 1e-4 * camera->GetParallelScale();
+    // Place the fill just behind the authored lines to keep their depth ordering.
+    for (auto& polygon : fillPaths)
+        for (auto& point : polygon)
+            point = point + Math::Vector3{direction[0], direction[1], direction[2]} * offset;
+    impl_->drawSketchActor(impl_->sketchFillActor, {}, fillPaths, 0.78, 0.93, 0.79, 1.0, true);
+    impl_->drawSketchActor(impl_->sketchActor,points,edges,0.08,0.25,0.49,1.8);
+    impl_->drawSketchActor(impl_->sketchSelectionActor,{},selection,0.83,0.28,0.05,3.5);
+    if (!sketchActive_) impl_->renderer->ResetCameraClippingRange();
+    requestRender();
+#else
+    Q_UNUSED(points);
+    Q_UNUSED(edges);
+    Q_UNUSED(selection);
+    Q_UNUSED(filled);
+#endif
+}
+
+void VTKView::setGeometryPicking(bool enabled)
+{
+    geometryPicking_ = enabled;
+#ifdef SONIC_GUI_WITH_VTK
+    if (enabled) impl_->widget->setCursor(Qt::CrossCursor);
+    else impl_->widget->unsetCursor();
+#endif
+}
+
+std::optional<std::array<double, 3>> VTKView::projectGeometryPoint(Math::Vector3 position) const
+{
+#ifdef SONIC_GUI_WITH_VTK
+    const auto* size = impl_->window->GetSize();
+    if (!size[0] || !size[1]) return std::nullopt;
+    auto* renderer = impl_->renderer.GetPointer();
+    renderer->SetWorldPoint(position.x, position.y, position.z, 1);
+    renderer->WorldToDisplay();
+    const auto* p = renderer->GetDisplayPoint();
+    if (p[2] >= 0.0 && p[2] <= 1.0)
+        return std::array<double, 3>{p[0] * impl_->widget->width() / size[0],
+            impl_->widget->height() - p[1] * impl_->widget->height() / size[1], p[2]};
+#else
+    Q_UNUSED(position);
+#endif
+    return std::nullopt;
+}
+
+void VTKView::fitGeometry()
+{
+#ifdef SONIC_GUI_WITH_VTK
+    impl_->renderer->ResetCamera();
+    requestRender();
+#endif
+}
+
+bool VTKView::loadNativeGeometry(const QString& path, QString* error, bool seeds)
+{
+    try {
+        MeshParameters parameters;
+        MeshIO::readParameters(path.toStdString(), parameters, true);
+        return showNativeGeometry(parameters, error, seeds);
+    } catch (const std::exception& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        return false;
+    }
+}
+
+bool VTKView::showNativeGeometry(const MeshParameters& parameters, QString* error, bool seeds)
+{
+#ifdef SONIC_GUI_WITH_VTK
+    if (parameters.blocks.empty()) return true;
+    const auto& vertices = parameters.vertices;
+    const double scale = parameters.scale;
+    auto points = vtkSmartPointer<vtkPoints>::New();
+    points->SetDataTypeToDouble();
+    for (const auto& point : vertices)
+        points->InsertNextPoint(scale * point.x, scale * point.y, scale * point.z);
     auto lines = vtkSmartPointer<vtkCellArray>::New();
     auto faces = vtkSmartPointer<vtkCellArray>::New();
     auto blockFaces = vtkSmartPointer<vtkCellArray>::New();
@@ -850,69 +1202,205 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
         cellColors->InsertNextTypedTuple(color);
     };
     const auto valid = [&vertices](int index) {
-        return index >= 0 && index < vertices.size();
+        return index >= 0 && static_cast<std::size_t>(index) < vertices.size();
     };
-    const auto canonicalFaceKey = [](QVector<int> faceVertices) {
-        std::sort(faceVertices.begin(), faceVertices.end());
-        QStringList values;
-        values.reserve(faceVertices.size());
-        for (int index : faceVertices) values.push_back(QString::number(index));
-        return values.join(QLatin1Char(':'));
-    };
-    QHash<QString, int> blockFaceOccurrences;
-    QHash<QString, QVector<int>> externalBlockFaces;
-    QSet<QString> assignedPatchFaces;
+    const auto faceOwners = MeshGen::blockFaceOwners(parameters.blocks);
+
 
     static const int hexEdges[12][2] = {
         {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
         {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-    static const int hexFaces[6][4] = {
-        {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
-        {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
     auto blockIdArray = vtkSmartPointer<vtkIntArray>::New();
     blockIdArray->SetName("blockID");
     auto blockFaceIdArray = vtkSmartPointer<vtkIntArray>::New();
     blockFaceIdArray->SetName("blockID");
+    vtkNew<vtkIntArray> blockSideArray;
+    blockSideArray->SetName("blockSide");
+    QHash<QPair<int, int>, int> arcOwners;
+    for (const auto& edge : parameters.edges)
+        arcOwners.insert(qMakePair(std::min(edge.v0, edge.v1), std::max(edge.v0, edge.v1)), -1);
     int blockIdx = 0;
     for (const auto& block:parameters.blocks) {
         const QVector<int> blockVertices{block.verts[0],block.verts[1],block.verts[2],block.verts[3],block.verts[4],block.verts[5],block.verts[6],block.verts[7]};
         for (const auto& edge : hexEdges) {
-            if (valid(blockVertices[edge[0]]) && valid(blockVertices[edge[1]])) {
-                addLine(blockVertices[edge[0]], blockVertices[edge[1]], 180, 180, 180);
+            const int first = blockVertices[edge[0]], last = blockVertices[edge[1]];
+            if (!valid(first) || !valid(last)) continue;
+            const auto key = qMakePair(std::min(first, last), std::max(first, last));
+            auto arc = arcOwners.find(key);
+            if (arc != arcOwners.end()) {
+                if (arc.value() < 0) arc.value() = blockIdx;
+            } else {
+                addLine(first, last, 83, 91, 97);
                 blockIdArray->InsertNextValue(blockIdx);
             }
-        }
-        for (const auto& face : hexFaces) {
-            QVector<int> faceVertices;
-            faceVertices.reserve(4);
-            for (int localIndex : face) faceVertices.push_back(blockVertices[localIndex]);
-            if (std::any_of(faceVertices.cbegin(), faceVertices.cend(),
-                            [&valid](int index) { return !valid(index); })) continue;
-            const QString key = canonicalFaceKey(faceVertices);
-            ++blockFaceOccurrences[key];
-            externalBlockFaces.insert(key, faceVertices);
-            vtkIdType ids[4] = {faceVertices[0], faceVertices[1],
-                                faceVertices[2], faceVertices[3]};
-            blockFaces->InsertNextCell(4, ids);
-            blockFaceIdArray->InsertNextValue(blockIdx);
         }
         ++blockIdx;
     }
 
-    for(const auto& edge:parameters.edges) {
-        const int first=edge.v0,last=edge.v1;
-        const QVector3D middle(edge.arcP.x,edge.arcP.y,edge.arcP.z);
-        const QVector3D control = 2.0F * middle - 0.5F * (vertices[first] + vertices[last]);
-        vtkIdType previous = first;
-        for (int sample = 1; sample <= 32; ++sample) {
-            const float t = static_cast<float>(sample) / 32.0F;
-            const QVector3D point = (1.0F - t) * (1.0F - t) * vertices[first]
-                + 2.0F * (1.0F - t) * t * control + t * t * vertices[last];
-            const vtkIdType current = sample == 32
-                ? static_cast<vtkIdType>(last)
-                : points->InsertNextPoint(point.x(), point.y(), point.z());
-            addLine(previous, current, 37, 99, 235);
-            previous = current;
+    constexpr int arcSegments = Impl::geometryArcSegments;
+    struct SampledArc {
+        ArcGeometry geometry;
+        int start;
+        std::array<vtkIdType, arcSegments + 1> ids;
+    };
+    std::map<std::pair<int, int>, SampledArc> curves;
+    for (const auto& edge : parameters.edges) {
+        const int first = edge.v0, last = edge.v1;
+        const int owner = arcOwners.value(qMakePair(std::min(first,last), std::max(first,last)));
+        ArcGeometry arc;
+        try {
+            arcGeometry(vertices[first], vertices[last], edge.arcP, arc.center, arc.radius,
+                        arc.axis, arc.angle, arc.startDir, arc.bitangent);
+        } catch (const std::exception& exception) {
+            if (error) *error = QString::fromUtf8(exception.what());
+            return false;
+        }
+        SampledArc sampled{arc, first, {}};
+        sampled.ids.front() = first;
+        for (int i = 1; i <= arcSegments; ++i) {
+            const auto point = arcPoint(arc.center, arc.radius, arc.startDir, arc.bitangent,
+                                        arc.angle * i / arcSegments);
+            sampled.ids[i] = i == arcSegments ? vtkIdType(last)
+                : points->InsertNextPoint(scale * point.x, scale * point.y, scale * point.z);
+            addLine(sampled.ids[i-1], sampled.ids[i], 37, 99, 235);
+            blockIdArray->InsertNextValue(owner);
+        }
+        curves.emplace(std::minmax(first, last), std::move(sampled));
+    }
+
+    vtkNew<vtkPoints> seedPoints;
+    seedPoints->SetDataTypeToDouble();
+    if (seeds) {
+        constexpr std::uint64_t maxMarkers = 2000000;
+        std::uint64_t markerCount = 0;
+        for (const auto& block : parameters.blocks)
+            for (int count : block.cells) {
+                markerCount += 4 * static_cast<std::uint64_t>(count);
+                if (markerCount > maxMarkers) {
+                    if (error) *error = QStringLiteral("布种预览最多支持 2,000,000 个边标记。");
+                    return false;
+                }
+            }
+        seedPoints->Allocate(markerCount);
+
+        for (const auto& block : parameters.blocks) {
+            for (int axis = 0; axis < 3; ++axis) {
+                const int count = block.cells[axis];
+                std::vector<double> centers(count);
+                for (int i = 0; i < count; ++i) {
+                    const double lo = MeshGen::blockAxisCoordinate(i, count + 1, block.grade[axis]);
+                    const double hi = MeshGen::blockAxisCoordinate(i + 1, count + 1, block.grade[axis]);
+                    if (!std::isfinite(lo) || !std::isfinite(hi) || hi <= lo) {
+                        if (error) *error = QStringLiteral("布种间距超出可表示范围，请调整 cells 或 grading。");
+                        return false;
+                    }
+                    centers[i] = (lo + hi) * 0.5;
+                }
+                for (const auto& segment : MeshGen::blockAxisEdges[axis]) {
+                    const int first = block.verts[segment[0]], last = block.verts[segment[1]];
+                    const auto a = vertices[first], b = vertices[last];
+                    const auto curve = curves.find(std::minmax(first, last));
+                    if (curve == curves.end()) {
+                        for (double t : centers) {
+                            const auto p = scale * (a + (b - a)*t);
+                            seedPoints->InsertNextPoint(p.x, p.y, p.z);
+                        }
+                    } else {
+                        const auto& arc = curve->second.geometry;
+                        const int arcStart = curve->second.start;
+                        for (double t : centers) {
+                            const double angle = (first == arcStart ? t : 1 - t) * arc.angle;
+                            const auto p = scale * arcPoint(arc.center, arc.radius, arc.startDir,
+                                                           arc.bitangent, angle);
+                            seedPoints->InsertNextPoint(p.x, p.y, p.z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A display mesh bounded by the same sampled arcs as the wireframe.
+    // A Coons patch interpolates the four edges and subtracts their shared corner blend.
+    const auto sampleFace = [&](const MeshGen::BlockFace& face, auto append) {
+        const std::array<std::pair<int, int>, 4> boundary{{
+            {face[0], face[1]}, {face[3], face[2]},
+            {face[0], face[3]}, {face[1], face[2]}
+        }};
+        std::array<const SampledArc*, 4> edgeArcs{};
+        bool curved = false;
+        for (int e = 0; e < 4; ++e) {
+            const auto [a, b] = boundary[e];
+            const auto found = curves.find(std::minmax(a, b));
+            if (found == curves.end()) continue;
+            edgeArcs[e] = &found->second;
+            curved = true;
+        }
+        if (!curved) {
+            append(std::array<vtkIdType, 4>{face[0], face[1], face[2], face[3]});
+            return;
+        }
+        const auto interpolate = [](Vector3 a, Vector3 b, double t) {
+            return a*(1-t) + b*t;
+        };
+        const auto pointAt = [&](vtkIdType id) {
+            double p[3];
+            points->GetPoint(id, p);
+            return Vector3{p[0], p[1], p[2]};
+        };
+        std::array<std::array<vtkIdType, arcSegments + 1>, 4> samples;
+        for (int e = 0; e < 4; ++e) {
+            const auto [a, b] = boundary[e];
+            samples[e].front() = a;
+            samples[e].back() = b;
+            for (int i = 1; i < arcSegments; ++i) {
+                const auto* arc = edgeArcs[e];
+                if (arc) {
+                    samples[e][i] = arc->ids[arc->start == a ? i : arcSegments - i];
+                } else {
+                    const auto p = interpolate(pointAt(a), pointAt(b), double(i) / arcSegments);
+                    samples[e][i] = points->InsertNextPoint(p.x, p.y, p.z);
+                }
+            }
+        }
+        std::array<std::array<vtkIdType, arcSegments + 1>, arcSegments + 1> grid;
+        grid.front() = samples[0];
+        grid.back() = samples[1];
+        for (int j = 1; j < arcSegments; ++j) {
+            grid[j].front() = samples[2][j];
+            grid[j].back() = samples[3][j];
+            const double v = double(j) / arcSegments;
+            for (int i = 1; i < arcSegments; ++i) {
+                const double u = double(i) / arcSegments;
+                const auto horiz = interpolate(pointAt(samples[0][i]), pointAt(samples[1][i]), v);
+                const auto vert = interpolate(pointAt(samples[2][j]), pointAt(samples[3][j]), u);
+                const auto bilinear = interpolate(interpolate(pointAt(face[0]), pointAt(face[1]), u),
+                                                  interpolate(pointAt(face[3]), pointAt(face[2]), u), v);
+                const auto p = horiz + vert - bilinear;
+                grid[j][i] = points->InsertNextPoint(p.x, p.y, p.z);
+            }
+        }
+        for (int j = 0; j < arcSegments; ++j)
+            for (int i = 0; i < arcSegments; ++i)
+                append(std::array<vtkIdType, 4>{grid[j][i], grid[j][i+1], grid[j+1][i+1], grid[j+1][i]});
+    };
+
+    vtkNew<vtkCellArray> defaultFaces;
+    vtkNew<vtkIntArray> shellIds;
+    shellIds->SetName("blockID");
+    for (std::size_t block = 0; block < parameters.blocks.size(); ++block) {
+        for (int side = 0; side < MeshGen::hexFaces.size(); ++side) {
+            const auto face = MeshGen::blockFace(parameters.blocks[block], side);
+            const bool exterior = faceOwners.at(MeshGen::faceKey(face)) == 1;
+            sampleFace(face, [&](const auto& ids) {
+                blockFaces->InsertNextCell(ids.size(), ids.data());
+                blockFaceIdArray->InsertNextValue(block);
+                blockSideArray->InsertNextValue(side);
+                if (exterior) {
+                    defaultFaces->InsertNextCell(ids.size(), ids.data());
+                    shellIds->InsertNextValue(block);
+                }
+            });
         }
     }
 
@@ -924,23 +1412,61 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
     for(const auto& patch:parameters.facePatches) {
         int faceIdx=0;
         for(const auto& face:patch.faces) {
-            QVector<int> faceVertices{face[0],face[1],face[2],face[3]};
-            vtkIdType ids[4]={face[0],face[1],face[2],face[3]};faces->InsertNextCell(4,ids);
-            patchIdArray->InsertNextValue(patchIdx);faceIdArray->InsertNextValue(faceIdx++);assignedPatchFaces.insert(canonicalFaceKey(faceVertices));
+            sampleFace(face, [&](const auto& ids) {
+                faces->InsertNextCell(ids.size(), ids.data());
+                patchIdArray->InsertNextValue(patchIdx);
+                faceIdArray->InsertNextValue(faceIdx);
+            });
+            ++faceIdx;
         }
         ++patchIdx;
     }
 
+    if (impl_->geometryVertexActor) impl_->renderer->RemoveActor(impl_->geometryVertexActor);
+    vtkPoints* markerPoints = seeds ? seedPoints.GetPointer() : points.GetPointer();
+    const auto markerCount = seeds ? markerPoints->GetNumberOfPoints()
+                                  : static_cast<vtkIdType>(vertices.size());
+    vtkNew<vtkCellArray> vertexCells;
+    for (vtkIdType id = 0; id < markerCount; ++id) vertexCells->InsertNextCell(1, &id);
+    vtkNew<vtkPolyData> vertexData;
+    vertexData->SetPoints(markerPoints);
+    vertexData->SetVerts(vertexCells);
+    vtkNew<vtkPolyDataMapper> vertexMapper;
+    vertexMapper->SetInputData(vertexData);
+    impl_->geometryVertexActor = vtkSmartPointer<vtkActor>::New();
+    impl_->geometryVertexActor->SetMapper(vertexMapper);
+    auto* vertexStyle = impl_->geometryVertexActor->GetProperty();
+    vertexStyle->SetPointSize(6.0);
+    if (seeds) {
+        vertexStyle->SetColor(0.06, 0.52, 0.24);
+        vertexStyle->RenderPointsAsSpheresOn();
+        vertexStyle->LightingOff();
+    } else {
+        vertexStyle->SetColor(0.15, 0.23, 0.33);
+    }
     auto polyData=vtkSmartPointer<vtkPolyData>::New();
     polyData->SetPoints(points);
     polyData->SetLines(lines);
     polyData->GetCellData()->AddArray(blockIdArray);
     polyData->GetCellData()->SetScalars(cellColors);
     impl_->geometryLineData = polyData;
+    impl_->seedBlockVertices.clear();
+    impl_->seedArcPaths.clear();
+    if (seeds) {
+        impl_->seedBlockVertices.reserve(parameters.blocks.size());
+        for (const auto& block : parameters.blocks) {
+            std::array<int, 8> ids;
+            std::copy_n(block.verts, ids.size(), ids.begin());
+            impl_->seedBlockVertices.push_back(ids);
+        }
+        for (const auto& [key, curve] : curves)
+            impl_->seedArcPaths.emplace(key, curve.ids);
+    }
     auto blockData = vtkSmartPointer<vtkPolyData>::New();
     blockData->SetPoints(points);
     blockData->SetPolys(blockFaces);
     blockData->GetCellData()->AddArray(blockFaceIdArray);
+    blockData->GetCellData()->AddArray(blockSideArray);
     impl_->geometryBlockData = blockData;
     auto patchData = vtkSmartPointer<vtkPolyData>::New();
     patchData->SetPoints(points);
@@ -948,20 +1474,17 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
     patchData->GetCellData()->AddArray(faceIdArray);
     patchData->SetPolys(faces);
     impl_->geometryPatchData = patchData;
-    auto defaultFaces = vtkSmartPointer<vtkCellArray>::New();
-    for (auto it = externalBlockFaces.cbegin(); it != externalBlockFaces.cend(); ++it) {
-        if (blockFaceOccurrences.value(it.key()) != 1 || assignedPatchFaces.contains(it.key())) {
-            continue;
-        }
-        QVector<vtkIdType> ids;
-        ids.reserve(it.value().size());
-        for (int index : it.value()) ids.push_back(index);
-        defaultFaces->InsertNextCell(ids.size(), ids.data());
-    }
     auto defaultFaceData = vtkSmartPointer<vtkPolyData>::New();
     defaultFaceData->SetPoints(points);
     defaultFaceData->SetPolys(defaultFaces);
+    defaultFaceData->GetCellData()->AddArray(shellIds);
     clearHighlight();
+    impl_->geometryShell = defaultFaceData;
+    impl_->geometryFaceColors = vtkSmartPointer<vtkUnsignedCharArray>::New();
+    impl_->geometryFaceColors->SetName("BodyColor");
+    impl_->geometryFaceColors->SetNumberOfComponents(3);
+    impl_->geometryFaceColors->SetNumberOfTuples(shellIds->GetNumberOfValues());
+    impl_->geometryShell->GetCellData()->SetScalars(impl_->geometryFaceColors);
     const bool firstGeometryLoad = !impl_->geometryDataReady;
     if (!impl_->geometryLineMapper) {
         impl_->geometryLineMapper = vtkSmartPointer<vtkPolyDataMapper>::New();
@@ -983,11 +1506,12 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
     }
     if (!impl_->geometryDefaultFaceMapper) {
         impl_->geometryDefaultFaceMapper = vtkSmartPointer<vtkPolyDataMapper>::New();
-        impl_->geometryDefaultFaceMapper->ScalarVisibilityOff();
+        impl_->geometryDefaultFaceMapper->SetScalarModeToUseCellData();
+        impl_->geometryDefaultFaceMapper->SetColorModeToDirectScalars();
         impl_->geometryDefaultFaceActor = vtkSmartPointer<vtkActor>::New();
         impl_->geometryDefaultFaceActor->SetMapper(impl_->geometryDefaultFaceMapper);
         impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(1.0);
-        impl_->geometryDefaultFaceActor->GetProperty()->SetColor(1.0, 1.0, 1.0);
+        impl_->geometryDefaultFaceActor->GetProperty()->SetColor(0.72, 0.86, 0.97);
     }
     impl_->geometryLineMapper->SetInputData(polyData);
     impl_->geometryPatchMapper->SetInputData(patchData);
@@ -1005,12 +1529,12 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
     backface->SetAmbient(1.0);
     backface->SetDiffuse(0.0);
     impl_->geometryPatchActor->SetBackfaceProperty(backface);
-    impl_->geometryDefaultFaceActor->GetProperty()->SetColor(1.0, 1.0, 1.0);
+    impl_->geometryDefaultFaceActor->GetProperty()->SetColor(0.72, 0.86, 0.97);
     impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(1.0);
     impl_->geometryDefaultFaceActor->GetProperty()->SetAmbient(1.0);
     impl_->geometryDefaultFaceActor->GetProperty()->SetDiffuse(0.0);
     auto defaultBackface = vtkSmartPointer<vtkProperty>::New();
-    defaultBackface->SetColor(1.0, 1.0, 1.0);
+    defaultBackface->SetColor(0.98, 0.79, 0.86);
     defaultBackface->SetOpacity(1.0);
     defaultBackface->SetAmbient(1.0);
     defaultBackface->SetDiffuse(0.0);
@@ -1020,12 +1544,14 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
         showGeometryScene();
         if (firstGeometryLoad) impl_->renderer->ResetCamera();
         impl_->renderer->ResetCameraClippingRange();
-        impl_->window->Render();
+        requestRender();
     }
-    emit statusMessage(QStringLiteral("Geometry 预览：%1 顶点").arg(vertices.size()));
+    emit statusMessage(seeds ? QStringLiteral("布种预览：%1 个边标记").arg(markerCount)
+                             : QStringLiteral("Geometry：%1 顶点").arg(vertices.size()));
     return true;
 #else
-    Q_UNUSED(path);
+    Q_UNUSED(parameters);
+    Q_UNUSED(seeds);
     if (error) *error = QStringLiteral("当前构建未启用 VTK，无法显示三维 Geometry 预览");
     return false;
 #endif
@@ -1033,6 +1559,7 @@ bool VTKView::loadNativeGeometry(const QString& path, QString* error)
 
 bool VTKView::loadFile(const QString& path, QString* error)
 {
+    meshModel_ = false;
     // PVD 是时间序列索引文件，真正的数据文件在 DataSet::file 属性里。
     const QFileInfo requested(path);
     if (requested.suffix().compare(QStringLiteral("pvd"),
@@ -1055,10 +1582,21 @@ bool VTKView::loadFile(const QString& path, QString* error)
     return loaded;
 }
 
+bool VTKView::loadMeshModel(const QStringList& paths, QString* error)
+{
+    if (paths.isEmpty()) return false;
+    meshModel_ = true;
+    setDisplayMode(ViewerDisplayMode::Mesh);
+    const bool sfm = paths.size() > 1
+        || QFileInfo(paths.front()).suffix().compare("sfm", Qt::CaseInsensitive) == 0;
+    return loadDataFile(paths.front(), error, true, false, sfm ? &paths : nullptr);
+}
+
 bool VTKView::loadDataFile(const QString& path,
                            QString* error,
                            bool resetView,
-                           bool fromTimeSeries)
+                           bool fromTimeSeries,
+                           const QStringList* meshFiles)
 {
 #ifdef SONIC_GUI_WITH_VTK
     // 时间序列换帧必须严格保留用户相机；不能依赖 mapper/actor 更换过程中
@@ -1093,14 +1631,16 @@ bool VTKView::loadDataFile(const QString& path,
 
     // 不同 VTK 文件格式读进来的数据类型不同，这里统一转换到：
     // sourceData = 可切片的原始数据；surfaceData = 当前完整外表面显示数据。
-    if (suffix == QStringLiteral("sfm")) {
+    if (meshFiles || suffix == QStringLiteral("sfm")) {
         const SfmPreview preview = readSfmPreview(
-            info.absoluteFilePath(), error);
+            meshFiles ? *meshFiles : QStringList{info.absoluteFilePath()}, !meshModel_, error);
         if (!preview.grid) return false;
         sourceData = preview.grid;
         surfaceData = surfaceFromDataSet(sourceData);
-        selectedScalar_ = QStringLiteral("SetID");
-        sfmSetLabels = preview.setLabels;
+        if (!preview.setLabels.isEmpty()) {
+            selectedScalar_ = QStringLiteral("SetID");
+            sfmSetLabels = preview.setLabels;
+        }
     } else if (suffix == QStringLiteral("vts")) {
         vtkNew<vtkXMLStructuredGridReader> reader;
         reader->SetFileName(info.absoluteFilePath().toUtf8().constData());
@@ -1210,7 +1750,7 @@ bool VTKView::loadDataFile(const QString& path,
             camera->SetViewAngle(savedViewAngle);
             camera->SetParallelProjection(savedParallelProjection);
             camera->OrthogonalizeViewUp();
-            impl_->window->Render();
+            requestRender();
         }
     }
 
@@ -1352,6 +1892,7 @@ bool VTKView::loadTimeFrame(int frameIndex, QString* error, bool resetView)
 
 void VTKView::watchResultDirectory(const QString& directory)
 {
+    if (directory.isEmpty()) resultReloadTimer_->stop();
     const QString absolute = directory.isEmpty()
         ? QString() : QFileInfo(directory).absoluteFilePath();
     if (absolute == resultDirectory_) {
@@ -1399,8 +1940,8 @@ void VTKView::refreshResult()
     QDir directory(resultDirectory_);
     QFileInfo selected;
     const QFileInfo preferred(preferredPvd_);
-    if (preferred.isFile()
-        && preferred.absolutePath() == directory.absolutePath()) {
+    if (!preferredPvd_.isEmpty()) {
+        if (!preferred.isFile() || preferred.absolutePath() != directory.absolutePath()) return;
         selected = preferred;
     } else {
         const QFileInfoList pvdFiles = directory.entryInfoList(
@@ -1450,47 +1991,68 @@ void VTKView::showGeometryScene()
     if (impl_->renderer->HasViewProp(impl_->scalarBar.GetPointer())) {
         impl_->renderer->RemoveViewProp(impl_->scalarBar.GetPointer());
     }
-    if (!impl_->renderer->HasViewProp(impl_->geometryDefaultFaceActor)) {
-        impl_->renderer->AddActor(impl_->geometryDefaultFaceActor);
-    }
-    if (!impl_->renderer->HasViewProp(impl_->geometryPatchActor)) {
-        impl_->renderer->AddActor(impl_->geometryPatchActor);
-    }
-    if (!impl_->renderer->HasViewProp(impl_->geometryLineActor)) {
+    if (!impl_->renderer->HasViewProp(impl_->geometryLineActor))
         impl_->renderer->AddActor(impl_->geometryLineActor);
+    if (impl_->geometryVertexActor)
+        impl_->renderer->AddActor(impl_->geometryVertexActor);
+    if (impl_->geometryVertexActor && impl_->geometryDefaultFaceActor) {
+        impl_->geometryDefaultFaceActor->SetVisibility(!sketchActive_);
+        impl_->renderer->AddActor(impl_->geometryDefaultFaceActor);
     }
     impl_->geometrySceneVisible = true;
     impl_->renderer->ResetCameraClippingRange();
-    impl_->window->Render();
+    requestRender();
 #endif
 }
 
-void VTKView::showResultScene()
+void VTKView::clearScene()
 {
+    setPlaybackEnabled(false);
+    timeFrames_.clear();
+    currentFrameIndex_ = -1;
+    updateTimeControls();
+    if (slicePanel_) slicePanel_->hide();
+    sliceEnabled_ = false;
+    selectedScalar_.clear();
+    meshModel_ = false;
+    displayMode_ = ViewerDisplayMode::PhysicalSurface;
+    loadedPvdPath_.clear();
+    loadedDataPath_.clear();
+    topologyPvdPath_.clear();
+    toolbar_->setDisplayMode(displayMode_);
+    toolbar_->setScalarChoices({}, {});
+    toolbar_->setSliceEnabled(false);
 #ifdef SONIC_GUI_WITH_VTK
-    if (!impl_) return;
-    if (impl_->highlightActor) impl_->renderer->RemoveActor(impl_->highlightActor);
+    impl_->renderer->RemoveAllViewProps();
+    impl_->actor = nullptr;
+    impl_->mapper = nullptr;
+    impl_->sourceData = nullptr;
+    impl_->surfaceData = nullptr;
+    impl_->sliceData = nullptr;
+    impl_->displayData = nullptr;
     impl_->highlightActor = nullptr;
     impl_->highlightMapper = nullptr;
-    if (impl_->geometryLineActor)
-        impl_->renderer->RemoveActor(impl_->geometryLineActor);
-    if (impl_->geometryPatchActor)
-        impl_->renderer->RemoveActor(impl_->geometryPatchActor);
-    if (impl_->geometryDefaultFaceActor)
-        impl_->renderer->RemoveActor(impl_->geometryDefaultFaceActor);
+    impl_->highlightActive = false;
+    impl_->geometryVertexActor = nullptr;
+    impl_->geometryShell = nullptr;
+    impl_->geometryFaceColors = nullptr;
+    impl_->geometryDataReady = false;
     impl_->geometrySceneVisible = false;
-    if (impl_->actor && !impl_->renderer->HasViewProp(impl_->actor)) {
-        impl_->renderer->AddActor(impl_->actor);
-    }
-    if (impl_->actor && impl_->surfaceData) updateVisualizationPipeline();
-    impl_->renderer->ResetCameraClippingRange();
-    impl_->window->Render();
+    impl_->seedBlockVertices.clear();
+    impl_->seedArcPaths.clear();
+    impl_->sketchActor = nullptr;
+    impl_->sketchSelectionActor = nullptr;
+    impl_->sketchReferenceActor = nullptr;
+    impl_->sketchFillActor = nullptr;
+    impl_->sketchCursorActor = nullptr;
+    impl_->sketchCursorData = nullptr;
+    requestRender();
 #endif
 }
 
 void VTKView::scheduleResultRefresh()
 {
-    resultReloadTimer_->start();
+    if (!resultDirectory_.isEmpty()) resultReloadTimer_->start();
 }
 
 void VTKView::resetCamera()
@@ -1585,25 +2147,29 @@ void VTKView::setPerspectiveEnabled(bool enabled)
     vtkCamera* camera = impl_->renderer->GetActiveCamera();
     if (!camera) return;
     camera->SetParallelProjection(!enabled);
-    if (!enabled && impl_->actor) {
+    auto* actor = impl_->geometrySceneVisible ? impl_->geometryLineActor.GetPointer()
+                                              : impl_->actor.GetPointer();
+    if (!enabled && actor) {
         // 正交投影需要手动设置 ParallelScale，否则模型可能过大或过小。
         double center[3];
         double radius = 1.0;
-        boundsCenterAndRadius(impl_->actor, center, &radius);
+        boundsCenterAndRadius(actor, center, &radius);
         camera->SetParallelScale(radius);
     }
     impl_->renderer->ResetCameraClippingRange();
-    impl_->window->Render();
+    requestRender();
 #endif
 }
 
 void VTKView::setCameraDirection(ViewerCameraDirection direction)
 {
 #ifdef SONIC_GUI_WITH_VTK
-    if (!impl_->actor) return;
+    vtkActor* actor = impl_->geometrySceneVisible ? impl_->geometryLineActor.GetPointer()
+                                                 : impl_->actor.GetPointer();
+    if (!actor) return;
     double center[3];
     double radius = 1.0;
-    boundsCenterAndRadius(impl_->actor, center, &radius);
+    boundsCenterAndRadius(actor, center, &radius);
 
     // axis 是相机从模型中心看过去的方向；up 控制屏幕上方朝向。
     double axis[3] = {1.0, 0.0, 0.0};
@@ -1639,7 +2205,7 @@ void VTKView::setCameraDirection(ViewerCameraDirection direction)
     camera->SetParallelProjection(!perspectiveEnabled_);
     if (!perspectiveEnabled_) camera->SetParallelScale(radius);
     impl_->renderer->ResetCameraClippingRange();
-    impl_->window->Render();
+    requestRender();
 #else
     Q_UNUSED(direction)
 #endif
@@ -1743,7 +2309,7 @@ void VTKView::updateVisualizationPipeline()
     impl_->displayData = data;
     impl_->mapper->SetInputData(data);
 
-    vtkDataArray* scalar = findScalarArray(data, selectedScalar_);
+    vtkDataArray* scalar = meshModel_ ? nullptr : findScalarArray(data, selectedScalar_);
     if (!scalar) {
         // STL 或没有目标标量的数据只能用固定颜色显示。
         impl_->mapper->ScalarVisibilityOff();
@@ -1780,7 +2346,7 @@ void VTKView::updateVisualizationPipeline()
         impl_->actor->GetProperty()->EdgeVisibilityOff();
         impl_->actor->GetProperty()->SetLineWidth(1.0);
     }
-    impl_->window->Render();
+    requestRender();
 #endif
 }
 
@@ -1788,7 +2354,7 @@ void VTKView::updateScalarChoices()
 {
 #ifdef SONIC_GUI_WITH_VTK
     // 下拉框选项来自完整 surface。切片数据只是显示子集，不单独改变列表。
-    const QStringList names = scalarNames(impl_->surfaceData);
+    const QStringList names = meshModel_ ? QStringList{} : scalarNames(impl_->surfaceData);
     selectedScalar_ = chooseScalar(names, selectedScalar_);
     toolbar_->setScalarChoices(names, selectedScalar_);
 #endif
@@ -1824,31 +2390,28 @@ void VTKView::updateSliceData()
 }
 
 
-void VTKView::highlightBlock(int blockId)
+void VTKView::highlightBlock(int blockId, int count)
 {
 #ifdef SONIC_GUI_WITH_VTK
-    if (!impl_ || !impl_->geometryBlockData) return;
-    clearHighlight();
-    const auto extracted = cellsWithId(impl_->geometryBlockData, "blockID", blockId);
-    if (extracted->GetNumberOfCells() == 0) return;
-    impl_->highlightMapper = vtkSmartPointer<vtkPolyDataMapper>::New();
-    impl_->highlightMapper->SetInputData(extracted);
-    impl_->highlightMapper->ScalarVisibilityOff();
-    impl_->highlightActor = vtkSmartPointer<vtkActor>::New();
-    impl_->highlightActor->SetMapper(impl_->highlightMapper);
-    impl_->highlightActor->GetProperty()->SetColor(1.0, 0.0, 0.0);      // 红色
-    impl_->highlightActor->GetProperty()->SetLineWidth(2.0);
-    impl_->highlightActor->GetProperty()->SetOpacity(1.0);
-    impl_->highlightActor->GetProperty()->SetAmbient(1.0);
-    impl_->highlightActor->GetProperty()->SetDiffuse(0.0);
-    impl_->highlightActor->GetProperty()->EdgeVisibilityOn();
-    impl_->highlightActor->GetProperty()->SetEdgeColor(0.05, 0.05, 0.05);
-    impl_->renderer->AddActor(impl_->highlightActor);
-    if (impl_->geometryLineActor) { impl_->geometryLineActor->GetProperty()->SetColor(0.05,0.05,0.05); impl_->geometryLineActor->GetProperty()->SetOpacity(0.8); }
-    if (impl_->geometryPatchActor) { impl_->geometryPatchActor->GetProperty()->SetColor(1.0,1.0,1.0); impl_->geometryPatchActor->GetProperty()->SetOpacity(0.8); }
-    if (impl_->geometryDefaultFaceActor) { impl_->geometryDefaultFaceActor->GetProperty()->SetColor(1.0,1.0,1.0); impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(0.8); }
-    impl_->highlightActive = true;
-    impl_->widget->renderWindow()->Render();
+    if (!impl_->geometrySceneVisible || !impl_->geometryShell) return;
+    impl_->geometryDefaultFaceMapper->SetScalarVisibility(count > 0);
+    if (count <= 0) {
+        requestRender();
+        return;
+    }
+    auto* ids = vtkIntArray::SafeDownCast(impl_->geometryShell->GetCellData()->GetArray("blockID"));
+    const unsigned char normal[] = {184, 219, 247};
+    const unsigned char selected[] = {247, 123, 47};
+    auto* colors = impl_->geometryFaceColors.GetPointer();
+    for (vtkIdType i = 0; i < colors->GetNumberOfTuples(); ++i) {
+        const int owner = ids->GetValue(i);
+        colors->SetTypedTuple(i, owner >= blockId && owner - blockId < count ? selected : normal);
+    }
+    colors->Modified();
+    requestRender();
+#else
+    Q_UNUSED(blockId);
+    Q_UNUSED(count);
 #endif
 }
 
@@ -1879,9 +2442,9 @@ void VTKView::highlightPatch(int patchId)
     impl_->renderer->AddActor(impl_->highlightActor);
     if (impl_->geometryLineActor) { impl_->geometryLineActor->GetProperty()->SetColor(0.05,0.05,0.05); impl_->geometryLineActor->GetProperty()->SetOpacity(0.8); }
     if (impl_->geometryPatchActor) { impl_->geometryPatchActor->GetProperty()->SetColor(1.0,1.0,1.0); impl_->geometryPatchActor->GetProperty()->SetOpacity(0.8); }
-    if (impl_->geometryDefaultFaceActor) { impl_->geometryDefaultFaceActor->GetProperty()->SetColor(1.0,1.0,1.0); impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(0.8); }
+    if (impl_->geometryDefaultFaceActor) { impl_->geometryDefaultFaceActor->GetProperty()->SetColor(0.72, 0.86, 0.97); impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(0.8); }
     impl_->highlightActive = true;
-    impl_->widget->renderWindow()->Render();
+    requestRender();
 #endif
 }
 
@@ -1914,9 +2477,148 @@ void VTKView::highlightFace(int patchId, int faceId)
     impl_->renderer->AddActor(impl_->highlightActor);
     if (impl_->geometryLineActor) { impl_->geometryLineActor->GetProperty()->SetColor(0.05,0.05,0.05); impl_->geometryLineActor->GetProperty()->SetOpacity(0.8); }
     if (impl_->geometryPatchActor) { impl_->geometryPatchActor->GetProperty()->SetColor(1.0,1.0,1.0); impl_->geometryPatchActor->GetProperty()->SetOpacity(0.8); }
-    if (impl_->geometryDefaultFaceActor) { impl_->geometryDefaultFaceActor->GetProperty()->SetColor(1.0,1.0,1.0); impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(0.8); }
+    if (impl_->geometryDefaultFaceActor) { impl_->geometryDefaultFaceActor->GetProperty()->SetColor(0.72, 0.86, 0.97); impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(0.8); }
     impl_->highlightActive = true;
-    impl_->widget->renderWindow()->Render();
+    requestRender();
+#endif
+}
+
+void VTKView::highlightSeedAxis(int block, int axis)
+{
+#ifdef SONIC_GUI_WITH_VTK
+    clearHighlight();
+    if (!impl_ || !impl_->geometrySceneVisible || !impl_->geometryLineData ||
+        block < 0 || static_cast<std::size_t>(block) >= impl_->seedBlockVertices.size() ||
+        axis < 0 || axis >= 3) return;
+
+    vtkNew<vtkCellArray> lines;
+    const auto& vertices = impl_->seedBlockVertices[block];
+    for (const auto& pair : MeshGen::blockAxisEdges[axis]) {
+        const int a = vertices[pair[0]], b = vertices[pair[1]];
+        const auto arc = impl_->seedArcPaths.find(std::minmax(a, b));
+        if (arc != impl_->seedArcPaths.end())
+            lines->InsertNextCell(arc->second.size(), arc->second.data());
+        else {
+            const vtkIdType ids[] = {a, b};
+            lines->InsertNextCell(2, ids);
+        }
+    }
+    vtkNew<vtkPolyData> edges;
+    edges->SetPoints(impl_->geometryLineData->GetPoints());
+    edges->SetLines(lines);
+    impl_->highlightMapper = vtkSmartPointer<vtkPolyDataMapper>::New();
+    impl_->highlightMapper->SetInputData(edges);
+    impl_->highlightMapper->ScalarVisibilityOff();
+    impl_->highlightActor = vtkSmartPointer<vtkActor>::New();
+    impl_->highlightActor->SetMapper(impl_->highlightMapper);
+    auto* style = impl_->highlightActor->GetProperty();
+    style->SetColor(0.09, 0.31, 0.78);
+    style->SetLineWidth(4.0);
+    style->LightingOff();
+    impl_->highlightActor->PickableOff();
+    // Let users locate the corresponding edges on the far side of the block.
+    const auto& shell = impl_->geometryDefaultFaceActor;
+    shell->GetProperty()->SetOpacity(0.45);
+    if (auto* back = shell->GetBackfaceProperty()) back->SetOpacity(0.45);
+    impl_->renderer->AddActor(impl_->highlightActor);
+    requestRender();
+#else
+    Q_UNUSED(block);
+    Q_UNUSED(axis);
+#endif
+}
+
+bool VTKView::highlightExteriorFace(const QString& generation, int block, int side, QString* error)
+{
+#ifdef SONIC_GUI_WITH_VTK
+    clearHighlight();
+    if (!impl_->geometrySceneVisible && !impl_->actor) return false;
+    try {
+        MeshParameters parameters;
+        MeshIO::readParameters(generation.toStdString(), parameters);
+        const auto ids = MeshGen::blockFace(parameters.blocks.at(block), side);
+        const auto owners = MeshGen::blockFaceOwners(parameters.blocks);
+        if (owners.at(MeshGen::faceKey(ids)) != 1) return false;
+
+        const auto vertex = [&](int id) { return parameters.scale * parameters.vertices[id]; };
+        std::array<Vector3, 4> corners;
+        for (int i = 0; i < 4; ++i) corners[i] = vertex(ids[i]);
+        const auto normal = cross(corners[1] - corners[0], corners[2] - corners[0])
+                          + cross(corners[2] - corners[0], corners[3] - corners[0]);
+        const auto normalLength = norm(normal);
+        // Lift the highlight a fraction of the face size to avoid fighting the base surface.
+        const double span = std::max(norm(corners[2] - corners[0]), norm(corners[3] - corners[1]));
+        const auto lift = normalLength > 0.0 ? normal * (span * 1e-5 / normalLength) : Vector3{};
+
+        vtkNew<vtkPoints> points;
+        points->SetDataTypeToDouble();
+        vtkNew<vtkCellArray> faces;
+        vtkNew<vtkCellArray> outline;
+        if (impl_->geometrySceneVisible && impl_->geometryBlockData) {
+            const auto blockSurface = cellsWithId(impl_->geometryBlockData, "blockID", block);
+            const auto selected = cellsWithId(blockSurface, "blockSide", side);
+            faces->DeepCopy(selected->GetPolys());
+            for (vtkIdType id = 0; id < selected->GetNumberOfPoints(); ++id) {
+                double p[3];
+                selected->GetPoint(id, p);
+                points->InsertNextPoint(p[0]+lift.x, p[1]+lift.y, p[2]+lift.z);
+            }
+        }
+        vtkIdType cornerIds[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto p = corners[i] + lift;
+            cornerIds[i] = points->InsertNextPoint(p.x, p.y, p.z);
+        }
+        for (int i = 0; i < 4; ++i) {
+            const int next = (i + 1) % 4;
+            const auto key = std::minmax(ids[i], ids[next]);
+            const auto arc = std::find_if(parameters.edges.begin(), parameters.edges.end(),
+                [&](const MeshEdge& e) { return std::minmax(e.v0, e.v1) == key; });
+            if (arc == parameters.edges.end()) {
+                const vtkIdType line[] = {cornerIds[i], cornerIds[next]};
+                outline->InsertNextCell(2, line);
+                continue;
+            }
+            constexpr int segments = 32;
+            ArcGeometry curve;
+            arcGeometry(corners[i], corners[next], parameters.scale * arc->arcP,
+                        curve.center, curve.radius, curve.axis, curve.angle, curve.startDir, curve.bitangent);
+            outline->InsertNextCell(segments + 1);
+            outline->InsertCellPoint(cornerIds[i]);
+            for (int j = 1; j < segments; ++j) {
+                const auto p = arcPoint(curve.center, curve.radius, curve.startDir, curve.bitangent,
+                                        curve.angle * j / segments) + lift;
+                outline->InsertCellPoint(points->InsertNextPoint(p.x, p.y, p.z));
+            }
+            outline->InsertCellPoint(cornerIds[next]);
+        }
+
+        vtkNew<vtkPolyData> face;
+        face->SetPoints(points);
+        face->SetPolys(faces);
+        face->SetLines(outline);
+        impl_->highlightMapper = vtkSmartPointer<vtkPolyDataMapper>::New();
+        impl_->highlightMapper->SetInputData(face);
+        impl_->highlightMapper->ScalarVisibilityOff();
+        impl_->highlightActor = vtkSmartPointer<vtkActor>::New();
+        impl_->highlightActor->SetMapper(impl_->highlightMapper);
+        auto* style = impl_->highlightActor->GetProperty();
+        style->SetColor(0.96, 0.37, 0.12);
+        style->SetLineWidth(3.0);
+        style->LightingOff();
+        impl_->renderer->AddActor(impl_->highlightActor);
+        requestRender();
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        return false;
+    }
+#else
+    Q_UNUSED(generation);
+    Q_UNUSED(block);
+    Q_UNUSED(side);
+    Q_UNUSED(error);
+    return false;
 #endif
 }
 
@@ -1929,6 +2631,7 @@ void VTKView::clearHighlight()
         impl_->highlightActor = nullptr;
     }
     impl_->highlightMapper = nullptr;
+    if (impl_->geometryDefaultFaceMapper) impl_->geometryDefaultFaceMapper->ScalarVisibilityOff();
     if (impl_->geometryLineActor) { impl_->geometryLineActor->GetProperty()->SetColor(0.05,0.05,0.05); impl_->geometryLineActor->GetProperty()->SetOpacity(1.0); }
     if (impl_->geometryPatchActor) {
         impl_->geometryPatchActor->GetProperty()->SetColor(1.0,1.0,1.0);
@@ -1937,13 +2640,13 @@ void VTKView::clearHighlight()
         if (back) { back->SetColor(1.0,1.0,1.0); back->SetOpacity(1.0); }
     }
     if (impl_->geometryDefaultFaceActor) {
-        impl_->geometryDefaultFaceActor->GetProperty()->SetColor(1.0,1.0,1.0);
+        impl_->geometryDefaultFaceActor->GetProperty()->SetColor(0.72, 0.86, 0.97);
         impl_->geometryDefaultFaceActor->GetProperty()->SetOpacity(1.0);
         auto* back = impl_->geometryDefaultFaceActor->GetBackfaceProperty();
-        if (back) { back->SetColor(1.0,1.0,1.0); back->SetOpacity(1.0); }
+        if (back) { back->SetColor(0.98, 0.79, 0.86); back->SetOpacity(1.0); }
     }
     impl_->highlightActive = false;
-    impl_->widget->renderWindow()->Render();
+    requestRender();
 #endif
 }
 }

@@ -1,5 +1,5 @@
 /// @file SF_WENO3.h
-/// @brief WENO/TENO/对流重建数值格式实现。
+/// @brief 由三点标量模板的候选多项式和光滑度权重计算 WENO3 重构值。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

@@ -2,6 +2,9 @@
 
 /// @file SF_transferLedger.h
 /// @brief 相间质量、动量、能量与外部热输入的守恒账本。
+///
+/// @par 接口约定
+/// 分别记录各相质量、动量、能量以及外部或壁面输入。组成混合预算时保留相间转移的成对符号。
 
 #include <array>
 #include <cstddef>

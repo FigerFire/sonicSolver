@@ -1,0 +1,24 @@
+# Run from the repository root. This documents the source tree independently of
+# case selection and target linkage. Private implementation helpers stay private.
+PROJECT_NAME           = SonicSolver
+OUTPUT_DIRECTORY       = build/api
+INPUT                  = src
+RECURSIVE              = YES
+FILE_PATTERNS          = *.h *.cpp
+EXCLUDE_PATTERNS       = */._*
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+HIDE_UNDOC_RELATIONS   = YES
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+SOURCE_BROWSER         = YES
+REFERENCED_BY_RELATION = NO
+REFERENCES_RELATION    = NO
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+MACRO_EXPANSION        = YES
+PREDEFINED             = "Q_OBJECT=" "Q_SLOTS=" "Q_SIGNALS=public" "slots=" "signals=public" "Q_EMIT="

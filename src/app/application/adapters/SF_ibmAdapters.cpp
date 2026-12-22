@@ -22,51 +22,17 @@ IBBoundaryAdapter::IBBoundaryAdapter(
         IBM::IB* ibm)
     : ibm_(ibm) {}
 
+bool IBBoundaryAdapter::commitGeometry(Field& field,double time) {
+    return ibm_ && ibm_->commitGeometry(field,time);
+}
+
+FDM::IStencilBoundary* IBBoundaryAdapter::stencilBoundary() {
+    return ibm_ ? ibm_->stencilBoundary() : nullptr;
+}
+
 void IBBoundaryAdapter::apply(
         Field& field, double time, double dt) {
     if (ibm_) ibm_->applyGhostCells(field, time, dt);
-}
-
-IBConstraintAdapter::IBConstraintAdapter(
-        IBM::IB* ibm)
-    : ibm_(ibm) {}
-
-const FDM::IImmersedSystem*
-IBConstraintAdapter::systemProvider() const {
-    return ibm_;
-}
-
-void IBConstraintAdapter::setExecutionRuntime(
-        FDM::IExecutionRuntime* runtime) {
-    if (ibm_) ibm_->setExecutionRuntime(runtime);
-}
-
-FDM::ImmersedConstraintResult
-IBConstraintAdapter::projectPredictedState(
-        const std::vector<Field*>& fields,
-        double targetTime,
-        double dt) {
-    return ibm_ ? ibm_->applyConstraint(fields, targetTime, dt)
-                : FDM::ImmersedConstraintResult{};
-}
-
-const FDM::ImmersedSurfaceSystem&
-IBConstraintAdapter::prepareMonolithicSystem(
-        Field& field, double targetTime, double dt) {
-    if (!ibm_) {
-        throw std::runtime_error("IBM constraint adapter is not configured.");
-    }
-    return ibm_->prepareMonolithicSystem(field,targetTime,dt);
-}
-
-FDM::ImmersedConstraintResult
-IBConstraintAdapter::acceptMonolithicSolution(
-        Field& field, double targetTime, double dt,
-        const FDM::ImmersedKKTState& state) {
-    if (!ibm_) {
-        throw std::runtime_error("IBM constraint adapter is not configured.");
-    }
-    return ibm_->acceptMonolithicSolution(field,targetTime,dt,state);
 }
 
 MultiPatchIBAdapter::MultiPatchIBAdapter(

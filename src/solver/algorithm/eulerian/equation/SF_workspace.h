@@ -2,6 +2,9 @@
 
 /// @file SF_workspace.h
 /// @brief Eulerian 求解临时量与每相 canonical face flux。
+///
+/// @par 接口约定
+/// 旧物理时间层与上一轮迭代值分别使用。固定时间求解中只能从同一步基值构造候选值；松弛使用上一迭代值。
 
 #include "SF_phaseSystem.h"
 

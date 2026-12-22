@@ -1,5 +1,5 @@
 /// @file SF_vtkStructuredWriter.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 把结构点、坐标和字段写为 VTK 结构网格数据。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/

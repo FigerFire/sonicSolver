@@ -1,3 +1,6 @@
+/// @file
+/// @brief 编译分相方法支持的方程、源项及对应执行操作。
+
 #include "SF_eulerianCoupling.h"
 #include "SF_eulerianRelations.h"
 #include "SF_eulerianAssembly.h"
@@ -29,17 +32,20 @@ bool sourceExtensions(const E& expression,const E& base,const std::string& metho
     extensions.push_back(extension);
     return sourceExtensions(expression.arguments()[0],base,method,extensions);
 }
-class EulerianMethod final:public IProvider {
+class EulerianMethod final {
 public:
     explicit EulerianMethod(std::string id):id_(std::move(id)) {}
-    std::string_view id() const override { return id_; }
-    std::string_view runtimeProvider() const override { return "flow.eulerian-pressure"; }
-    CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& step,const NumericalBinding& binding) const override {
+    std::string_view id() const { return id_; }
+    std::string_view runtimeProvider() const { return "flow.eulerian-pressure"; }
+    CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& step,const NumericalBinding& binding) const {
         if (!hasConstraint(system,"C_SHARED_PRESSURE") || !hasConstraint(system,"C_VOLUME_FRACTION"))
             throw std::runtime_error("Eulerian provider requires shared pressure and volume closure.");
         const bool continuity=id_=="EulerianPhaseContinuity",momentum=id_=="EulerianPhaseMomentum",energy=id_=="EulerianPhaseEnthalpy";
         const bool pressure=id_=="EulerianSharedPressureCorrection",correction=id_=="EulerianPhaseCorrection",flux=id_=="EulerianPhaseFluxCorrection";
-        CompiledEquationCall result;result.source=step;result.target.symbol=step.target.symbol;result.target.kind=step.target.kind;
+        CompiledEquationCall result;
+        result.backendProvider=runtimeProvider();
+        result.modelPublishesFields=true;
+        result.source=step;result.target.symbol=step.target.symbol;result.target.kind=step.target.kind;
         result.target.viewOwner=StateViewOwner::NumericalProvider;result.equationMethod=id_;
         result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler};
         result.calls={{step.equation,targetText(step.target)}};
@@ -163,11 +169,9 @@ public:
         }
         if (continuity) for (const auto* op:{OpIds::EeInterphaseCompute,OpIds::EeSourcesAssemble,OpIds::EeDtCompute,OpIds::EeStepBegin,OpIds::EeStepCommit,OpIds::EeBoundaryFinal,OpIds::EeOuterValidate})
             result.operations.push_back({op,op,OperationStage::Prepare,{OperationCapability::EulerianPhaseExecution},actual.origin});
-        result.reads={"p"};result.writes={step.target.symbol};
+        result.writes={step.target.symbol};
         for (const auto* phase:phases) {
             const auto suffix=phase->id.substr(std::string("phaseMass").size());
-            for (const auto* variable:{"phaseMass","momentum","enthalpy","alpha","rho","U","h","T"})
-                result.reads.push_back(std::string(variable)+suffix);
             if (!pressure && !flux) {
                 // Recovery republishes cached primitives and reference-phase closure into the existing arrays.
                 for (const auto* variable:{"phaseMass","momentum","enthalpy","alpha","rho","U","h","T"})
@@ -183,11 +187,14 @@ public:
 private:std::string id_;
 };
 }
-void addEulerianMethods(ProviderRegistry& providers) {
-    addEulerianTurbulenceMethods(providers);
+std::optional<CompiledEquationCall> compileEulerianMethod(const ExecutableEquationSystem& system,
+        const EquationCall& call,const NumericalBinding& binding) {
+    if(auto turbulence=compileEulerianTurbulenceMethod(system,call,binding))return turbulence;
     static const EulerianMethod continuity("EulerianPhaseContinuity"),momentum("EulerianPhaseMomentum"),
         pressure("EulerianSharedPressureCorrection"),correction("EulerianPhaseCorrection"),
         flux("EulerianPhaseFluxCorrection"),energy("EulerianPhaseEnthalpy");
-    for (const auto* method:{&continuity,&momentum,&pressure,&correction,&flux,&energy}) providers.add(*method);
+    for(const auto* method:{&continuity,&momentum,&pressure,&correction,&flux,&energy})
+        if(binding.method==method->id())return method->compile(system,call,binding);
+    return std::nullopt;
 }
 }

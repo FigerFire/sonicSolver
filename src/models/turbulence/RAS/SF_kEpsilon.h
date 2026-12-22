@@ -1,5 +1,5 @@
 /// @file SF_kEpsilon.h
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief 由 k、ε 及模型参数生成 k–ε 闭合所需的系数。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

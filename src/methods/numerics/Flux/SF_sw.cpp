@@ -1,5 +1,5 @@
 /// @file SF_sw.cpp
-/// @brief 可压缩通量或 Riemann 数值格式实现。
+/// @brief 构造 Steger–Warming 的正、负分裂通量及面通量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

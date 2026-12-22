@@ -1,0 +1,445 @@
+wallKernel passed
+section passed
+operators passed
+surface passed
+[SF] IBM STL loaded: 2 triangle(s), watertight=false, normals=outward
+[SF] IBM STL loaded: 8 triangle(s), watertight=false, normals=outward
+[SF] IBM STL loaded: 144 triangle(s), watertight=false, normals=inward
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=15 minDonors=128 maxGain=371.395 maxConstraint=7.63951e-16 maxReproduction=2.20969e-14
+curved STL h 0.08 maxabs 0.00230365793123 rate 0 leak 0
+[SF] IBM STL loaded: 144 triangle(s), watertight=false, normals=inward
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=15 minDonors=128 maxGain=656.344 maxConstraint=9.62716e-16 maxReproduction=3.94408e-14
+curved STL h 0.04 maxabs 7.46503703741e-06 rate 8.2695613742 leak 0
+[SF] IBM STL loaded: 144 triangle(s), watertight=false, normals=inward
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=15 minDonors=128 maxGain=1158.98 maxConstraint=8.99371e-16 maxReproduction=3.94094e-14
+curved STL h 0.02 maxabs 7.41994625741e-08 rate 6.65259687055 leak 0
+[SF] IBM STL loaded: 144 triangle(s), watertight=false, normals=inward
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=15 minDonors=128 maxGain=1678.55 maxConstraint=5.38001e-16 maxReproduction=4.06365e-14
+curved STL h 0.01 maxabs 8.16110734547e-10 rate 6.50650000869 leak 0
+[SF] IBM STL loaded: 144 triangle(s), watertight=false, normals=inward
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=15 minDonors=128 maxGain=1752.73 maxConstraint=7.28949e-16 maxReproduction=7.10543e-14
+curved STL h 0.005 maxabs 7.89146525904e-12 rate 6.69232790876 leak 0
+[SF] IBM fluid cells: 340
+[SF] IBM solid cells (including exact wall nodes): 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=2 minDonors=136 maxGain=13.6641 maxConstraint=3.63378e-16 maxReproduction=3.48666e-16
+one target, two traces p 4.4 6.2 physical Q unchanged
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+rejected Immersed sample is invalid or has not been published for this stage
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=2 minDonors=136 maxGain=20.5716 maxConstraint=2.9179e-16 maxReproduction=8.88178e-16
+permuted SoA 6 with e0=2.5 thickness 0 max |dQ| 7.1054273576e-15
+rejected ViscousCompatibility target=(11,14,3): state model did not produce all finite components
+rejected Immersed sample is invalid or has not been published for this stage
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+rejected Immersed sample is invalid or has not been published for this stage
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=2 minDonors=136 maxGain=27.3458 maxConstraint=3.86368e-16 maxReproduction=4.44089e-16
+permuted SoA 6 with e0=2.5 thickness 0.02 max |dQ| 5.3290705182e-15
+rejected ViscousCompatibility target=(11,14,3): state model did not produce all finite components
+rejected Immersed sample is invalid or has not been published for this stage
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=795.884 maxConstraint=6.51698e-16 maxReproduction=1.64702e-13
+weno5LaxFriedrichs Convection slope 0 phase 0.37 split 17 transverse 1688 max |R-Rext| 1.59941504485e-13 lower leak 0 upper change 7.14457992752
+weno5LaxFriedrichs Central6 slope 0 phase 0.37 split 17 transverse 1688 max |R-Rext| 6.24916784986e-14 lower leak 0 upper change 1.32986077875
+weno5LaxFriedrichs Combined slope 0 phase 0.37 split 17 transverse 1688 max |R-Rext| 1.80494508228e-13 lower leak 0 upper change 5.81471914877
+[SF] IBM fluid cells: 340
+[SF] IBM solid cells (including exact wall nodes): 17
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 0
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=756.45 maxConstraint=4.04609e-16 maxReproduction=1.63425e-13
+weno5LaxFriedrichs Convection slope 0 phase 0 split 0 transverse 1688 max |R-Rext| 2.30891694653e-13 lower leak 0 upper change 7.9120244762
+weno5LaxFriedrichs Central6 slope 0 phase 0 split 0 transverse 1688 max |R-Rext| 8.40438829641e-14 lower leak 0 upper change 1.381338
+weno5LaxFriedrichs Combined slope 0 phase 0 split 0 transverse 1688 max |R-Rext| 2.01394456667e-13 lower leak 0 upper change 6.5306864762
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=915.402 maxConstraint=4.19735e-16 maxReproduction=8.57573e-14
+weno5LaxFriedrichs Convection slope 0 phase 0.001 split 17 transverse 1688 max |R-Rext| 1.7763568394e-13 lower leak 0 upper change 7.90989177268
+weno5LaxFriedrichs Central6 slope 0 phase 0.001 split 17 transverse 1688 max |R-Rext| 5.64409630144e-14 lower leak 0 upper change 1.38119625709
+weno5LaxFriedrichs Combined slope 0 phase 0.001 split 17 transverse 1688 max |R-Rext| 1.77302617033e-13 lower leak 0 upper change 6.52869551559
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=861.768 maxConstraint=4.92809e-16 maxReproduction=1.09709e-13
+weno5LaxFriedrichs Convection slope 0 phase 0.999 split 17 transverse 1688 max |R-Rext| 3.01983508729e-13 lower leak 0 upper change 5.94009176384
+weno5LaxFriedrichs Central6 slope 0 phase 0.999 split 17 transverse 1688 max |R-Rext| 8.43491942959e-14 lower leak 0 upper change 1.24680308209
+weno5LaxFriedrichs Combined slope 0 phase 0.999 split 17 transverse 1688 max |R-Rext| 3.15344972357e-13 lower leak 0 upper change 4.69328868175
+[SF] IBM STL loaded: 2 triangle(s), watertight=false, normals=outward
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=174 minDonors=49 maxGain=2080.84 maxConstraint=4.57898e-16 maxReproduction=3.6421e-13
+weno5LaxFriedrichs Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 2.12677098155e-13 lower leak 0 upper change 3.39380173554
+weno5LaxFriedrichs Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+weno5LaxFriedrichs Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 2.65412691824e-13 lower leak 0 upper change 3.37832772694
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=138 minDonors=20 maxGain=13.4724 maxConstraint=3.18171e-16 maxReproduction=2.55866e-15
+RHS 1 h 0.08 0.0678718796977 0 0.117517874722 0 0.0321077793419 0 0.117511140148 0 0.0317203230725 0
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=138 minDonors=20 maxGain=13.4724 maxConstraint=4.38478e-16 maxReproduction=3.03401e-15
+RHS 1 h 0.04 0.0102161186499 2.73196678312 0.0684189851897 0.780411599596 0.0148151409119 1.11585053962 0.0684188559623 0.780331645908 0.0148076751037 1.09906231862
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=138 minDonors=20 maxGain=16.7973 maxConstraint=2.76938e-16 maxReproduction=2.72046e-15
+RHS 1 h 0.02 0.00859011541216 0.250097765821 0.0370113626265 0.886428454286 0.00667592540118 1.15003260954 0.0370113603474 0.886425818209 0.00670519104773 1.14299480256
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=138 minDonors=20 maxGain=26.0348 maxConstraint=3.12625e-16 maxReproduction=4.1653e-15
+RHS 1 h 0.01 0.00600943130765 0.515449044371 0.0192611246414 0.942276308077 0.00212309696089 1.65279757369 0.0192611246071 0.942276221804 0.00212340307861 1.65890017943
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=138 minDonors=20 maxGain=30.9241 maxConstraint=3.5572e-16 maxReproduction=4.1653e-15
+RHS 1 h 0.005 0.00320314175538 0.907740824246 0.00982675652353 0.970904727506 0.000517371371843 2.03689812854 0.00982675650929 0.970904727031 0.000517373480591 2.03710024758
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=2 degree=3 slots=138 minDonors=30 maxGain=39.9644 maxConstraint=4.24282e-16 maxReproduction=8.12547e-15
+RHS 2 h 0.08 0.0188574336968 0 0.0228335350397 0 0.15386333127 0 0.0228268004665 0 0.133366653222 0
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=2 degree=3 slots=138 minDonors=30 maxGain=42.8375 maxConstraint=3.69082e-16 maxReproduction=6.56399e-15
+RHS 2 h 0.04 0.00468287541437 2.00966679193 0.00688262725421 1.73012294741 0.00675042424035 4.51052746582 0.00688249802685 1.72972446111 0.00601863929712 4.46981681508
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=2 degree=3 slots=138 minDonors=30 maxGain=67.417 maxConstraint=2.63812e-16 maxReproduction=7.88543e-15
+RHS 2 h 0.02 0.00117754889798 1.99160768703 0.00189397768441 1.86154004682 0.000891539885409 2.9206069261 0.00189397540536 1.86151469472 0.000862274238855 2.80321867315
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=2 degree=3 slots=138 minDonors=30 maxGain=83.5365 maxConstraint=3.77364e-16 maxReproduction=6.33085e-15
+RHS 2 h 0.01 0.000282646832622 2.05871453416 0.000497071817777 1.92989311753 0.000108408025411 3.03982777921 0.000497071783545 1.92989148086 0.000108101907692 2.99575479619
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=2 degree=3 slots=138 minDonors=30 maxGain=89.459 maxConstraint=3.33365e-16 maxReproduction=8.16014e-15
+RHS 2 h 0.005 6.85559114205e-05 2.04364755325 0.000127343696823 1.96472675809 1.23920538173e-05 3.12898434305 0.000127343682588 1.96472682 1.23899450699e-05 3.12515028627
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=3 degree=4 slots=138 minDonors=42 maxGain=115.061 maxConstraint=4.47844e-16 maxReproduction=1.48069e-14
+RHS 3 h 0.08 0.00840080800578 0 0.00410669414206 0 0.0166236999346 0 0.00840128359114 0 0.0319548525398 0
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=3 degree=4 slots=138 minDonors=42 maxGain=133.768 maxConstraint=3.57939e-16 maxReproduction=1.88554e-14
+RHS 3 h 0.04 0.000786310881567 3.41735637099 0.000643240931206 2.67454638519 0.000758534037221 4.45388378899 0.00078631796977 3.4174250372 0.000865425254259 5.20648199851
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=3 degree=4 slots=138 minDonors=42 maxGain=216.331 maxConstraint=3.98703e-16 maxReproduction=1.88554e-14
+RHS 3 h 0.02 8.20325927047e-05 3.26083068783 9.02349632962e-05 2.83360076488 2.72110293152e-05 4.80095048333 9.02326842411e-05 3.12339081597 5.27067652634e-05 4.03734916278
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=3 degree=4 slots=138 minDonors=42 maxGain=261.507 maxConstraint=3.17432e-16 maxReproduction=2.76092e-14
+RHS 3 h 0.01 9.14119637027e-06 3.16574232867 1.195655664e-05 2.91588457347 2.7347961132e-06 3.3146863455 1.19565224079e-05 2.91585226551 3.04091383185e-06 4.11541131177
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=3 degree=4 slots=138 minDonors=42 maxGain=268.876 maxConstraint=3.16296e-16 maxReproduction=1.6868e-14
+RHS 3 h 0.005 1.07262975549e-06 3.09123081252 1.53903828726e-06 2.95770094095 1.7127114079e-07 3.99707929732 1.53902405287e-06 2.95771015384 1.73379888224e-07 4.13249647318
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=4 degree=5 slots=138 minDonors=56 maxGain=304.825 maxConstraint=5.10295e-16 maxReproduction=4.2355e-14
+RHS 4 h 0.08 0.00238223473107 0 0.000707995067853 0 0.0383295785923 0 0.0023817591457 0 0.0178329005447 0
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=4 degree=5 slots=138 minDonors=56 maxGain=363.273 maxConstraint=3.74858e-16 maxReproduction=4.70735e-14
+RHS 4 h 0.04 9.74251920873e-05 4.61187689359 5.76272937457e-05 3.61891513446 0.00081150385031 5.56171638666 9.7418103884e-05 4.6116938152 6.99180581487e-05 7.99466054588
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=4 degree=5 slots=138 minDonors=56 maxGain=598.109 maxConstraint=4.63563e-16 maxReproduction=4.70735e-14
+RHS 4 h 0.02 4.64049849329e-06 4.39194317438 4.124338288e-06 3.8045176945 3.12948308412e-05 4.69660165671 4.64039018103e-06 4.39187188062 2.02918428727e-06 5.10669331766
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=4 degree=5 slots=138 minDonors=56 maxGain=731.519 maxConstraint=3.22339e-16 maxReproduction=4.77009e-14
+RHS 4 h 0.01 2.48121279893e-07 4.22516241432 2.76102182561e-07 3.90088847338 4.56780355375e-07 6.09827996139 2.760679505e-07 4.07115080129 5.75521852398e-08 5.13988537596
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=4 degree=5 slots=138 minDonors=56 maxGain=729.017 maxConstraint=3.40093e-16 maxReproduction=7.65542e-14
+RHS 4 h 0.005 1.44594993032e-08 4.10095597065 1.78765485748e-08 3.94906216495 1.66818959404e-08 4.77514543723 1.78623141833e-08 3.95003250259 1.64348534781e-09 5.1300402086
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=795.884 maxConstraint=5.16744e-16 maxReproduction=7.02181e-14
+RHS 5 h 0.08 0.000463720544096 0 0.000122796178838 0 0.0170996496155 0 0.000464196129461 0 0.00339702843208 0
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=886.92 maxConstraint=4.71751e-16 maxReproduction=9.7089e-14
+RHS 5 h 0.04 8.65201266542e-06 5.74407605604 5.13076255204e-06 4.58094859731 0.000820564909343 4.38120549319 8.65910086872e-06 5.74437345486 6.37437547194e-06 9.05777357668
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=1507.72 maxConstraint=4.93963e-16 maxReproduction=8.37108e-14
+RHS 5 h 0.02 2.10714755093e-07 5.35967253111 1.8593665152e-07 4.78629017518 2.92523994616e-05 4.80999058673 2.10823067353e-07 5.36011259403 1.33452271456e-07 5.57788823462
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=1961.41 maxConstraint=3.17592e-16 maxReproduction=9.61453e-14
+RHS 5 h 0.01 5.87051987317e-09 5.16565926163 6.25819407407e-09 4.89292097072 5.0368008392e-07 5.85990347171 6.22396201244e-09 5.08205566391 1.91437976571e-09 6.12330299788
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 210
+[SF] IBM disconnected faces: 17
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=138 minDonors=72 maxGain=2005.31 maxConstraint=4.9058e-16 maxReproduction=1.14631e-13
+RHS 5 h 0.005 1.74338105584e-10 5.07352842606 2.12978745751e-10 4.87696503021 1.7973662634e-08 4.80855135314 1.98744354307e-10 4.96884747122 2.6645352591e-11 6.16684931906
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=174 minDonors=49 maxGain=2080.84 maxConstraint=4.57898e-16 maxReproduction=3.6421e-13
+weno3LaxFriedrichs Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.42334061204e-13 lower leak 0 upper change 3.3626505186
+weno3LaxFriedrichs Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+weno3LaxFriedrichs Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.67227343084e-13 lower leak 0 upper change 3.3784059059
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=174 minDonors=49 maxGain=2080.84 maxConstraint=4.57898e-16 maxReproduction=3.6421e-13
+teno5LaxFriedrichs Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.2420620088e-13 lower leak 0 upper change 3.37954938799
+teno5LaxFriedrichs Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+teno5LaxFriedrichs Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.58553725704e-13 lower leak 0 upper change 3.37835267834
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=174 minDonors=49 maxGain=2080.84 maxConstraint=4.57898e-16 maxReproduction=3.6421e-13
+fdWeno5Steger Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.73472347598e-13 lower leak 0 upper change 3.38849486858
+fdWeno5Steger Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+fdWeno5Steger Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.94289029309e-13 lower leak 0 upper change 3.38025409747
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=174 minDonors=49 maxGain=2080.84 maxConstraint=4.57898e-16 maxReproduction=3.6421e-13
+fdWeno5LaxFriedrichs Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.36349265212e-13 lower leak 0 upper change 3.39221730414
+fdWeno5LaxFriedrichs Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+fdWeno5LaxFriedrichs Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.60635393875e-13 lower leak 0 upper change 3.38029666959
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=174 minDonors=49 maxGain=2080.84 maxConstraint=4.57898e-16 maxReproduction=3.6421e-13
+fdWeno5CharacteristicLF Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.88044024796e-13 lower leak 0 upper change 3.37158245217
+fdWeno5CharacteristicLF Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+fdWeno5CharacteristicLF Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 2.1302404285e-13 lower leak 0 upper change 3.38022784402
+[SF] IBM fluid cells: 357
+[SF] IBM solid cells (including exact wall nodes): 0
+[SF] IBM side-specific face stencils: 293
+[SF] IBM disconnected faces: 23
+[SF] IBM ViscousCompatibility: order=5 degree=6 slots=183 minDonors=49 maxGain=3019.82 maxConstraint=4.57898e-16 maxReproduction=9.35392e-13
+weno7LaxFriedrichs Convection slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 2.1371793224e-13 lower leak 0 upper change 3.37907194999
+weno7LaxFriedrichs Central6 slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 1.05915276549e-13 lower leak 0 upper change 1.1529157074
+weno7LaxFriedrichs Combined slope 0.4 phase 0.37 split 23 transverse 1855 max |R-Rext| 2.14411821631e-13 lower leak 0 upper change 3.37835275018
+thickness 0 first hits 0.5 0.5 normals -1 1
+thickness 0.04 first hits 0.48 0.52 normals -1 1
+thickness 0.4 first hits 0.3 0.7 normals -1 1
+rejected ViscousCompatibility: ambiguous tangent contact or invalid wall frame
+rejected ViscousCompatibility: exact corner contact has no unique wall normal
+angle 0 side 1 fraction 0.5 B2,4,6 -0.135 0.0078750000000637 -0.0012812500002431
+angle 0 side -1 fraction 0.5 B2,4,6 0.135 -0.0078750000000637 0.0012812500002431
+angle 0.71 side 1 fraction 0.5 B2,4,6 -0.13499999999999 0.0078749999999953 -0.0012812500006633
+angle 0.71 side -1 fraction 0.5 B2,4,6 0.13499999999999 -0.0078749999999953 0.0012812500006633
+angle 1.5707963267949 side 1 fraction 0.5 B2,4,6 -0.13500000000001 0.0078750000002237 -0.0012812500011027
+angle 1.5707963267949 side -1 fraction 0.5 B2,4,6 0.13500000000001 -0.0078750000002237 0.0012812500011027
+order 1 uG -0.11 pG 5.1 |CZ| 1.77302318584e-16 |WAZ-BZ| 4.99600361081e-16 gain 8.93838439359
+degree 2 flat 8.881784197e-16 parabolic 8.881784197e-16
+amplitude 1
+curve 1 h 0.08 maxabs 0.078574726056 rate 0
+curve 1 h 0.04 maxabs 0.00942080763243 rate 3.06014268676
+curve 1 h 0.02 maxabs 0.00109802450178 rate 3.10094049773
+curve 1 h 0.01 maxabs 0.000130501095916 rate 3.07277642024
+curve 1 h 0.005 maxabs 1.58377360977e-05 rate 3.04262389094
+curve 1 h 0.0025 maxabs 1.94845313128e-06 rate 3.02296499221
+curve 1 h 0.00125 maxabs 2.41554499958e-07 rate 3.01190859454
+amplitude 512
+curve 1 h 0.02 maxabs 0.562188544911 rate 0
+curve 1 h 0.01 maxabs 0.0668165611087 rate 3.07277642026
+curve 1 h 0.005 maxabs 0.00810892088177 rate 3.04262389097
+curve 1 h 0.0025 maxabs 0.000997608003325 rate 3.02296499201
+curve 1 h 0.00125 maxabs 0.000123675903136 rate 3.01190860452
+order 2 uG -0.11 pG 5.1 |CZ| 1.77302318584e-16 |WAZ-BZ| 3.8259993464e-16 gain 20.3334148805
+degree 3 flat 8.881784197e-16 parabolic 4.4408920985e-16
+amplitude 1
+curve 2 h 0.08 maxabs 0.0336141987928 rate 0
+curve 2 h 0.04 maxabs 0.0020199825464 rate 4.05665603022
+curve 2 h 0.02 maxabs 0.000118100798645 rate 4.0962522015
+curve 2 h 0.01 maxabs 7.04288022479e-06 rate 4.06770936298
+curve 2 h 0.005 maxabs 4.28399461683e-07 rate 4.0391369753
+curve 2 h 0.0025 maxabs 2.63889576857e-08 rate 4.02095039408
+curve 2 h 0.00125 maxabs 1.63697766453e-09 rate 4.0108278256
+amplitude 512
+curve 2 h 0.02 maxabs 0.0604676089081 rate 0
+curve 2 h 0.01 maxabs 0.00360595467421 rate 4.06770936338
+curve 2 h 0.005 maxabs 0.000219340523561 rate 4.03913698035
+curve 2 h 0.0025 maxabs 1.35111458874e-05 rate 4.02095043648
+curve 2 h 0.00125 maxabs 8.38131523295e-07 rate 4.0108295696
+order 3 uG -0.11 pG 5.1 |CZ| 1.77302318584e-16 |WAZ-BZ| 7.21644966006e-16 gain 42.7907261361
+degree 4 flat 8.881784197e-16 parabolic 1.7763568394e-15
+amplitude 1
+curve 3 h 0.08 maxabs 0.00952395096854 rate 0
+curve 3 h 0.04 maxabs 0.000127577740399 rate 6.22211165671
+curve 3 h 0.02 maxabs 5.44266757085e-06 rate 4.55091889993
+curve 3 h 0.01 maxabs 2.59484186138e-07 rate 4.39059539776
+curve 3 h 0.005 maxabs 8.723552547e-09 rate 4.89458703581
+curve 3 h 0.0025 maxabs 2.75615086309e-10 rate 4.98418900847
+curve 3 h 0.00125 maxabs 8.61266613583e-12 rate 5.00005114135
+amplitude 512
+curve 3 h 0.02 maxabs 0.00278664579818 rate 0
+curve 3 h 0.01 maxabs 0.000132855903677 rate 4.39059539469
+curve 3 h 0.005 maxabs 4.46645693941e-06 rate 4.89458767447
+curve 3 h 0.0025 maxabs 1.41111870633e-07 rate 4.9842195924
+curve 3 h 0.00125 maxabs 4.40716352301e-09 rate 5.00084511817
+order 4 uG -0.11 pG 5.1 |CZ| 2.20979588914e-16 |WAZ-BZ| 9.54769751591e-16 gain 94.3263146536
+degree 5 flat 3.5527136788e-15 parabolic 8.881784197e-15
+amplitude 1
+curve 4 h 0.08 maxabs 0.0123636374925 rate 0
+curve 4 h 0.04 maxabs 9.88282306356e-05 rate 6.96696433246
+curve 4 h 0.02 maxabs 3.7372910288e-07 rate 8.04678648837
+curve 4 h 0.01 maxabs 8.75668604294e-09 rate 5.41546411588
+curve 4 h 0.005 maxabs 1.59895208185e-10 rate 5.77518637774
+curve 4 h 0.0025 maxabs 2.55795384874e-12 rate 5.9659926589
+curve 4 h 0.00125 maxabs 5.06261699229e-14 rate 5.65896308216
+amplitude 512
+curve 4 h 0.02 maxabs 0.00019134930065 rate 0
+curve 4 h 0.01 maxabs 4.48342689374e-06 rate 5.41546294447
+curve 4 h 0.005 maxabs 8.186224143e-08 rate 5.77525989423
+curve 4 h 0.0025 maxabs 1.29972743679e-09 rate 5.97691715362
+curve 4 h 0.00125 maxabs 2.01643146625e-11 rate 6.01026092732
+order 5 uG -0.11 pG 5.1 |CZ| 1.77302318584e-16 |WAZ-BZ| 1.55431223448e-15 gain 190.455358352
+degree 6 flat 8.881784197e-15 parabolic 1.4743761767e-13
+amplitude 1
+components 0.08 0.000657661054322 0.000122976059297 -0.000137717582528 0.00714294502711 -0.000233318021675
+curve 5 h 0.08 maxabs 0.00714294502711 rate 0
+components 0.04 5.18903717756e-06 3.21250375914e-06 -1.07192382728e-06 4.94603218657e-05 -1.94120017483e-06
+curve 5 h 0.04 maxabs 4.94603218657e-05 rate 7.17410357983
+components 0.02 3.28338929656e-08 2.41346596505e-08 -8.56456513001e-09 4.92435709987e-08 -1.51051127162e-08
+curve 5 h 0.02 maxabs 4.92435709987e-08 rate 9.97212052723
+components 0.01 2.21430863229e-10 1.53535212044e-10 -6.64401163226e-11 -2.49844589462e-10 -1.1754908158e-10
+curve 5 h 0.01 maxabs 2.49844589462e-10 rate 7.62276059942
+components 0.005 1.60955276884e-12 1.07528399171e-12 -5.06233710084e-13 -2.68229882749e-12 -9.15267861501e-13
+curve 5 h 0.005 maxabs 2.68229882749e-12 rate 6.54141719288
+components 0.0025 1.2152605311e-14 8.02687990492e-15 -3.8759875883e-15 -7.19424519957e-14 -1.15463194561e-14
+curve 5 h 0.0025 maxabs 7.19424519957e-14 rate 5.22048283133
+components 0.00125 9.84455572617e-17 8.40971996383e-17 -2.99118783082e-17 -3.37507799486e-14 3.10862446895e-15
+curve 5 h 0.00125 maxabs 3.37507799486e-14 rate 1.09192248944
+amplitude 512
+components 0.02 1.68109531074e-05 1.23569458e-05 -4.38505734656e-06 2.52127048581e-05 -7.7338135327e-06
+curve 5 h 0.02 maxabs 2.52127048581e-05 rate 0
+components 0.01 1.13372550445e-07 7.86100884213e-08 -3.40173395572e-08 -1.27927360261e-07 -6.01930114641e-08
+curve 5 h 0.01 maxabs 1.27927360261e-07 rate 7.62268223951
+components 0.005 8.24050813697e-10 5.50637961009e-10 -2.59191659563e-10 -1.36212463531e-09 -4.70348648918e-10
+curve 5 h 0.005 maxabs 1.36212463531e-09 rate 6.55332232416
+components 0.0025 6.21241166149e-12 4.08978310473e-12 -1.98450564521e-12 -1.07762687662e-11 -3.68993724464e-12
+curve 5 h 0.0025 maxabs 1.07762687662e-11 rate 6.98185716873
+components 0.00125 4.76853799503e-14 3.1155516738e-14 -1.53148816938e-14 1.7763568394e-15 -9.7699626167e-15
+curve 5 h 0.00125 maxabs 4.76853799503e-14 rate 7.82009501022
+rejected ViscousCompatibility: invalid order, wall frame or physical scale
+rejected ViscousCompatibility: invalid order, wall frame or physical scale
+rejected Visible donor matrix: numerical rank 3 of 60
+rejected ViscousCompatibility produced invalid velocity or non-positive/non-finite p,T
+3D order 1 law 0 donors 75 error 8.881784197e-16 gain 12.4718819943
+3D order 1 law 1 donors 75 error 8.881784197e-16 gain 12.4718819943
+thermal order 1 h 0.08 error 0.0103616880601 rate 0
+thermal order 1 h 0.04 error 0.00134644746558 rate 2.94402921051
+thermal order 1 h 0.02 error 0.000171886864011 rate 2.96962674115
+thermal order 1 h 0.01 error 2.17222813079e-05 rate 2.98421176466
+thermal order 1 h 0.005 error 2.7304689989e-06 rate 2.99195494319
+3D order 1 law 2 donors 75 error 8.881784197e-16 gain 12.4718819943
+2D order 1 gradient -0.41 error 0
+2D order 1 gradient 0.41 error 4.4408920985e-16
+3D order 2 law 0 donors 196 error 8.881784197e-16 gain 38.7831080429
+3D order 2 law 1 donors 196 error 8.881784197e-16 gain 38.7831080429
+thermal order 2 h 0.08 error 0.00178052500394 rate 0
+thermal order 2 h 0.04 error 0.00012179278493 rate 3.86980212077
+thermal order 2 h 0.02 error 7.98020706494e-06 rate 3.93185867853
+thermal order 2 h 0.01 error 5.10953660271e-07 rate 3.96516182059
+thermal order 2 h 0.005 error 3.23268376512e-08 rate 3.98238816638
+3D order 2 law 2 donors 196 error 8.881784197e-16 gain 38.7831080429
+2D order 2 gradient -0.41 error 4.4408920985e-16
+2D order 2 gradient 0.41 error 4.4408920985e-16
+3D order 3 law 0 donors 405 error 1.7763568394e-15 gain 102.659133679
+3D order 3 law 1 donors 405 error 2.6645352591e-15 gain 102.659133679
+thermal order 3 h 0.08 error 0.00025406954574 rate 0
+thermal order 3 h 0.04 error 9.16127238693e-06 rate 4.79353166102
+thermal order 3 h 0.02 error 3.08320565523e-07 rate 4.8930449566
+thermal order 3 h 0.01 error 1.00053907381e-08 rate 4.94558170826
+thermal order 3 h 0.005 error 3.18675308364e-10 rate 4.97254645896
+3D order 3 law 2 donors 405 error 2.6645352591e-15 gain 102.659133679
+2D order 3 gradient -0.41 error 8.881784197e-16
+2D order 3 gradient 0.41 error 4.4408920985e-16
+3D order 4 law 0 donors 726 error 6.2172489379e-15 gain 222.717400945
+3D order 4 law 1 donors 726 error 9.32587340685e-15 gain 222.717400945
+thermal order 4 h 0.08 error 3.08195231336e-05 rate 0
+thermal order 4 h 0.04 error 5.91560133767e-07 rate 5.7031758991
+thermal order 4 h 0.02 error 1.02727266693e-08 rate 5.84763376081
+thermal order 4 h 0.01 error 1.6933476843e-10 rate 5.92279713089
+thermal order 4 h 0.005 error 2.72093458875e-12 rate 5.95963213818
+3D order 4 law 2 donors 726 error 8.43769498715e-15 gain 222.717400945
+2D order 4 gradient -0.41 error 5.77315972805e-15
+2D order 4 gradient 0.41 error 0
+3D order 5 law 0 donors 1183 error 7.9936057773e-15 gain 462.357365028
+3D order 5 law 1 donors 1183 error 1.28785870857e-14 gain 462.357365028
+thermal order 5 h 0.08 error 3.67240807408e-06 rate 0
+thermal order 5 h 0.04 error 3.80821245649e-08 rate 6.59146860072
+thermal order 5 h 0.02 error 3.43415074155e-10 rate 6.79301678961
+thermal order 5 h 0.01 error 2.8852475964e-12 rate 6.8951144289
+thermal order 5 h 0.005 error 2.70894418009e-14 rate 6.73482065228
+3D order 5 law 2 donors 1183 error 1.59872115546e-14 gain 462.357365028
+2D order 5 gradient -0.41 error 3.64153152077e-14
+2D order 5 gradient 0.41 error 1.59872115546e-14

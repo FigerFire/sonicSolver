@@ -1,3 +1,6 @@
+/// @file
+/// @brief 压力耦合循环及外迭代收敛信号使用的声明标识符。
+
 #pragma once
 
 namespace SF::System {

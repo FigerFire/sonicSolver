@@ -54,13 +54,25 @@ void TermProviderCatalog::addSource(SourceTermProviderDescriptor source) {
 }
 
 ResolvedTermProvider TermProviderCatalog::resolve(
-        const TermMatchContext& context,
+        const TermMatchContext& defaults,
         const std::vector<FormulaOperatorBinding>& bindings) const {
+    auto context=defaults;
     const auto* selected=selectFormulaBinding(context.formula,context.expression,
                                              context.occurrence,bindings);
+    std::optional<FDM::TermRecipe> occurrenceRecipe;
+    if (selected) for (const auto id : FDM::fdWeno5Ids) {
+        if (selected->provider!=FDM::toString(id)) continue;
+        if (context.equationMethod!="ConservativeResidual" || context.expression.operation()!=Math::Op::Div
+            || !context.selectedRecipe || context.selectedRecipe->role()!=FDM::TermRole::Convection)
+            throw std::runtime_error("FDWENO5 occurrence choice requires a conservative convection term: "
+                +context.formula.id+"@"+std::string(context.occurrence));
+        occurrenceRecipe=FDM::fdWeno5Recipe(id);
+        context.selectedRecipe=&*occurrenceRecipe;
+        break;
+    }
     std::vector<const TermProviderDescriptor*> candidates;
     for (const auto& descriptor:descriptors_)
-        if ((!selected || descriptor.id==selected->provider)
+        if ((!selected || descriptor.id==(occurrenceRecipe ? "convection.conservativeFlux" : selected->provider))
             && (descriptor.operations.empty() || std::find(descriptor.operations.begin(),descriptor.operations.end(),context.expression.operation())!=descriptor.operations.end())
             && descriptor.match(context)) candidates.push_back(&descriptor);
     std::sort(candidates.begin(),candidates.end(),

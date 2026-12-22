@@ -1,0 +1,5 @@
+box regions 6 features 12 rounds 2 maxError 0.707907347704 rms 0.243442114152 residual 3.21964677141e-15
+cylinder regions 3 features 40 R 1.8 rim 1.8 rounds 2 maxError 0.617280084993 rms 0.244621860114 residual 3.33066907388e-15
+sheet regions 1 features 4 plane residual 0 rounds 2 maxError 0.726706813938 rms 0.287978075135 residual 3.33066907388e-15
+sphere regions 1 features 0 R 1.8 rounds 2 maxError 0.601502731674 rms 0.252992206979 residual 3.33066907388e-15
+wing regions 4 features 48 rounds 2 maxError 0.626634048016 rms 0.233676188497 residual 3.33066907388e-15

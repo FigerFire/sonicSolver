@@ -1,3 +1,6 @@
+/// @file
+/// @brief 按循环声明采样残差并计算归一化误差和继续迭代的条件。
+
 #include "SF_residual.h"
 #include <algorithm>
 #include <cmath>

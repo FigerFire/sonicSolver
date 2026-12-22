@@ -1,0 +1,12 @@
+{
+  "SonicFile": {
+    "object": "fields",
+    "type": "internalField"
+  },
+  "dye": {
+    "uniform": 0
+  },
+  "salt": {
+    "uniform": 0.5
+  }
+}

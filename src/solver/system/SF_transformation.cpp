@@ -5,6 +5,7 @@
 #include "SF_transformation.h"
 #include "SF_eulerianRelations.h"
 #include "SF_pressureCoupling.h"
+#include "SF_pressureWhat.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -66,7 +67,7 @@ public:
             equation.id=call.equation;executable.addEquation(std::move(equation));
         };
         if (!primitiveTarget) {
-            const auto equations=conservativePressureRelations();
+            const auto& equations=conservativePressureRelations();
             const std::vector<EquationCall> references{inputs_.correction,inputs_.velocityUpdate,inputs_.pressureUpdate,
                 inputs_.fluxUpdate,inputs_.publication,inputs_.relaxation,inputs_.fluxConsistency,inputs_.convergence};
             for (std::size_t i=0;i<equations.size();++i) {
@@ -76,42 +77,11 @@ public:
             }
         }
         if (primitiveTarget) {
-            using Expr=FormulaExpr;
-            const Provenance origin{OriginKind::Generated,"pressureConstraint"};
-            // These formulas describe the operations implemented by the
-            // current pressure provider. rAU, HbyA, and faceResponse are
-            // derived numerical workspace, not physical state authorities.
-            relation(inputs_.fluxPrediction,{"predictFlux",PressureMathematics::symbol("phi"),
-                Expr::op(Math::Op::SurfaceFlux,{PressureMathematics::symbol("U")},"face.volume"),origin},true);
-            relation(inputs_.correction,{"pSimple",
-                Expr::negate(Expr::op(Math::Op::Div,{
-                    Expr::multiply(PressureMathematics::symbol("faceResponse"),
-                        Expr::op(Math::Op::Grad,{PressureMathematics::symbol("deltaP")}))},
-                    "pressureLaplacian")),
-                Expr::negate(PressureMathematics::op("faceVolumeDivergence",{PressureMathematics::symbol("correctedFlux")},
-                                     "continuityDefect")),origin});
-            relation(inputs_.pressureUpdate,{"correctP",PressureMathematics::symbol("p"),
-                Expr::add(PressureMathematics::symbol("p"),PressureMathematics::symbol("deltaP")),origin});
-            relation(inputs_.velocityUpdate,{"correctU",PressureMathematics::symbol("U"),
-                Expr::subtract(PressureMathematics::symbol("U"),
-                    Expr::multiply(PressureMathematics::symbol("rAU"),
-                        Expr::op(Math::Op::Grad,{PressureMathematics::symbol("deltaP")},
-                                 "correction.pressureGradient"))),origin});
-            relation(inputs_.fluxUpdate,{"correctFluxp",PressureMathematics::symbol("phi"),
-                Expr::subtract(PressureMathematics::symbol("phi"),
-                    PressureMathematics::op("pressureFlux",{
-                        PressureMathematics::symbol("faceResponse"),PressureMathematics::symbol("deltaP")},
-                        "correction.faceFlux")),origin},true);
-        }
-        if (primitiveTarget && fixedTime_) {
-            using Expr=FormulaExpr;
-            const Provenance origin{OriginKind::Generated,"pressure coupling relations"};
-            relation(inputs_.relaxation,{"relaxIterate",PressureMathematics::symbol("iterate"),
-                PressureMathematics::op("relax",{PressureMathematics::symbol("iterate"),PressureMathematics::symbol("laggedIterate")}),origin});
-            relation(inputs_.fluxConsistency,{"restoreFlux",PressureMathematics::symbol("phi"),
-                PressureMathematics::op("consistentFlux",{PressureMathematics::symbol("U"),PressureMathematics::symbol("p")}),origin});
-            relation(inputs_.convergence,{"checkConvergence",PressureMathematics::symbol("converged"),
-                PressureMathematics::op("residualConvergence",{PressureMathematics::symbol("iterate"),PressureMathematics::symbol("laggedIterate")}),origin});
+            const auto& equations=velocityPressureRelations();
+            const std::vector<EquationCall> references{inputs_.fluxPrediction,inputs_.correction,inputs_.pressureUpdate,
+                inputs_.velocityUpdate,inputs_.fluxUpdate,inputs_.relaxation,inputs_.fluxConsistency,inputs_.convergence};
+            for (std::size_t i=0;i<(fixedTime_?equations.size():5);++i)
+                relation(references[i],equations[i],i==0 || i==4);
         }
         executable.addOperator({
             "OP_PRESSURE_UPDATE","pressure update",{"deltaP"},{"p"},

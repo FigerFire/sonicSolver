@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将源项和湍流模型的配置名称解析为内部选项。
+
 #pragma once
 
 #include "SF_parserCommon.h"

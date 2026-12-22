@@ -1,3 +1,6 @@
+/// @file SF_cellBinding.cpp
+/// @brief 按一次 cell 方程调用绑定输入、边界、阶段工作区及输出发布。
+
 #include "SF_cellBinding.h"
 #include "solver/algorithm/SF_iteration.h"
 #include "core/system/SF_operationIds.h"
@@ -18,11 +21,29 @@ int inward(const Field& field,int cell,const std::array<bool,6>& sides) {
 }
 }
 CellEquationExecution::CellEquationExecution(const System::CompiledEquationCall& call,const System::CompiledNumericalSystem& numerical,
-        State::StateBundle& state,const FDM::SolverServices& services,System::StateRealization& realized,bool responseRequired)
-    :call_(call),contract_(*System::cellEquation(call)),numerical_(numerical),state_(state),realized_(realized),runtime_(services.executionRuntime),mesh_(state.singlePatch()) {
+        State::StateBundle& state,const FDM::SolverServices& services,System::StateRealization& realized,bool responseRequired,
+        const std::vector<System::BoundaryClosureContract>& boundaries)
+    :call_(call),contract_(std::any_cast<const System::CompiledCellEquation&>(call.providerContract)),numerical_(numerical),state_(state),realized_(realized),runtime_(services.executionRuntime),mesh_(state.singlePatch()) {
+    evaluationTime_=state_.time;
     if(call.temporalResidual && responseRequired)throw std::runtime_error("Recipe participant cannot provide a Step Euler face response: "+call.source.occurrence);
     if(call.temporalResidual && runtime_ && runtime_->distributed())throw std::runtime_error("Cell recipe boundary backing currently requires one serial patch: "+call.source.occurrence);
     if(state.patches.size()!=1)throw std::runtime_error("Cell equation needs one local patch: "+call.source.occurrence);
+    std::set<int> edges;
+    auto* stencil=services.immersed.boundary ? services.immersed.boundary->stencilBoundary() : nullptr;
+    Boundary::PlaneWall::Visibility visible;
+    if(stencil) visible=[stencil](int from,int to){return stencil->visible(from,to);};
+    const System::ViscousWallLaw* immersed=nullptr;
+    for(const auto& boundary:boundaries) if(boundary.usesVelocityPressureWall()
+            && boundary.viscousWall->response==call.source.occurrence) {
+        if(!responseRequired || call.temporalResidual || (runtime_ && runtime_->distributed()))
+            throw std::runtime_error(boundary.id+": missing serial step velocity response");
+        if(boundary.publishesSamples()) {
+            using Step=System::BoundaryStep;
+            if(immersed || !stencil || boundary.order!=std::vector<Step>{Step::Physical,Step::Halo,Step::Reconstruct})
+                throw std::runtime_error(boundary.id+": expected one bound velocity-pressure stencil after physical BC and halo");
+            immersed=&*boundary.viscousWall;
+        } else walls_.emplace_back(boundary,mesh_,visible,nullptr,edges);
+    }
     for(const auto& need:call.physicalResources) {
         if(!need.fields || !need.fields->cellVolumeBoundary)throw std::runtime_error("Cell equation lacks its boundary resource contract");
         const auto& instance=equationData(services,need.id);auto data=instance.data.lock();
@@ -33,12 +54,53 @@ CellEquationExecution::CellEquationExecution(const System::CompiledEquationCall&
             if(cell<0 || cell>=mesh_.TotalSize())throw std::runtime_error("Cell boundary outside geometry");
             port.boundary[cell]=1;
         }
+        for(auto kind:{FDM::ScalarBoundaryKind::ZeroGradient,FDM::ScalarBoundaryKind::FixedValue})
+            for(std::size_t i=0;i<data->cellBoundary.size();++i) {
+                const auto& bc=data->cellBoundary[i];
+                if(bc.kind!=kind) continue;
+                if(data->target==call.target.symbol && std::any_of(walls_.begin(),walls_.end(),
+                    [&](const auto& wall){return wall.projectsVelocity(bc.patch);})) continue;
+                port.ordinary.push_back(i);
+            }
+        std::array<bool,6> projected{};
+        if((immersed || !walls_.empty()) && data->target==contract_.potential) {
+            const auto velocity=fields_.at(0).data.lock();
+            if(!velocity) throw std::runtime_error("Missing wall velocity boundary port");
+            for(int d=0;d<3;++d) {
+                const bool active=Math::isDirectionActiveIndex(d);
+                if(velocity->activeDimensions[d]!=active || data->activeDimensions[d]!=active)
+                    throw std::invalid_argument(call.source.occurrence+": inconsistent wall U, p and mesh dimensions");
+            }
+            for(const auto& wall:walls_) {
+                if(wall.pressureOpening()) {
+                    const int side=wall.bindOpening(mesh_,*velocity,*data,port.projectedHalo);
+                    fields_.front().sides.at(side)=false;
+                } else projected.at(wall.bindPressure(mesh_,velocity->cellBoundary,port.boundary))=true;
+            }
+            prescribedVelocity_=projected;
+            {
+                const int g=mesh_.NG(),n[]={mesh_.NX(),mesh_.NY(),mesh_.NZ()};
+                for(int k=g;k<g+mesh_.NZ();++k) for(int j=g;j<g+mesh_.NY();++j) for(int i=g;i<g+mesh_.NX();++i) {
+                    const auto cell=mesh_.getIdx(i,j,k);
+                    if(port.boundary[cell]!=fields_.front().boundary[cell])
+                        throw std::invalid_argument("Coupled boundary preparation needs matching U and p exterior nodes");
+                    if(!walls_.empty() && port.boundary[cell]) {
+                        const int pos[]={i,j,k};
+                        bool outside=false;
+                        for(int d=0;d<3;++d) if(data->activeDimensions[d])
+                            outside=outside || pos[d]==g || pos[d]==g+n[d]-1;
+                        if(!outside) throw std::invalid_argument("Interior cell sets cannot supply a plane compatibility boundary");
+                    }
+                }
+            }
+        }
         const int g=mesh_.NG(),n[3]={mesh_.NX(),mesh_.NY(),mesh_.NZ()};
         for(int axis=0;axis<3;++axis)if(data->activeDimensions[axis] && n[axis]>1)for(int side=0;side<2;++side) {
             bool physical=true;
             for(int k=g;k<g+n[2];++k)for(int j=g;j<g+n[1];++j)for(int i=g;i<g+n[0];++i)
                 if((axis==0?i:axis==1?j:k)==g+(side?n[axis]-1:0))physical=physical && port.boundary[mesh_.getIdx(i,j,k)];
-            port.sides[2*axis+side]=physical;
+            // 相容端点参与覆盖检查。交线上横向零梯度从已发布的壁压取值，不沿相容面法向取样。
+            port.sides[2*axis+side]=physical && !projected[2*axis+side];
             if(need.fields->boundaryRequired && (!runtime_ || !runtime_->distributed()) && !physical)throw std::runtime_error("Missing complete cell boundary: "+data->target);
         }
         fields_.push_back(std::move(port));
@@ -61,13 +123,14 @@ CellEquationExecution::CellEquationExecution(const System::CompiledEquationCall&
         if(!(a2>0) || !(d2>0) || std::abs(dot)/std::sqrt(a2*d2)<1.0-1.0e-8)throw std::runtime_error("Cell stencil requires an orthogonal structured grid");
     }
     if(cells_.empty())throw std::runtime_error("Cell equation has no owned interior cells");
+    if(immersed) links_.emplace(mesh_,cells_,boundary(),*stencil,immersed->mu,immersed->method.momentum,immersed->forceDensity);
     if(responseRequired)candidate_.resize((size_t)mesh_.TotalSize()*3);
     if(responseRequired){if(contract_.potential.empty())throw std::runtime_error("This cell equation has no scalar gradient response: "+call.source.occurrence);response_.resize(mesh_.TotalSize());}
     for(const auto index:contract_.terms) {
         const auto& term=numerical.operators.at(index);
-        terms_.push_back({&term,term.primitiveSource});
+        terms_.push_back({&term,term.primitiveSource.bind()});
     }
-    if(runtime_ && runtime_->distributed() && std::any_of(terms_.begin(),terms_.end(),[](const auto& term){return term.compiled->primitiveSpatial==&Discretization::CellEquation::stressArithmeticCentral2;}))
+    if(runtime_ && runtime_->distributed() && std::any_of(terms_.begin(),terms_.end(),[](const auto& term){return term.compiled->viscousForm==FDM::ViscousForm::DeviatoricStress;}))
         throw std::runtime_error("Cell stress arithmetic-face publication currently needs one serial patch; canonical MPI traction exchange is not implemented: "+call.source.occurrence);
     retainWorking_=realized.requestsView(call.target.symbol,System::StateViewKind::Working);
     if(retainWorking_) {
@@ -96,26 +159,47 @@ CellEquationExecution::CellEquationExecution(const System::CompiledEquationCall&
     }
 
 }
-void CellEquationExecution::prepareField(FieldPort& port,State::DistributedFieldView& view) {
+void CellEquationExecution::prepareField(FieldPort& port,State::DistributedFieldView& view,
+        const State::DistributedFieldView* velocity) {
     const auto data=port.data.lock();if(!data)throw std::runtime_error("Expired cell boundary resource");
     const bool working=&view==&workingView_ || &view==&stageView_;
     const auto revision=working?revision_:realized_.revision(data->target);
     if(working && preparedRevision_==revision && preparedTime_==evaluationTime_)return;
-    if(!working && port.prepared==revision && port.time==evaluationTime_)return;
-    for(auto kind:{FDM::ScalarBoundaryKind::ZeroGradient,FDM::ScalarBoundaryKind::FixedValue})for(const auto& bc:data->cellBoundary)if(bc.kind==kind)
+    const bool project=hasCoupledBoundary() && data->target==contract_.potential;
+    if(project && !velocity)velocity=physical_;
+    const auto velocityRevision=project?(velocity==&workingView_?revision_:realized_.revision(call_.target.symbol)):0;
+    if(!working && port.prepared==revision && port.time==evaluationTime_
+        && (!project || (wallVelocity_==velocity && wallRevision_==velocityRevision)))return;
+    if(project) {
+        if(velocity->requireReadable) velocity->requireReadable();
+        for(const auto& wall:walls_) wall.apply(*velocity,view);
+    } else if(data->target==call_.target.symbol) {
+        for(const auto& wall:walls_) if(wall.pressureOpening()) wall.applyVelocity(view);
+    }
+    for(auto index:port.ordinary) {
+        const auto& bc=data->cellBoundary[index];
         for(int cell:bc.cells) {
+            if(!port.projectedHalo.empty() && port.projectedHalo[cell]) continue;
             const int donor=inward(mesh_,cell,port.sides);
-            for(int c=0;c<view.components;++c)view.write(cell,c,kind==FDM::ScalarBoundaryKind::FixedValue?bc.value.at(c):view.read(donor,c));
+            for(int c=0;c<view.components;++c)view.write(cell,c,bc.kind==FDM::ScalarBoundaryKind::FixedValue?bc.value.at(c):view.read(donor,c));
         }
+    }
     const int g=mesh_.NG();for(int k=0;k<mesh_.MZ();++k)for(int j=0;j<mesh_.MY();++j)for(int i=0;i<mesh_.MX();++i) {
         int ci=std::clamp(i,g,g+mesh_.NX()-1),cj=std::clamp(j,g,g+mesh_.NY()-1),ck=std::clamp(k,g,g+mesh_.NZ()-1);
         if((i==ci && j==cj && k==ck) || mesh_.isCommunicationHalo(i,j,k))continue;
-        for(int c=0;c<view.components;++c)view.write(mesh_.getIdx(i,j,k),c,view.read(mesh_.getIdx(ci,cj,ck),c));
+        const int to=mesh_.getIdx(i,j,k);
+        if(!port.projectedHalo.empty() && port.projectedHalo[to])continue;
+        for(int c=0;c<view.components;++c)view.write(to,c,view.read(mesh_.getIdx(ci,cj,ck),c));
     }
     bool finite=true;for(int cell=0;cell<mesh_.TotalSize();++cell)for(int c=0;c<view.components;++c)finite=std::isfinite(view.read(cell,c)) && finite;
     if(runtime_)finite=runtime_->globalMinimum(finite?1.0:0.0)>.5;
     if(!finite)throw std::runtime_error("Nonfinite cell field before canonical COPY");
     if(runtime_)runtime_->synchronizeTransient({view});
+    if(project) {
+        if(links_) links_->publish(*velocity,view);
+        wallVelocity_=velocity;
+        wallRevision_=velocityRevision;
+    }
     if(working){preparedRevision_=revision_;preparedTime_=evaluationTime_;}
     else {port.prepared=realized_.revision(data->target);port.time=evaluationTime_;}
 }
@@ -126,13 +210,21 @@ std::shared_ptr<const FDM::ScalarEquationData> CellEquationExecution::inputData(
     for(const auto& field:fields_)if(auto data=field.data.lock();data && data->target==symbol)return data;
     throw std::runtime_error("Missing bound cell input field: "+std::string(symbol));
 }
-void CellEquationExecution::prepareInput(std::string_view symbol) {
-    for(auto& field:fields_)if(auto data=field.data.lock();data && data->target==symbol) {
-        field.prepared=~0ULL;prepareField(field,*field.view);return;
+void CellEquationExecution::prepareResponseBoundary(State::DistributedFieldView& velocity,BoundaryUpdate update) {
+    // 独立边界保留原来的同步点。相容端口只在串行绑定，可复用 Rhie–Chow 已读的同一对版本。
+    if(update==BoundaryUpdate::VelocityChanged && !hasCoupledBoundary()) return;
+    if(update==BoundaryUpdate::Read) prepareOutput(velocity,!hasCoupledBoundary());
+    // 松弛就地改变两个内点场。相容壁先发布 U，再用同一轮 U,p 更新壁压和分侧样本。
+    if(update==BoundaryUpdate::PairChanged && hasCoupledBoundary()) prepareOutput(velocity,true);
+    for(auto& field:fields_) if(auto data=field.data.lock();data && data->target==contract_.potential) {
+        if(update!=BoundaryUpdate::Read || !hasCoupledBoundary()) field.prepared=~0ULL;
+        prepareField(field,*field.view,&velocity);
+        if(update==BoundaryUpdate::PairChanged && !hasCoupledBoundary()) prepareOutput(velocity,true);
+        return;
     }
-    throw std::runtime_error("Missing bound cell boundary input: "+std::string(symbol));
+    throw std::runtime_error("Missing bound cell boundary input: "+contract_.potential);
 }
-void CellEquationExecution::bindInputs() {
+void CellEquationExecution::bindInputs(const FluxReaders& readers) {
     if(inputsBound_)throw std::runtime_error("Cell inputs already bound: "+call_.source.occurrence);
     const auto useOf=[&](std::string_view symbol)->const System::StateUse& {
         const auto found=std::find_if(call_.stateUses.begin(),call_.stateUses.end(),[&](const auto& input){return input.symbol==symbol;});
@@ -151,7 +243,12 @@ void CellEquationExecution::bindInputs() {
         }
         if(!term.coefficientState.empty()) {
             const auto& use=useOf(term.coefficientState);
-            bound.coefficient=bindInputView(use);
+            bound.coefficient=realized_.spatialReader(use,mesh_,numerical_.time.recipe.stageCount());
+            const auto estimate=readers.coefficientBounds.find(use.symbol);
+            if(estimate!=readers.coefficientBounds.end())
+                stressBounds_.push_back([maximum=estimate->second,weight=std::abs(term.coefficient)] {
+                    return (4./3.)*weight*maximum();
+                });
             const auto& symbol=*realized_.at(use.symbol).descriptor;
             bound.prepareCoefficient=symbol.storageBinding!=System::StorageBinding::TransientWorkspace
                 && (use.version==System::StateVersion::Stage || use.kind==System::TargetKind::Working
@@ -159,68 +256,105 @@ void CellEquationExecution::bindInputs() {
         }
     }
     for(const auto& gradient:contract_.gradients)
-        gradients_.push_back(bindInputView(useOf(gradient.input)));
+        gradients_.push_back(realized_.spatialReader(useOf(gradient.input),mesh_,numerical_.time.recipe.stageCount()));
     inputsBound_=true;
 }
 void CellEquationExecution::begin() {if(preparedStep_==state_.step)throw std::runtime_error("Repeated physical interval preparation: "+call_.source.occurrence);preparedStep_=state_.step;evaluationTime_=state_.time;for(auto& field:fields_)field.prepared=~0ULL;interval_={};updated_=-1;ready_=assembled_=false;base_=nullptr;}
+std::vector<double> CellEquationExecution::advectiveFlux(const State::DistributedFieldView& input,
+        const std::array<bool,3>& active) const {
+    if(!(contract_.advectionWeight>0)) return {};
+    return Discretization::CellEquation::candidateFlux(input,mesh_,cells_,active,links(),
+        walls_.empty()?nullptr:&boundary(),prescribedVelocity_);
+}
 double CellEquationExecution::stepSize() {
     evaluationTime_=state_.time;
     prepareOutput(*physical_);
+
+    const auto data=fields_.front().data.lock();
+    if(!data)throw std::runtime_error("Expired cell field port");
+    const auto flux=advectiveFlux(*physical_,data->activeDimensions);
+    double stressBound=0;
+    for(const auto& estimate:stressBounds_)stressBound+=estimate();
+    return transportLimit(flux,{},stressBound);
+}
+double CellEquationExecution::transportLimit(const std::vector<double>& flux,
+        const std::vector<Discretization::CellEquation::Contribution>& published,double stressBound) const {
+    namespace Cell=Discretization::CellEquation;
     double limit=numerical_.dt.maxDeltaT;
+    const auto data=fields_.front().data.lock();
+    if(!data)throw std::runtime_error("Expired cell CFL field port");
     for(int cell:cells_) {
-        double speed2=0;for(int c=0;c<3;++c){double u=physical_->read(cell,c);speed2+=u*u;}
-        double speed=std::sqrt(speed2)*contract_.advectionWeight;
-        const auto data=fields_.front().data.lock();if(!data)throw std::runtime_error("Expired cell field port");
-        for(int axis=0;axis<3;++axis)if(data->activeDimensions[axis] && (axis==0?mesh_.NX():axis==1?mesh_.NY():mesh_.NZ())>1) {
-            const double h=Discretization::CellEquation::detail::spacing(mesh_,axis,cell);
-            if(speed>0)limit=std::min(limit,numerical_.dt.cfl*h/speed);
-            if(contract_.diffusivity>0)limit=std::min(limit,numerical_.dt.cfl*h*h/(2.0*std::count(data->activeDimensions.begin(),data->activeDimensions.end(),true)*contract_.diffusivity));
+        // Sum the outgoing upwind and diffusive diagonal rates over the same
+        // oriented faces used by the RHS. Jac is the inverse cell volume.
+        double rate=0;
+        for(int axis=0;axis<3;++axis) if(data->activeDimensions[axis]) {
+            for(int sign:{-1,1}) {
+                const int lower=sign>0?cell:Cell::detail::adjacent(mesh_,cell,axis,-1);
+                if(!flux.empty()) {
+                    const double q=sign*flux[Cell::detail::faceIndex(mesh_,axis,lower)];
+                    if(!std::isfinite(q))throw std::runtime_error("Invalid cell CFL face flux");
+                    rate+=contract_.advectionWeight*std::max(0.0,q);
+                }
+                double diffusivity=contract_.diffusivity+stressBound;
+                for(const auto& term:published)if(term.coefficient) {
+                    const int upper=Cell::detail::adjacent(mesh_,lower,axis,1);
+                    const double a=term.coefficient->read(lower,0),b=term.coefficient->read(upper,0);
+                    if(!(a>=0 && b>=0) || !std::isfinite(a+b))
+                        throw std::runtime_error("Invalid published stress viscosity in cell CFL");
+                    diffusivity+=(4./3.)*std::abs(term.weight)*(.5*(a+b));
+                }
+                if(diffusivity>0) {
+                    const auto area=Cell::detail::faceArea(mesh_,axis,lower);
+                    rate+=diffusivity*std::hypot(area[0],area[1],area[2])
+                        /Cell::detail::spacing(mesh_,axis,lower);
+                }
+            }
         }
+        int i,j,k;mesh_.getIJK(cell,i,j,k);
+        rate*=mesh_.Jac(i,j,k);
+        if(!std::isfinite(rate) || rate<0)throw std::runtime_error("Invalid cell CFL rate");
+        if(rate>0)limit=std::min(limit,numerical_.dt.cfl/rate);
     }
     if(runtime_)limit=runtime_->globalMinimum(limit);
     if(!std::isfinite(limit) || limit<=0)throw std::runtime_error("Invalid cell time-step bound");return limit;
 }
-void CellEquationExecution::setResponse(double dt,const std::vector<int>* region) {if(response_.empty())return;for(int cell:region?*region:cells_)response_[cell]=contract_.potential.empty()?0:dt/contract_.capacityValue;}
+void CellEquationExecution::setResponse(double dt,const std::vector<int>* region) {
+    if(response_.empty()) return;
+    double response=0.;
+    if(!contract_.potential.empty()) {
+        response=dt/contract_.capacityValue;
+        if(!(response>0.) || !std::isfinite(response))
+            throw std::runtime_error("Invalid pressure response interval/capacity: "+call_.source.occurrence);
+    }
+    for(int cell:region?*region:cells_) response_[cell]=response;
+}
 void CellEquationExecution::assemble() {
     if(!inputsBound_ || preparedStep_!=state_.step || !(state_.dt>0))throw std::runtime_error("Cell RHS without prepared physical interval");
     if(interval_.step<0)interval_.open(state_,call_.source.occurrence);
     interval_.require(state_,call_.source.occurrence);
+    if(numerical_.projectedStages()) {
+        assembleProjection();
+        assembled_=true;
+        return;
+    }
     evaluate(*physical_);
     if(!candidate_.empty())for(int cell:cells_)for(int c=0;c<3;++c){const auto at=(size_t)c*mesh_.TotalSize()+cell;candidate_[at]=fixedTimeCandidate(base_?base_->at(at):physical_->read(cell,c),state_.dt*withoutGradient_[at]);}
     setResponse(state_.dt);assembled_=true;
-}
-CellEquationExecution::ViewReader CellEquationExecution::bindInputView(const System::StateUse& use) {
-    if(use.version==System::StateVersion::Stage) {
-        std::vector<State::DistributedFieldView*> stages;
-        for(int stage=0;stage<numerical_.time.recipe.stageCount();++stage) {
-            const auto& view=realized_.view(use.symbol,System::StateViewKind::Stage,stage);
-            if(view.fields.size()!=1 || view.fields.front()->geometry!=&mesh_
-                || view.fields.front()->components!=view.descriptor.components || view.descriptor.componentOffset)
-                throw std::runtime_error("Cell Stage input requires unsliced backing on the same patch: "+use.symbol);
-            stages.push_back(view.fields.front());
-        }
-        return [this,stages=std::move(stages)]()->State::DistributedFieldView& {return *stages.at(nextStage_);};
-    }
-    if(use.version==System::StateVersion::Frozen || use.version==System::StateVersion::OldTime) {
-        const auto kind=use.version==System::StateVersion::Frozen?System::StateViewKind::Frozen:System::StateViewKind::OldTime;
-        return [view=realized_.view(use.symbol,kind).fields.at(0)]()->State::DistributedFieldView& {return *view;};
-    }
-    return [view=&equationField(realized_,use,mesh_)]()->State::DistributedFieldView& {return *view;};
 }
 void CellEquationExecution::evaluate(State::DistributedFieldView& input) {
     if(!inputsBound_)throw std::runtime_error("Cell input readers not bound: "+call_.source.occurrence);
     if(input.requireReadable)input.requireReadable();
     if(!call_.temporalResidual)for(auto& field:fields_)prepareField(field,*field.view);
     const auto data=fields_.front().data.lock();if(!data)throw std::runtime_error("Expired cell field port");
-    auto flux=contract_.advectionWeight>0?Discretization::CellEquation::candidateFlux(input,mesh_,cells_,data->activeDimensions):std::vector<double>{};
+    auto flux=advectiveFlux(input,data->activeDimensions);
     Discretization::CellEquation::Stencil stencil{input,mesh_,flux,data->activeDimensions};
+    stencil.links=links();
     std::vector<Discretization::CellEquation::Contribution> terms;
     for(const auto& bound:terms_) {
         const auto& term=*bound.compiled;
         State::DistributedFieldView* coefficient=nullptr;
         if(bound.coefficient) {
             coefficient=&bound.coefficient();
-            if(coefficient->requireReadable)coefficient->requireReadable();
             if(coefficient->geometry!=&mesh_ || coefficient->components!=1)
                 throw std::runtime_error("Stress coefficient view differs from the target geometry or scalar shape: "+term.coefficientState);
             if(bound.prepareCoefficient) {
@@ -228,14 +362,29 @@ void CellEquationExecution::evaluate(State::DistributedFieldView& input) {
                 coefficient->prepareSpatial(evaluationTime_);
             }
         }
-        terms.push_back({term.primitiveSpatial,bound.source,term.coefficient,coefficient,term.constantCoefficient});
+        terms.push_back({term.primitiveSpatial,bound.source,term.coefficient,coefficient,term.constantCoefficient,term.viscousForm});
+    }
+    if(numerical_.projectedStages() || std::any_of(terms.begin(),terms.end(),[](const auto& t){return t.coefficient!=nullptr;})) {
+        const double limit=transportLimit(flux,terms);
+        if(state_.dt>limit*(1+64*std::numeric_limits<double>::epsilon()))
+            throw std::runtime_error("Published cell transport CFL exceeded at "+call_.source.occurrence+
+                " dt="+std::to_string(state_.dt)+" limit="+std::to_string(limit));
+    }
+    if(numerical_.projectedStages()) {
+        // 压力梯度属于阶段约束的迭代未知量。当前速度的显式贡献只取一次。
+        Discretization::CellEquation::evaluate(stencil,cells_,terms,{},rhs_);
+        return;
     }
     std::vector<Discretization::CellEquation::GradientContribution> gradients;
     for(std::size_t index=0;index<contract_.gradients.size();++index) {
         const auto& term=contract_.gradients[index];
         auto& view=gradients_[index]();
-        if(view.requireReadable)view.requireReadable();
-        if(call_.temporalResidual){if(!view.prepareSpatial)throw std::runtime_error("Missing real Stage gradient boundary: "+term.input);view.prepareSpatial(evaluationTime_);}
+        // Current Physical Step ports have been prepared above. Other views
+        // must prepare their own backing, at this call's evaluation time.
+        if(call_.temporalResidual || std::none_of(fields_.begin(),fields_.end(),[&](const auto& port){return port.view==&view;})) {
+            if(!view.prepareSpatial)throw std::runtime_error("Missing selected gradient boundary: "+call_.source.occurrence+" / "+term.input);
+            view.prepareSpatial(evaluationTime_);
+        }
         gradients.push_back({&view,term.kernel,term.weight,term.divisor});
     }
     Discretization::CellEquation::evaluate(stencil,cells_,terms,gradients,rhs_,candidate_.empty()?nullptr:&withoutGradient_);
@@ -248,11 +397,19 @@ void CellEquationExecution::advance() {
         for(int cell=0;cell<mesh_.TotalSize();++cell)for(int c=0;c<3;++c)working_[(size_t)c*mesh_.TotalSize()+cell]=physical_->read(cell,c);
         output=&workingView_;
     }
-    for(int cell:cells_)for(int c=0;c<3;++c){const auto at=(size_t)c*mesh_.TotalSize()+cell;output->write(cell,c,fixedTimeCandidate(base_?base_->at(at):physical_->read(cell,c),state_.dt*rhs_[at]));}
+    const auto* base=stageCandidateReady_?&candidate_:base_;
+    const double interval=responseInterval();
+    for(int cell:cells_) for(int c=0;c<3;++c) {
+        const auto at=(size_t)c*mesh_.TotalSize()+cell;
+        const auto value=base?base->at(at):physical_->read(cell,c);
+        output->write(cell,c,fixedTimeCandidate(value,interval*rhs_[at]));
+    }
     if(output==physical_)fields_.front().prepared=~0ULL;
     prepareOutput(*output);
     if(retainWorking_){++revision_;preparedRevision_=revision_;}
     ready_=retainWorking_;updated_=state_.step;assembled_=false;
+    // Rhie–Chow 下一步读取预测速度与压力梯度。记录响应代次前先完成该版本的物理壁压。
+    prepareResponseBoundary(*output,BoundaryUpdate::VelocityChanged);
     if(call_.target.kind==System::TargetKind::Physical){copyToPhysical();state_.distributed.markModified(physical_->name,physical_->blockId);}
     predictionRevision_=retainWorking_?revision_:realized_.revision(call_.target.symbol);
     ++generation_;
@@ -267,19 +424,100 @@ void CellEquationExecution::requireResponse() const {
         || (!contract_.potential.empty() && potentialRevision_!=realized_.revision(contract_.potential)))
         throw std::runtime_error("Expired/unpublished response occurrence: "+call_.source.occurrence);
 }
-void CellEquationExecution::accept() const {interval_.require(state_,call_.source.occurrence);if(updated_!=state_.step)throw std::runtime_error("Cell result not produced in this physical step: "+call_.source.occurrence);}
+void CellEquationExecution::accept() const {
+    interval_.require(state_,call_.source.occurrence);
+    if(updated_!=state_.step || (numerical_.projectedStages() &&
+       (nextStage_!=numerical_.time.recipe.stageCount() || projectionDt_!=0.)))
+        throw std::runtime_error("Incomplete cell result in this physical step: "+call_.source.occurrence);
+}
 void CellEquationExecution::freezeBase() {
     if(call_.temporalResidual || frozenStep_==state_.step || preparedStep_!=state_.step)
         throw std::runtime_error("Invalid/repeated fixed-time snapshot: "+call_.source.occurrence);
     if(interval_.step<0)interval_.open(state_,call_.source.occurrence);
     snapshotValues(*physical_,old_);frozenStep_=state_.step;fixedIteration_=0;
+    if(numerical_.projectedStages()) {
+        nextStage_=0;
+        projectionDt_=0.;
+        stageCandidateReady_=false;
+        if(numerical_.time.recipe.backend()==System::ExplicitStageBackend::ClassicalRK4)
+            for(int i=0;i+1<numerical_.time.recipe.stageCount();++i) increments_[i].resize(old_.size());
+    }
 }
 void CellEquationExecution::beginFixedIteration() {
     interval_.require(state_,call_.source.occurrence);
     if(frozenStep_!=state_.step)throw std::runtime_error("Missing fixed-time entry snapshot: "+call_.source.occurrence);
     snapshotValues(*physical_,previousIterate_);++fixedIteration_;
-    base_=fixedIteration_>1?&old_:nullptr;
+    base_=!numerical_.projectedStages() && fixedIteration_>1?&old_:nullptr;
 }
+void CellEquationExecution::beginProjectionStage(const Run::ExecutionContext& context) {
+    interval_.require(state_,call_.source.occurrence);
+    const auto& time=numerical_.time.recipe;
+    time.requireProviderStages(context.stageCount);
+    if(!numerical_.projectedStages() || !hasFrozenBase() || context.stageIndex!=nextStage_ ||
+       projectionDt_!=0. || assembled_ || stageCandidateReady_)
+        throw std::logic_error("Invalid pressure stage entry: "+call_.source.occurrence);
+    projectionDt_=time.responseWeight(nextStage_)*state_.dt;
+    if(!(projectionDt_>0.) || !std::isfinite(projectionDt_))
+        throw std::runtime_error("Pressure projection requires a positive finite stage response");
+    evaluationTime_=state_.time+time.stage(nextStage_).abscissa*state_.dt;
+    fixedIteration_=0;
+    ready_=false;
+    updated_=-1;
+    prepareResponseBoundary(*physical_,BoundaryUpdate::Read);
+}
+
+void CellEquationExecution::assembleProjection() {
+    if(!(projectionDt_>0.) || assembled_) throw std::logic_error("Predictor outside an active projection stage");
+    const auto& time=numerical_.time.recipe;
+    const int total=mesh_.TotalSize();
+    if(!stageCandidateReady_) {
+        evaluate(*physical_);
+        // H_i 保存当前阶段不含本次压力梯度的速度。RK4 的历史列来自已完成的约束求解。
+        for(int cell:cells_) for(int c=0;c<3;++c) {
+            const auto at=(size_t)c*total+cell;
+            std::array<double,4> rates{};
+            if(time.backend()==System::ExplicitStageBackend::ClassicalRK4 && nextStage_+1==time.stageCount())
+                for(int n=0;n<nextStage_;++n) rates[n]=increments_[n][at];
+            rates.at(nextStage_)=rhs_[at];
+            candidate_[at]=explicitValue(time,nextStage_,state_.dt,old_[at],physical_->read(cell,c),rhs_[at],rates);
+            if(!std::isfinite(candidate_[at])) throw std::runtime_error("Nonfinite pressure-free RK candidate");
+        }
+        stageCandidateReady_=true;
+    } else prepareResponseBoundary(*physical_,BoundaryUpdate::Read);
+    // 冻结 H_i 后每轮只更新约束项。与压力修正及 Rhie–Chow 使用同一 β_i Δt/ρ。
+    const auto& gradient=contract_.gradients.at(0);
+    auto& p=gradients_.at(0)();
+    if(p.requireReadable) p.requireReadable();
+    for(int cell:cells_) {
+        const auto g=gradient.kernel(mesh_,p,cell,links());
+        for(int c=0;c<3;++c) rhs_[(size_t)c*total+cell]=gradient.weight/gradient.divisor*g[c];
+    }
+    setResponse(projectionDt_);
+}
+
+void CellEquationExecution::endProjectionStage(const Run::ExecutionContext& context) {
+    interval_.require(state_,call_.source.occurrence);
+    const auto& time=numerical_.time.recipe;
+    time.requireProviderStages(context.stageCount);
+    if(context.stageIndex!=nextStage_ || !stageCandidateReady_ || !(projectionDt_>0.) ||
+       updated_!=state_.step || assembled_)
+        throw std::logic_error("Incomplete pressure projection stage: "+call_.source.occurrence);
+    // RK4 的前三个输出均为 U^n + β_i Δt K_i。只保留已校正的 K_i，末次组合不再被读取。
+    if(time.backend()==System::ExplicitStageBackend::ClassicalRK4 && nextStage_+1<time.stageCount()) {
+        for(int cell:cells_) for(int c=0;c<3;++c) {
+            const auto at=(size_t)c*mesh_.TotalSize()+cell;
+            const double rate=(physical_->read(cell,c)-old_[at])/projectionDt_;
+            if(!std::isfinite(rate)) throw std::runtime_error("Nonfinite projected velocity rate");
+            increments_[nextStage_][at]=rate;
+        }
+    }
+    ++nextStage_;
+    projectionDt_=0.;
+    stageCandidateReady_=false;
+    evaluationTime_=state_.time+time.outputAbscissa(context.stageIndex)*state_.dt;
+    prepareResponseBoundary(*physical_,BoundaryUpdate::Read);
+}
+
 void CellEquationExecution::snapshot() {
     begin();interval_.open(state_,call_.source.occurrence);nextStage_=0;
     snapshotValues(*physical_,old_);
@@ -309,13 +547,15 @@ void CellEquationExecution::publish() {
     for(int cell=0;cell<mesh_.TotalSize();++cell)for(int c=0;c<3;++c)physical_->write(cell,c,stage_[(size_t)c*mesh_.TotalSize()+cell]);
     state_.distributed.markModified(physical_->name,physical_->blockId);nextStage_=-1;
 }
-BoundEquation bindCell(const EquationBindingInput& input,bool responseRequired,bool fixedBaseRequired,
-        std::shared_ptr<CellEquationExecution>& instance) {
+BoundEquation bindCell(const EquationBindingInput& input) {
     const auto& call=input.call;
-    instance=std::make_shared<CellEquationExecution>(call,input.numerical,input.state,input.services,input.views,responseRequired);
-    auto owner=instance;
+    const bool responseRequired=input.numerical.facePrediction
+        && input.numerical.facePrediction->response==call.source.occurrence;
+    const auto owner=std::make_shared<CellEquationExecution>(call,input.numerical,input.state,input.services,input.views,responseRequired,input.boundaries);
+    if(responseRequired && !input.ports.momentumResponses.emplace(call.source.occurrence,owner).second)
+        throw std::runtime_error("Repeated momentum response owner: "+call.source.occurrence);
     BoundEquation bound;
-    bound.connect=[owner](const FluxReaders&){owner->bindInputs();};
+    bound.connect=[owner](const FluxReaders& readers){owner->bindInputs(readers);};
     if(call.temporalResidual) {
         auto& cb=bound.stage;
         cb.identity=call.source.occurrence;
@@ -331,7 +571,8 @@ BoundEquation bindCell(const EquationBindingInput& input,bool responseRequired,b
     bound.interval.prepare=[owner]{owner->begin();};
     bound.interval.stepSize=[owner]{return owner->stepSize();};
     bound.interval.accept=[owner]{owner->accept();};
-    if(fixedBaseRequired)bound.interval.snapshot=[owner]{owner->freezeBase();};
+    if(responseRequired && (input.numerical.projectedStages() || System::requiresOperation(input.requirements,System::OpIds::PressureStepBegin)))
+        bound.interval.snapshot=[owner]{owner->freezeBase();};
     bound.install=[owner,step=&call](Run::OpRegistry& ops) {
         const auto& assemble=step->fragment.children.at(0);
         const auto& advance=step->fragment.children.at(1);

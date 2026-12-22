@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将输运场边界、初始化和校正操作绑定到运行计划。
+
 #include "SF_transportBinding.h"
 #include "core/system/SF_operationIds.h"
 #include <stdexcept>

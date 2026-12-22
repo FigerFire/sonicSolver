@@ -265,7 +265,7 @@ canonical face COPY、GlobalDof SUM、MPI ownership。
 | 问题 | 证据 |
 |------|------|
 | `test/IBM/IBMCase` 在 `mpirun -np 4` 下报 `Resolved unknown 'rho' expects storage 'conservative' ... expected=2, actual=10` | 本阶段开始前即存在，见 [refactor-run-composition-root-report.md §9-10](../docs/refactor-run-composition-root-report.md) |
-| `cylinderFlowPeskinMPI2` 在 `ImmersedForcingSystem::reduceSurfaceVectors` 的 `MPI_Allreduce` 死锁 | 已验证是 Peskin 路径特有：`cylinderFlowFictitiousDomainMPI2`（body dofs=138，`max|Ju-Us|=0`）与 `cylinderFlowVelocityForcingMPI2` 均正常退出 |
+| `cylinderFlowPeskinMPI2` 在 `ImmersedForcingSystem::reduceSurfaceVectors` 的 `MPI_Allreduce` 死锁 | 已验证是 Peskin 路径特有：`cylinderFlowFictitiousDomainMPI2`（body dofs=138，`max\|Ju-Us\|=0`）与 `cylinderFlowVelocityForcingMPI2` 均正常退出 |
 | `test/mixerVessel2DLevelSet` 在 `mpirun -np 2` 下报 `Resolved unknown 'rho' expects storage 'conservative' on every participating patch; expected=3, actual=5.` | 与第 1 行的 `IBMCase` 故障**同一签名、同一层**（distributed multi-patch storage 解析）。该故障已由 [refactor-run-composition-root-report.md §10](../docs/refactor-run-composition-root-report.md) 用**重构前二进制复现**证明为既存问题；本阶段未触碰 storage 解析代码。串行下该 case 按 `split: 2` 正确 fail-fast（rc=255），属 §22 预期行为 |
 
 以上都不属于本阶段交付范围，且被本阶段之前的文档记录为既存状态。

@@ -1,5 +1,5 @@
 /// @file SF_band.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 由当前水平集值更新窄带内的节点集合。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

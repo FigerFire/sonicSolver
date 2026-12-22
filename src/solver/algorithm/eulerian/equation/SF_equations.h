@@ -2,6 +2,9 @@
 
 /// @file SF_equations.h
 /// @brief Eulerian 每相方程、Rhie–Chow 面通量和共享压力方程装配。
+///
+/// @par 接口约定
+/// 装配分相连续性与动量预测、压力校正和校正后的面通量分别有调用入口。工作区需与当前相数及 patch 布局相容。
 
 #include "solver/linearAlgebra/SF_linearAlgebra.h"
 #include "solver/system/SF_numericalSystem.h"

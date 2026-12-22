@@ -9,6 +9,7 @@
 
 #include "SF_boundary.h"
 #include "SF_utility.h"
+#include "methods/numerics/state/SF_eulerState.h"
 
 #include <algorithm>
 #include <array>
@@ -31,23 +32,6 @@ const char* thermalTypeName(ThermalBCType type) {
     case ThermalBCType::Empty: return "empty";
     }
     return "unknown";
-}
-
-double requireLegacyDensity(const Field& field,
-                            int i,
-                            int j,
-                            int k,
-                            const char* operation) {
-    const double rho = field(i, j, k, RHO);
-    if (!std::isfinite(rho) || rho <= 0.0) {
-        throw std::runtime_error(
-            std::string(operation) + ": invalid density at ("
-            + std::to_string(i) + "," + std::to_string(j) + ","
-            + std::to_string(k) + "): rho=" + std::to_string(rho)
-            + " kg/m3. Boundary closure cannot replace this state with a "
-              "density floor.");
-    }
-    return rho;
 }
 
 void nearestThermalInsideSample(const Field& field,
@@ -114,11 +98,26 @@ double thermalConductivity(double dynamicViscosity, double prandtl) {
 
 } // namespace
 
+double densityAt(const Field& field,int i,int j,int k,const char* operation) {
+    double rho=0.;
+    const int count=field.hasStateModel() ? field.stateModel()->densityVariableCount() : 1;
+    for(int v=0;v<count;++v) rho+=field(i,j,k,v);
+    if (!std::isfinite(rho) || rho <= 0.0) {
+        throw std::runtime_error(
+            std::string(operation) + ": invalid density at ("
+            + std::to_string(i) + "," + std::to_string(j) + ","
+            + std::to_string(k) + "): rho=" + std::to_string(rho)
+            + " kg/m3. Boundary closure cannot replace this state with a "
+              "density floor.");
+    }
+    return rho;
+}
+
 double pressureAt(const Field& field, int i, int j, int k) {
     if (field.hasStateModel()) {
         return field.thermodynamicState(i, j, k).pressure;
     }
-    const double rho = requireLegacyDensity(
+    const double rho = densityAt(
         field, i, j, k, "pressureAt");
     const double ke = 0.5 * (field(i, j, k, RU) * field(i, j, k, RU)
                            + field(i, j, k, RV) * field(i, j, k, RV)
@@ -175,7 +174,7 @@ void setEnergyFromPressure(Field& field, int i, int j, int k,
                 q.data(), field.NVar(), pressure);
         return;
     }
-    const double rho = requireLegacyDensity(
+    const double rho = densityAt(
         field, i, j, k, "setEnergyFromPressure");
     const double ke = 0.5 * (field(i, j, k, RU) * field(i, j, k, RU)
                            + field(i, j, k, RV) * field(i, j, k, RV)
@@ -218,53 +217,44 @@ void setEnergyFromTemperature(Field& field, int i, int j, int k,
 
 void updateEnergyFromPressure(Field& field,
                               const std::vector<BCSetting<double>>& pSettings,
-                              bool useILW,
-                              int ilwOrder) {
+                              FDM::ExteriorReconstruction reconstruction,const std::set<int>& coupledEdges) {
     for (const auto& bc : pSettings) {
+        // A preceding velocity or pressure patch may have changed Q at a shared node.
+        field.invalidateThermodynamicCache();
         forBoundarySettingPoints(field, bc, [&](int i, int j, int k, int axis) {
-            if (useILW && bc.type != EMPTY) {
+            if(!coupledEdges.empty() && coupledEdges.count(field.getIdx(i,j,k))) return;
+            if (reconstruction.usesTaylor() && bc.type != EMPTY) {
                 using namespace ILW::BoundaryClosure;
                 const auto constraint = bc.type == FIXED_VALUE ? ScalarConstraint::Value
                     : bc.type == SYMMETRY ? ScalarConstraint::Even : ScalarConstraint::NormalGradient;
-                writeScalarTaylor(field,i,j,k,axis,ilwOrder,constraint,
-                    bc.type == FIXED_VALUE ? bc.value : 0.,PressureGetter{},
+                double prescribed=bc.type==FIXED_VALUE?bc.value:0.;
+                if (reconstruction.usesILW()) {
+                    const int t1=(axis+1)%3, t2=(axis+2)%3;
+                    const double rho=densityAt(field,i,j,k);
+                    prescribed=Math::Euler::slipWallPressureNormal(rho,
+                        field(i,j,k,RU+t1)/rho,field(i,j,k,RU+t2)/rho,0.,0.,0.);
+                }
+                writeScalarTaylor(field,i,j,k,axis,reconstruction.accuracy(),constraint,
+                    prescribed,PressureGetter{},
                     [&](int a,int b,int c,double p) { setEnergyFromPressure(field,a,b,c,p); },
-                    "pressure");
+                    "pressure",reconstruction.projectionCoefficient);
                 return;
             }
+            // The Linear extension uses one pressure per boundary-normal line.
+            // Re-reading the freshly changed boundary via a cached EOS can return
+            // the old pressure at some cells, depending on cache collisions.
+            const auto publish=[&](double pressure) {
+                setEnergyFromPressure(field,i,j,k,pressure);
+                forBoundaryGhostsAlongAxis(field,i,j,k,axis,[&](int a,int b,int c,int,int,int) {
+                    setEnergyFromPressure(field,a,b,c,pressure);
+                });
+            };
             switch (bc.type) {
-                case FIXED_VALUE: {
-
-
-                    auto applyFixed = [&](int gi, int gj, int gk,
-                                          int ri, int rj, int rk) {
-                        int refI = ri, refJ = rj, refK = rk;
-                        nearestBoundaryInteriorCell(field, ri, rj, rk,
-                                                    refI, refJ, refK);
-                        const double pGhost =
-                            2.0 * bc.value - pressureAt(field, refI, refJ,
-                                                        refK);
-                        setEnergyFromPressure(field, gi, gj, gk, pGhost);
-                    };
-
-                    setEnergyFromPressure(field, i, j, k, bc.value);
-                    forBoundaryGhostsAlongAxis(field, i, j, k, axis, applyFixed);
+                case FIXED_VALUE:
+                    publish(bc.value);
                     break;
-                }
                 case ZERO_GRADIENT:
                 case SYMMETRY: {
-
-
-                    auto applyZeroGradient = [&](int gi, int gj, int gk,
-                                                 int ri, int rj, int rk) {
-                        int refI = ri, refJ = rj, refK = rk;
-                        nearestBoundaryInteriorCell(field, ri, rj, rk,
-                                                    refI, refJ, refK);
-                        setEnergyFromPressure(field, gi, gj, gk,
-                                              pressureAt(field, refI, refJ,
-                                                         refK));
-                    };
-
                     const int ng = field.NG();
                     int srcI = i, srcJ = j, srcK = k;
                     if (axis == 0) {
@@ -280,10 +270,7 @@ void updateEnergyFromPressure(Field& field,
                         else if (k == field.NZ() + ng - 1 && field.NZ() > 2)
                             srcK = k - 1;
                     }
-                    setEnergyFromPressure(field, i, j, k,
-                                          pressureAt(field, srcI, srcJ,
-                                                     srcK));
-                    forBoundaryGhostsAlongAxis(field, i, j, k, axis, applyZeroGradient);
+                    publish(pressureAt(field,srcI,srcJ,srcK));
                     break;
                 }
                 case EMPTY: {
@@ -341,8 +328,7 @@ void updateEnergyFromThermalBoundary(
     const std::vector<ThermalBCSetting>& thermalSettings,
     double dynamicViscosity,
     double prandtl,
-    bool useILW,
-    int ilwOrder) {
+    FDM::ExteriorReconstruction reconstruction) {
     if (thermalSettings.empty()) return;
 
 
@@ -375,8 +361,9 @@ void updateEnergyFromThermalBoundary(
             int i = 0, j = 0, k = 0;
             field.getIJK(idx, i, j, k);
             if (!Geometry::isPhysicalPoint(field, i, j, k)) continue;
+            if (bc.type!=ThermalBCType::Empty && field.slipWallNormal(i,j,k)) continue;
 
-            if (useILW && bc.type != ThermalBCType::Empty) {
+            if (reconstruction.usesTaylor() && bc.type != ThermalBCType::Empty) {
                 using namespace ILW::BoundaryClosure;
                 ScalarConstraint constraint=ScalarConstraint::NormalGradient;
                 double prescribed=0.;
@@ -397,8 +384,8 @@ void updateEnergyFromThermalBoundary(
                     prescribed=bc.value/kappa;
                 }
                 auto temperature=[](const Field& f,int a,int b,int c) { return temperatureAt(f,a,b,c); };
-                writeScalarTaylor(field,i,j,k,axis,ilwOrder,constraint,prescribed,temperature,
-                    [&](int a,int b,int c,double t) { setEnergyFromTemperature(field,a,b,c,t); },"thermal");
+                writeScalarTaylor(field,i,j,k,axis,reconstruction.accuracy(),constraint,prescribed,temperature,
+                    [&](int a,int b,int c,double t) { setEnergyFromTemperature(field,a,b,c,t); },"thermal",reconstruction.projectionCoefficient);
                 continue;
             }
             switch (bc.type) {

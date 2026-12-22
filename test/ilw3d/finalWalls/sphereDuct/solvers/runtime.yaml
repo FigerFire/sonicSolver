@@ -1,0 +1,20 @@
+# Runtime configuration.
+SonicFile:
+  object: solver
+  type: runtime
+startTime: 0
+endTime: 0.001
+endStep: 3
+CFL: 0.3
+maxDeltaT: 1e-5
+writeControl: timeStep
+writeInterval: 1
+writeInitial: true
+output:
+  jobName: sphereDuct
+  outputDir: result
+parallel:
+  enabled: false
+  nProcs: 1
+  split: [1, 1, 1]
+  haloTolerance: 1e-05

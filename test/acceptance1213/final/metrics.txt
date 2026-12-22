@@ -1,0 +1,63 @@
+plain dye 0.0 [1.0, 1.0]
+plain salt 0.0 [0.5, 0.5]
+ilw dye 0.0 [1.0, 1.0]
+ilw salt 0.0 [0.5, 0.5]
+prio dye 0.0 [1.0, 1.0]
+prio salt 0.0 [0.5, 0.5]
+reverse dye 0.0 [1.0, 1.0]
+reverse salt 0.0 [0.5, 0.5]
+dependency dye 0.0 [1.0, 1.0]
+dependency salt 0.0 [0.5, 0.5]
+plainWall dye 0.0 [1.0, 0.029799930129901394]
+plainWall salt 0.0 [0.5, 0.5]
+ilwWall dye 0.0 [1.0, 0.029799930129901394]
+ilwWall salt 0.0 [0.5, 0.5]
+sst 0 Pressure 101325.0 101325.0
+sst 0 TurbulentViscosity 0.0 0.0
+sst 0 U 0.0 0.0
+sst 0 k 0.001 0.001
+sst 0 omega 1.0 1.0
+sst 0 p 101325.0 101325.0
+sst 0 rho 1.0 1.0
+sst 1 Pressure 101324.95 101325.05
+sst 1 TurbulentViscosity 0.001 0.001
+sst 1 U -2.3039192940943477e-11 1.0000306974229033e-06
+sst 1 k 0.00099999909999999 0.001
+sst 1 omega 0.9999991720006756 1.0
+sst 1 p 101324.95 101325.05
+sst 1 rho 1.0 1.0
+sst 2 Pressure 101324.95 101325.05
+sst 2 TurbulentViscosity 0.0009999999275716893 0.001
+sst 2 U -2.9843873798187735e-11 2.0313074695585516e-06
+sst 2 k 0.000999998200001537 0.001
+sst 2 omega 0.9999983440027315 1.0
+sst 2 p 101324.95 101325.05
+sst 2 rho 1.0 1.0
+independent RK4 plain dye 1 1.734723475976807e-18
+independent RK4 plain dye 2 5.169878828456423e-26
+independent RK4 plain salt 1 0.0
+independent RK4 plain salt 2 0.0
+independent RK4 ilw dye 1 1.734723475976807e-18
+independent RK4 ilw dye 2 5.169878828456423e-26
+independent RK4 ilw salt 1 0.0
+independent RK4 ilw salt 2 0.0
+independent RK4 plainWall dye 1 1.734723475976807e-18
+independent RK4 plainWall dye 2 3.469446951953614e-18
+independent RK4 plainWall salt 1 0.0
+independent RK4 plainWall salt 2 0.0
+independent RK4 ilwWall dye 1 1.734723475976807e-18
+independent RK4 ilwWall dye 2 3.469446951953614e-18
+independent RK4 ilwWall salt 1 0.0
+independent RK4 ilwWall salt 2 0.0
+independent RK4 prio dye 1 1.734723475976807e-18
+independent RK4 prio dye 2 5.169878828456423e-26
+independent RK4 prio salt 1 0.0
+independent RK4 prio salt 2 0.0
+independent RK4 reverse dye 1 1.734723475976807e-18
+independent RK4 reverse dye 2 5.169878828456423e-26
+independent RK4 reverse salt 1 0.0
+independent RK4 reverse salt 2 0.0
+independent RK4 dependency dye 1 1.734723475976807e-18
+independent RK4 dependency dye 2 5.169878828456423e-26
+independent RK4 dependency salt 1 0.0
+independent RK4 dependency salt 2 0.0

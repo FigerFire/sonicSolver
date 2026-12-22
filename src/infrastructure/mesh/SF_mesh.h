@@ -1,5 +1,3 @@
-/// @file SF_mesh.h
-/// @brief 结构/多块网格拓扑、度量与加载实现。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -33,15 +31,17 @@ namespace SF {
     class Mesh {
     public:
         /// @brief 进入纯网格生成模式(createMesh=true时调用)。
-        /// @param io IO管理器；createMesh 消费已经解析并冻结的 native MeshParameters。
+        /// @param[in] caseConfig 已读取的算例网格描述。
+        /// @param[in] config 网格加载与生成所需的运行配置。
         /// @return 生成成功返回true。
         static bool createMesh(
             const CaseConfig& caseConfig,
             const MeshRuntimeConfig& config);
 
         /// @brief 核心函数：读取外部网格并立即计算度规(单块模式)。
+        /// @param[in] caseConfig 已读取的算例网格描述。
+        /// @param[in] config 网格加载与生成所需的运行配置。
         /// @param field 输出的Field对象，将被完全初始化。
-        /// @param io IO管理器，包含网格文件列表。
         /// @return 成功返回true。
         static bool setupComplexMesh(
             SF::Field& field,
@@ -49,8 +49,9 @@ namespace SF {
             const MeshRuntimeConfig& config);
 
         /// @brief 从IO读取多块网格并填充MultiBlockMesh。
+        /// @param[in] caseConfig 已读取的算例网格描述。
+        /// @param[in] config 网格加载与生成所需的运行配置。
         /// @param mesh 输出的多块网格对象。
-        /// @param io IO管理器。
         /// @param preprocessor 复合拓扑装配后、MPI分解前的可选预处理。
         /// @return 成功返回true。
         static bool setupMultiBlockMesh(
@@ -61,6 +62,7 @@ namespace SF {
                 preprocessor = {});
 
         /// @brief 从原始坐标数组构建完整Field(含度规、虚胞、初始条件)。
+        /// @param[in] config 网格加载与生成所需的运行配置。
         /// @param field 输出的Field对象。
         /// @param nx, ny, nz 内部网格维度(不含虚胞)。
         /// @param ng 虚胞层数。

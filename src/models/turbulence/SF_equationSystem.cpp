@@ -1,5 +1,5 @@
 /// @file SF_equationSystem.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 组合活动的湍流输运方程、模型状态及对动量和能量的系数输出。
 
 #include "SF_equationSystem.h"
 
@@ -121,7 +121,6 @@ void EquationSystem::initialize(
             applyInitial(
                 geometry, config_.scalars.omegaInitial,
                 state.specificDissipation.variable);
-            ModelOps::buildWallDistance(system, config_, state);
         }
         states_.push_back(std::move(state));
     }

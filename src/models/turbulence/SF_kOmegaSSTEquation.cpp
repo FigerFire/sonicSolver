@@ -1,5 +1,5 @@
 /// @file SF_kOmegaSSTEquation.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 为 k–ω SST 提供输运方程的数值操作。
 
 #include "SF_equationModels.h"
 
@@ -60,7 +60,7 @@ void prepareKOmegaSST(
         ModelOps::requirePositiveState(
             "kOmegaSST",phase.name,"omega",rho,mass,kValue,omega,
             c.kFloor,c.omegaFloor,i,j,k);
-        const double distance=state.wallDistance.values()[(size_t)cell];
+        const double distance=geometry.requireWallDistance(i,j,k);
         const bool wallPoint=std::isfinite(distance)&&distance==0.0;
         const double temperature=
             phase.primitive.temperature.values()[(size_t)cell];

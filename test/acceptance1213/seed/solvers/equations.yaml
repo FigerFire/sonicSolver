@@ -1,0 +1,6 @@
+SonicFile:
+  object: solver
+  type: equations
+Continuity: default
+Momentum: default
+Energy: default

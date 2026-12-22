@@ -6,4 +6,12 @@ IBM:
   enabled: true
   type: ghost
   wallClosure: stationaryNoSlipAdiabatic
+  boundaryReconstruction: {method: ConstrainedPolynomial}
+  nearWallFlux: LowOrder
+  normalSearch:
+    angle: 32
+    minLayers: 8
+    maxLayers: 32
+    targetCandidates: 512
+    keepSamples: 256
   geometryFiles: [mesh/geometry/cylinder.STL]

@@ -225,7 +225,7 @@ canonical face COPY、owner/neighbour residual assembly 或 GlobalDof SUM。
 |---|---:|---:|
 | rho | 0.1249965240 | 1.000314316 |
 | p | 9999.538674 | 100044.1838 |
-| |U| | 6.39394e-10 | 361.3572902 |
+| \|U\| | 6.39394e-10 | 361.3572902 |
 | rhoE | 24998.84669 | 250110.4666 |
 
 `numericalFluxContract` 同时报告 constant stencil 上 reconstructed Rusanov 与

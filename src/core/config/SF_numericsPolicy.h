@@ -13,8 +13,7 @@ namespace SF::FDM {
 
 /// @brief 判断 ILW 精度阶是否受支持。
 inline bool isSupportedILWOrder(int order) {
-    return order == 0 || order == 3 || order == 5
-        || order == 7 || order == 9;
+    return order == 0 || isILWAccuracy(order);
 }
 
 /// @brief 将 ILW 精度阶映射成 Taylor 导数最高阶。
@@ -26,6 +25,13 @@ inline int ilwTaylorOrderFromAccuracy(int order) {
 /// @brief 根据 ILW 精度返回 Taylor ghost 外推需要的最小虚胞层数。
 inline int requiredGhostLayersForILW(int order) {
     return order <= 0 ? 0 : (order + 1) / 2;
+}
+
+/// @brief 取外边界与浸入面额外要求的 Taylor 层数。黏性相容和纯扩散直接延拓沿用空间算子半径。
+/// @param[in] ghost 当前启用的 Ghost 选择，未启用时为 Method::None。
+inline int requiredBoundaryHalo(const BoundaryConfig& exterior,const GhostReconstruction& ghost) {
+    return std::max(requiredGhostLayersForILW(exterior.exteriorAccuracy()),
+                    requiredGhostLayersForILW(ghost.eulerAccuracy()));
 }
 
 /// @brief Fail fast for declared numerical modes that do not have an implementation.

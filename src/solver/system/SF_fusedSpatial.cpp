@@ -1,3 +1,4 @@
+/// @file
 /// @brief 既有融合后端的操作数限制、term 能力和 lowering；保留原数学及执行顺序。
 #include "SF_fusedSpatial.h"
 #include "solver/discretization/source/SF_scalarFeedback.h"
@@ -18,21 +19,16 @@ struct SelectedFormula {
     std::string residualWorkspace;
 };
 
-std::vector<SelectedFormula> selectFormulas(
-        const CompiledExecutionProgram& program) {
+std::vector<SelectedFormula> selectFormulas(const CompiledEquationCall& step) {
     std::vector<SelectedFormula> selected;
-    for (const auto& step:program.steps) {
-        if (step.spatialTerms) {
-            for (const auto& call:step.calls)
-                selected.push_back({call.equation,step.source.equation,
-                                    call.target,step.equationMethod,step.primitiveSourceRequired,step.residualWorkspace});
-        } else if (!step.sourceMathInputs.empty()) {
-            for (const auto& formula:step.sourceMathInputs)
-                selected.push_back({formula,step.source.equation,
-                    step.source.target.symbol,step.equationMethod,step.primitiveSourceRequired,step.residualWorkspace});
-        }
-        // Other methods own their local numerical realization. The spatial
-        // compiler consumes the method's declared residual/source input set.
+    if (step.spatialTerms) {
+        for (const auto& call:step.calls)
+            selected.push_back({call.equation,step.source.equation,
+                                call.target,step.equationMethod,step.primitiveSourceRequired,step.residualWorkspace});
+    } else {
+        for (const auto& formula:step.sourceMathInputs)
+            selected.push_back({formula,step.source.equation,
+                step.source.target.symbol,step.equationMethod,step.primitiveSourceRequired,step.residualWorkspace});
     }
     return selected;
 }
@@ -174,14 +170,21 @@ void registerProviders(TermProviderCatalog& catalog) {
                 && context.selectedRecipe->id()==FDM::TermRecipeId::Central4Explicit
                 && fusedOperandsSupported(context);
         },{}});
+    add(Math::Op::Diffusion,{ "diffusion.central6",
+        [](const TermMatchContext& context) {
+            return context.expression.kind()==FormulaExpr::Kind::Operator
+                && context.expression.operation()==Math::Op::Diffusion
+                && context.selectedRecipe
+                && context.selectedRecipe->id()==FDM::TermRecipeId::Central6Explicit
+                && fusedOperandsSupported(context);
+        },{}});
 }
-void lower(const ExecutableEquationSystem& equations,const CompiledEquationCall& call,
+void lower(const ExecutableEquationSystem& equations,CompiledEquationCall& call,
         const FDM::NumericalRecipeSet& recipes,const TermProviderCatalog& catalog,
         const std::vector<FormulaOperatorBinding>& bindings,CompiledNumericalSystem& result) {
     if (recipes.time.topology()!=FDM::TimeTopology::ExplicitStages)
         throw std::runtime_error("Current fused numerical recipes require an explicit time topology.");
-    CompiledExecutionProgram selection;selection.steps.push_back(call);
-    const auto selectedFormulas=selectFormulas(selection);
+    const auto selectedFormulas=selectFormulas(call);
     const auto bindRecipe=[&](const FDM::TermRecipe& recipe,RecipeConsumerKind kind,std::string consumer) {
         result.recipeBindings.push_back({recipe,kind,std::move(consumer)});
     };
@@ -269,13 +272,16 @@ void lower(const ExecutableEquationSystem& equations,const CompiledEquationCall&
                 result.operators.back().fieldSource=provider.fieldSource;
                 appendUnique(result.providerRequirements,provider.id);
                 if (requested) {
-                    bindRecipe(*requested,RecipeConsumerKind::EquationTerm,
+                    const auto& actual=*provider.recipe;
+                    if (actual.fdWeno() && selected.method!="ConservativeResidual")
+                        throw std::runtime_error("FDWENO5 requires ConservativeResidual: "+formula.id+"@"+occurrence);
+                    bindRecipe(actual,RecipeConsumerKind::EquationTerm,
                         formula.id+"@"+occurrence);
                     if (convection) {
-                        result.requiredHaloWidth=std::max(
-                            result.requiredHaloWidth,requested->haloWidth());
+                        call.requiredHaloWidth=std::max(
+                            call.requiredHaloWidth,actual.haloWidth());
                         appendUnique(result.workspaceRequirements,selected.residualWorkspace);
-                        if (requested->reconstruction()
+                        if (actual.reconstruction()
                             ==FDM::ReconstructionVariable::Characteristic)
                             appendUnique(result.workspaceRequirements,
                                          "characteristicReconstruction");

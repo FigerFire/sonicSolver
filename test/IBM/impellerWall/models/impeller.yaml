@@ -1,0 +1,5 @@
+# impeller model module.
+SonicFile:
+  object: models
+  type: impeller
+file: mesh/geometry/impellerWall.stl

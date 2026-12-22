@@ -1,5 +1,5 @@
 /// @file SF_vtkOutput.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 组织 VTK 输出的路径、字段和结果写出操作。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/

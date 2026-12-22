@@ -2,6 +2,9 @@
 
 /// @file SF_residualAssembly.h
 /// @brief 已装配结构方向通量的空间残差和显式状态更新。
+///
+/// @par 接口约定
+/// 先把通量写入对应方向的面槽，再用相邻槽的有向差形成残差。评估残差本身不等于完成一个物理时间步。
 
 #include "methods/numerics/structured/SF_iteration.h"
 #include "methods/numerics/SF_utility.h"
@@ -9,9 +12,10 @@
 
 namespace SF::Math {
 
+/// @brief 返回已乘逆体积度量的有向通量差减源项。积分滑移壁的半体积使面差系数加倍，约束法向动量的强残差为零。
 inline double localSpatialResidual(const Field& field, const Residual& residual,
                                    int i, int j, int k, int variable) {
-    double transformedFluxDivergence = 0.0;
+    double transformedFluxDivergence = residual.boundaryFlux(i,j,k,variable);
     if (isDirectionActive(XI)) {
         transformedFluxDivergence +=
             residual.x(i, j, k, variable)
@@ -27,8 +31,12 @@ inline double localSpatialResidual(const Field& field, const Residual& residual,
             residual.z(i, j, k, variable)
             - residual.z(i, j, k - 1, variable);
     }
-    return field.Jac(i, j, k) * transformedFluxDivergence
-         - residual.source(i, j, k, variable);
+    const int wall=field.slipWallNormal(i,j,k);
+    if (wall && variable==RU+std::abs(wall)-1)
+        return 0.; // Wall reaction balances the normal momentum equation.
+    const double jacobian=field.Jac(i,j,k);
+    return (wall?2.*jacobian:jacobian)*transformedFluxDivergence
+         - residual.source(i,j,k,variable);
 }
 
 /// @brief 返回 Runtime 汇总后的 GlobalDof 残差；普通点返回本地强残差。
@@ -52,6 +60,7 @@ inline void stageLocalSpatialResidual(Field& field, Residual& residual) {
     });
 }
 
+/// @brief 对活动流体点执行 Q ← Q − dt·R。R 优先取已组装的共享自由度残差，此操作不推进物理时钟。
 inline void applyDivergence(Field& field, const Residual& residual, double dt) {
     forFluidInterior(field, [&](int i, int j, int k) {
         for (int v = 0; v < field.NVar(); ++v) {

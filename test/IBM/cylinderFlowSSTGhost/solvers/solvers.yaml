@@ -14,9 +14,6 @@ algorithm:
 equations:
   type: equationSystem
   file: solvers/equations.yaml
-ILW:
-  type: ILW
-  file: solvers/ILW.yaml
 state:
   type: stateRegistry
   file: solvers/state.yaml

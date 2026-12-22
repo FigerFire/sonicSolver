@@ -6,6 +6,9 @@
 
 /// @file SF_wallHeatSource.h
 /// @brief 壁面热源到守恒能量方程的源项装配。
+///
+/// @par 接口约定
+/// 先用 patch 或位置选择实际支撑，再计算热量或相间质量贡献。不能把 patch 选择器的输出当作已装配的源项。
 
 #include "core/mesh/SF_meshBoundaryGeometry.h"
 #include "SF_field.h"
@@ -64,6 +67,7 @@ inline void fatalWallHeat(const std::string& message) {
 }
 
 /// @brief 把一个壁面热通量源项装配到贴壁第一层流体点。
+/// @param[in,out] residual 本次装配写入的方程残差工作区。
 /// @param field 守恒变量场和源项容器。
 /// @param setting 壁面热源设置；正 heatFlux 表示向流体加热。
 inline void addSource(Field& field, Residual& residual,
@@ -156,6 +160,7 @@ inline void addSource(Field& field, Residual& residual,
 }
 
 /// @brief 装配多个壁面热源。
+/// @param[in,out] residual 本次装配写入的方程残差工作区。
 /// @param field 守恒变量场和源项容器。
 /// @param settings 壁面热源列表。
 inline void addSource(Field& field, Residual& residual,

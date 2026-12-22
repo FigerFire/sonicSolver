@@ -1,5 +1,5 @@
 /// @file SF_interphase.cpp
-/// @brief 双欧拉相间力、热或质量传递闭式模型实现。
+/// @brief 组织分相方程使用的相间交换闭合。
 
 #include "SF_interphase.h"
 

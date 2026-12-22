@@ -89,19 +89,28 @@ std::function<double(int,int)> StateRealization::reader(const StateUse& use,int 
             field.requireReadable();return field.read(cell,component);
         };
     }
-    if(use.kind==TargetKind::Working && use.version==StateVersion::Current && !use.halo && use.snapshot.empty() && !use.perIteration) {
-        const auto& resource=view(use.symbol,StateViewKind::Working);
-        if(resource.fields.size()!=1 || !resource.fields.front()->requireReadable || !resource.fields.front()->revision)
-            throw std::runtime_error("Working reader needs one actual publication/revision backing: "+use.symbol);
+    if((use.kind==TargetKind::Working || use.kind==TargetKind::Correction) && use.version==StateVersion::Current
+        && !use.halo && use.snapshot.empty() && !use.perIteration) {
+        const auto kind=use.kind==TargetKind::Working?StateViewKind::Working:StateViewKind::Correction;
+        const auto& resource=view(use.symbol,kind);
+        if(resource.fields.size()!=1)
+            throw std::runtime_error("Qualified reader needs one actual publication backing: "+use.symbol);
         const auto field=*resource.fields.front();const auto shape=resource.descriptor;
         if(!state_ || std::find(state_->patches.begin(),state_->patches.end(),field.geometry)==state_->patches.end()
             || field.components<shape.componentOffset+shape.components)
-            throw std::runtime_error("Working input geometry/shape does not match its actual STATE: "+use.symbol);
+            throw std::runtime_error("Qualified input geometry/shape does not match its actual STATE: "+use.symbol);
+        const unsigned long long* revision=nullptr;
+        if(shape.owner==StateViewOwner::CompilerWorkspace)
+            revision=&workspaceRevisions_[shape.storage];
+        else if(!field.requireReadable || !field.revision)
+            throw std::runtime_error("Qualified reader needs the numerical owner's publication/revision: "+use.symbol);
         const auto lifetime=std::weak_ptr<StageEpoch>(epoch_);
-        return [field,shape,lifetime](int cell,int component){
-            if(lifetime.expired())throw std::runtime_error("Expired Working STATE owner: "+shape.symbol);
-            if(component<0 || component>=shape.components)throw std::runtime_error("Working STATE component mismatch: "+shape.symbol);
-            field.requireReadable();return field.read(cell,shape.componentOffset+component);
+        return [field,shape,lifetime,revision](int cell,int component){
+            if(lifetime.expired())throw std::runtime_error("Expired qualified STATE owner: "+shape.symbol);
+            if(revision && !*revision)throw std::runtime_error("Unpublished Working/Correction STATE: "+shape.storage);
+            if(component<0 || component>=shape.components)throw std::runtime_error("Qualified STATE component mismatch: "+shape.symbol);
+            if(field.requireReadable)field.requireReadable();
+            return field.read(cell,shape.componentOffset+component);
         };
     }
     if(use.kind!=TargetKind::Physical || use.halo || !use.snapshot.empty() || use.perIteration)
@@ -122,6 +131,70 @@ std::function<double(int,int)> StateRealization::reader(const StateUse& use,int 
         if(field.requireReadable)field.requireReadable();return field.read(cell,descriptor->componentOffset+component);
     };
 }
+void StateRealization::captureInputs(const std::vector<StateUse>& inputs,InputRevisions& snapshot,StateVersion version) const {
+    if(version!=StateVersion::Current && version!=StateVersion::Frozen)
+        throw std::runtime_error("Revision snapshot requires Current or Frozen inputs");
+    snapshot.clear();
+    for(const auto& input:inputs)if(input.version==version) {
+        if(version==StateVersion::Frozen) {
+            const auto& fields=view(input.symbol,StateViewKind::Frozen).fields;
+            if(fields.size()!=1 || !fields.front()->requireReadable || !fields.front()->revision)
+                throw std::runtime_error("Missing frozen publication: "+input.symbol);
+            fields.front()->requireReadable();
+        }
+        snapshot.emplace_back(input,revision(input));
+    }
+}
+void StateRealization::requireUnchanged(const InputRevisions& snapshot,const std::string& consumer) const {
+    for(const auto& [input,stamp]:snapshot) {
+        if(input.version==StateVersion::Frozen) {
+            view(input.symbol,StateViewKind::Frozen).fields.at(0)->requireReadable();
+        } else if(input.kind==TargetKind::Physical) {
+            const auto& backing=at(input.symbol);
+            if(!backing.descriptor->constantValue) {
+                if(backing.fields.size()!=1)throw std::runtime_error("Missing materialized dependency backing: "+input.symbol);
+                if(backing.fields.front()->requireReadable)backing.fields.front()->requireReadable();
+            }
+        }
+        if(revision(input)!=stamp)throw std::runtime_error("Stale publication: "+consumer+" reads changed "+input.symbol);
+    }
+}
+
+std::function<State::DistributedFieldView&()> StateRealization::spatialReader(
+        const StateUse& use,Field& mesh,int stages) {
+    const auto& base=at(use.symbol);
+    const bool stage=use.version==StateVersion::Stage;
+    const bool old=use.version==StateVersion::OldTime;
+    std::vector<State::DistributedFieldView*> fields;
+    for(int n=0;n<(stage?stages:1);++n) {
+        const auto& backing=[&]() -> const std::vector<State::DistributedFieldView*>& {
+            if(use.kind==TargetKind::Physical) {
+                if(stage)return view(use.symbol,StateViewKind::Stage,n).fields;
+                if(old)return view(use.symbol,StateViewKind::OldTime).fields;
+                if(use.version==StateVersion::Frozen)return view(use.symbol,StateViewKind::Frozen).fields;
+                if(use.version==StateVersion::Current && !base.descriptor->componentOffset)return base.fields;
+            }
+            if(use.version==StateVersion::Current && use.kind==TargetKind::Working)
+                return view(use.symbol,StateViewKind::Working).fields;
+            throw std::runtime_error("Unsupported spatial input version or slice: "+use.symbol);
+        }();
+        if(backing.size()!=1 || !backing.front() || backing.front()->geometry!=&mesh
+           || !backing.front()->read || backing.front()->components!=base.descriptor->components)
+            throw std::runtime_error("Spatial input requires unsliced backing on the selected mesh: "+use.symbol);
+        fields.push_back(backing.front());
+    }
+    return [epoch=std::weak_ptr<StageEpoch>(epoch_),state=state_,fields=std::move(fields),stage,old,
+            name=use.symbol]() -> State::DistributedFieldView& {
+        const auto scope=epoch.lock();
+        if(!scope || (stage && scope->phase!=StagePhase::Reading)
+            || (old && (!state || scope->oldTimeStep!=state->step)))
+            throw std::runtime_error("Spatial input outside published interval: "+name);
+        auto& field=*fields.at(stage?scope->index:0);
+        if(field.requireReadable)field.requireReadable();
+        return field;
+    };
+}
+
 unsigned long long StateRealization::revision(std::string_view symbol) const {
     const auto& input=at(symbol);
     if(input.descriptor->constantValue)return 0;
@@ -133,6 +206,11 @@ unsigned long long StateRealization::revision(std::string_view symbol) const {
     return state_->distributed.generation(input.fields.front()->name,input.fields.front()->blockId);
 }
 unsigned long long StateRealization::revision(const StateUse& use) const {
+    if(use.version==StateVersion::Frozen) {
+        const auto& field=view(use.symbol,StateViewKind::Frozen).fields.at(0);
+        if(!field->revision)throw std::runtime_error("Frozen input lacks revision: "+use.symbol);
+        return field->revision();
+    }
     if(use.kind==TargetKind::Physical)return revision(use.symbol);
     const auto& resource=view(use.symbol,use.kind==TargetKind::Working?StateViewKind::Working:StateViewKind::Correction);
     if(resource.descriptor.owner==StateViewOwner::CompilerWorkspace) {
@@ -433,9 +511,17 @@ bool StateRealization::requestsView(std::string_view symbol,StateViewKind kind,i
 
 void StateRealization::prepareSpatial(const StateUse& use,double time,int stage) {
     if(!state_ || !std::isfinite(time))throw std::runtime_error("Spatial preparation lacks a physical interval/time: "+use.symbol);
-    const auto& fields=use.version==StateVersion::Stage?view(use.symbol,StateViewKind::Stage,stage).fields:
-        use.version==StateVersion::Current?(use.kind==TargetKind::Physical?at(use.symbol).fields:view(use.symbol,StateViewKind::Working).fields):
-        throw std::runtime_error("No spatial preparation port for requested version: "+use.symbol);
+    const auto& fields=[&]() -> const std::vector<State::DistributedFieldView*>& {
+        if(use.version==StateVersion::Stage && use.kind==TargetKind::Physical) {
+            requireStageRead(stage,time);
+            return view(use.symbol,StateViewKind::Stage,stage).fields;
+        }
+        if(use.version==StateVersion::Current) {
+            if(use.kind==TargetKind::Physical)return at(use.symbol).fields;
+            if(use.kind==TargetKind::Working)return view(use.symbol,StateViewKind::Working).fields;
+        }
+        throw std::runtime_error("No spatial preparation port for selected STATE: "+use.symbol+" / "+toString(use.version));
+    }();
     if(fields.size()!=1 || !fields.front()->prepareSpatial)throw std::runtime_error("Missing actual-version spatial boundary port: "+use.symbol);
     auto* field=fields.front();if(field->requireReadable)field->requireReadable();
     const auto generation=[&]{return field->revision?field->revision():revision(use);};

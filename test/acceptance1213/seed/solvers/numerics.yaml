@@ -1,0 +1,9 @@
+SonicFile:
+  object: solver
+  type: numerics
+boundaryReconstruction:
+  method: Linear
+time:
+  default: forwardEuler
+terms:
+  convection: teno5Steger

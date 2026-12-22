@@ -1,3 +1,6 @@
+/// @file
+/// @brief 构造原生算例模板并通过 case writer 写出其注册文件。
+
 #include "app/application/SF_inspection.h"
 #include "infrastructure/mesh/MultiBlockMesh/SF_MultiBlockMesh.h"
 #include "SF_caseTemplate.h"
@@ -7,21 +10,18 @@
 #include <filesystem>
 #include <stdexcept>
 namespace SF::Application {
-void createNativeCase(const std::string& directory,const std::string& recipe) {
+Model::Description nativeCaseTemplate(const std::string& directory) {
     namespace fs=std::filesystem;using P=Model::Parameters;
-    if(recipe!="compressibleSingleFluid")throw std::runtime_error("Unsupported native case recipe '"+recipe+"': no distinct validated module template; configure registered modules explicitly");
     const fs::path path=fs::absolute(directory);
-    if(fs::exists(path) && !fs::is_empty(path))throw std::runtime_error("Refusing to initialize non-empty directory: "+path.string());
     Model::Description m;m.caseDir=path.string();m.name=path.filename().string();
     m.runtime={{"startTime",0},{"endTime",.01},{"endStep",0},{"CFL",.3},{"maxDeltaT",.001},
         {"writeControl","timeStep"},{"writeInterval",1},{"writeInitial",true},{"createMesh",false},
         {"output",{{"jobName",m.name},{"outputDir","result"}}},
         {"parallel",{{"enabled",false},{"nProcs",1},{"split",{1,1,1}}}}};
-    m.numerics={{"time",{{"default","forwardEuler"}}},{"terms",{{"convection","teno5Steger"}}}};
+    m.numerics={{"boundaryReconstruction",{{"method","Linear"}}},{"time",{{"default","forwardEuler"}}},{"terms",{{"convection","teno5Steger"}}}};
     auto object=[&](std::string name,std::string category,std::string type,P parameters){Model::ObjectDescriptor o;o.name=name;o.category=category;o.type=type;o.parameters=std::move(parameters);m.objects.push_back(std::move(o));};
-    object("equations","solver","equationSystem",{{"preset","compressible"}});
+    object("equations","solver","equationSystem",{{"Continuity","default"},{"Momentum","default"},{"Energy","default"}});
     object("state","solver","stateRegistry",{{"use",{"rho","rhoU","rhoE"}}});
-    object("equationRegistry","solver","equationRegistry",{{"use",{"Continuity","Momentum","Energy"}}});
     object("execution","solver","algorithmRegistry",{{"Explicit",P::object()}});
     object("thermoDynamics","models","thermoDynamics",{
         {"thermoDynamics",{{"equationOfState","perfectGas"},{"thermo","hConst"},{"transport","const"}}},
@@ -42,6 +42,15 @@ void createNativeCase(const std::string& directory,const std::string& recipe) {
             {{"name","Left"},{"faces",{{0,3,7,4}}}},{{"name","Right"},{"faces",{{1,5,6,2}}}},
             {{"name","sideWalls"},{"faces",{{0,4,5,1},{3,2,6,7}}}},
             {{"name","frontBack"},{"faces",{{0,1,2,3},{4,7,6,5}}}}}}};
+    return m;
+}
+
+void createNativeCase(const std::string& directory,const std::string& recipe) {
+    namespace fs=std::filesystem;
+    if(recipe!="compressibleSingleFluid")throw std::runtime_error("Unsupported native case recipe '"+recipe+"': no distinct validated module template; configure registered modules explicitly");
+    const fs::path path=fs::absolute(directory);
+    if(fs::exists(path) && !fs::is_empty(path))throw std::runtime_error("Refusing to initialize non-empty directory: "+path.string());
+    const auto m = nativeCaseTemplate(directory);
     MeshParameters parameters;MeshIO::decodeParameters(m.meshGeneration,parameters);
     CaseIO::write(m,path.string());
     std::vector<double>x,y,z;std::vector<int> sizes;

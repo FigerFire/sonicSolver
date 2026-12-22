@@ -2,6 +2,9 @@
 
 /// @file SF_bodyModel.h
 /// @brief IBM 固体运动与动力学的求解器中立对象接口。
+///
+/// @par 接口约定
+/// 刚体状态决定当前构型下的三角形和壁面速度。耦合推进接收本次的运动或载荷信息；查询速度本身不推进刚体。
 
 #include "SF_configTypes.h"
 #include "SF_immersedConstraint.h"

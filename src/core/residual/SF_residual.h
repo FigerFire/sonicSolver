@@ -6,6 +6,9 @@
 
 /// @file SF_residual.h
 /// @brief 守恒残差与源项存储容器。
+///
+/// @par 接口约定
+/// x、y、z、boundaryFlux 及 source 属于求解工作区，分量、节点与通量装配采用同一布局。
 
 #include <cstddef>
 #include <vector>
@@ -14,10 +17,9 @@ namespace SF {
 
 /// @brief 结构网格守恒残差容器。
 ///
-/// Residual只保存数值通量差更新所需的面通量缓存和显式源项:
-/// `resX/resY/resZ` 对应计算坐标三个方向的半点面通量，
-/// `source` 对应单元/点上的显式源项。索引布局与Field守恒量一致:
-/// `[k][j][i][v]`。
+/// `resX/resY/resZ` 保存连通面的公共通量。隔断面两侧的有向通量按节点
+/// 分别累加到 `boundaryFlux`，和面差一起乘逆体积。显式源项单独保存在
+/// `source`。局部强残差与 GlobalDof 汇总值分开存储。索引为 `[k][j][i][v]`。
 class Residual {
 public:
     /// @brief 默认构造,不分配内存。
@@ -53,6 +55,13 @@ public:
     double& z(int i, int j, int k, int v);
     double z(int i, int j, int k, int v) const;
 
+    /// @brief 将被壁面隔断的半面有向通量累加到本侧节点。尚未乘逆体积，不属于源项。
+    void addBoundaryFlux(int i,int j,int k,int v,double signedFlux);
+    bool hasBoundaryFlux() const { return !boundaryFlux_.empty(); }
+    double boundaryFlux(int i,int j,int k,int v) const {
+        return boundaryFlux_.empty() ? 0. : boundaryFlux_[index(i,j,k,v)];
+    }
+
     /// @brief 显式源项缓存。
     double& source(int i, int j, int k, int v);
     double source(int i, int j, int k, int v) const;
@@ -82,6 +91,7 @@ private:
     std::vector<double> resY_;
     std::vector<double> resZ_;
     std::vector<double> source_;
+    std::vector<double> boundaryFlux_;
     std::vector<double> local_;
     std::vector<double> global_;
     std::vector<unsigned char> globalMask_;

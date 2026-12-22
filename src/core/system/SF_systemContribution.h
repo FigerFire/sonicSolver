@@ -2,6 +2,9 @@
 
 /// @file SF_systemContribution.h
 /// @brief Model 对方程/约束/闭合/执行策略的中立值贡献。
+///
+/// @par 接口约定
+/// 贡献先写入组合描述，供随后解析数学、状态和方法引用。登记源项或边界闭合不会立即执行该数学操作。
 
 #include "core/system/SF_equationIR.h"
 #include "core/system/SF_solveProgram.h"
@@ -12,13 +15,10 @@
 
 namespace SF::System {
 
-/// @brief Extend one mathematical family, including explicitly namespaced phase equations.
-struct MathematicalExtension {
-    std::vector<std::string> families;
-    FormulaExpr rhs;
-    /// @brief 精确方程引用与历史family前缀扩展分开，避免逐目标重复叠加。
-    bool exactEquation=false;
-    /// @brief 控制声明替换现有算子occurrence；空值仍为加性贡献。
+/// @brief 对一个指定方程的 RHS 追加项，或替换一个既有 occurrence。
+struct EquationTermContribution {
+    std::string equation;
+    FormulaExpr expression;
     std::string replaceOccurrence;
     /// @brief 替换只能占用所声明的原算子位置。
     std::optional<Math::Op> replacedOperator;
@@ -42,8 +42,13 @@ public:
     void requireState(std::string id) { requiredStates.push_back(std::move(id)); }
     /// @brief 注册与用户输入共用的数学 AST。
     void addEquation(Equation value) { registeredEquations.push_back(std::move(value)); }
-    void extendMathematics(std::vector<std::string> families,FormulaExpr rhs) {
-        mathematicalExtensions.push_back({std::move(families),std::move(rhs)});
+    void appendTerm(std::string equation,FormulaExpr term) {
+        terms.push_back({std::move(equation),std::move(term),{},std::nullopt});
+    }
+    /// @brief 指定原算子，替代项可将原 occurrence 绑定在自己的内层算子上。
+    void replaceTerm(std::string equation,std::string occurrence,Math::Op replaced,FormulaExpr term) {
+        if(occurrence.empty())throw std::runtime_error("Replacement needs an operator occurrence: "+equation);
+        terms.push_back({std::move(equation),std::move(term),std::move(occurrence),replaced});
     }
     void addConstraint(ConstraintDescriptor value) { constraints.push_back(std::move(value)); }
     void addBoundaryClosure(BoundaryClosureContract value) { boundaryClosures.push_back(std::move(value)); }
@@ -73,7 +78,7 @@ public:
     std::vector<StateSymbol> states;
     std::vector<std::string> requiredStates;
     std::vector<Equation> registeredEquations;
-    std::vector<MathematicalExtension> mathematicalExtensions;
+    std::vector<EquationTermContribution> terms;
     std::vector<ConstraintDescriptor> constraints;
     std::vector<BoundaryClosureContract> boundaryClosures;
     std::vector<ClosureDescriptor> closures;

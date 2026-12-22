@@ -6,6 +6,9 @@
 
 /// @file SF_sourceAssembly.h
 /// @brief MRF 平移/旋转源项共享的状态读取和守恒源装配。
+///
+/// @par 接口约定
+/// 加速度需和相应密度组合成体力，功项还使用速度。调用方将贡献加到对应动量、能量方程或残差。
 
 #include "SF_field.h"
 #include "core/residual/SF_residual.h"

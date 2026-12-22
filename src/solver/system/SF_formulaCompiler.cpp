@@ -2,6 +2,7 @@
 /// @brief Structural AST compilation; numerical mathematics belongs to providers.
 
 #include "SF_formulaCompiler.h"
+#include "SF_termProviderCatalog.h"
 #include "solver/discretization/diffusion/SF_formulaCentral2.h"
 
 #include <algorithm>
@@ -22,6 +23,7 @@ FormulaValueKernel valueKernel(
         const Equation& formula,const FormulaExpr& expression,
         const FormulaOperatorCatalog& catalog,
         const std::vector<FormulaOperatorBinding>& bindings,
+        std::vector<const FormulaOperatorBinding*>& consumed,
         std::vector<std::string>& used,const std::vector<std::string>* slots,const StateRegistry* state,
         std::vector<std::string>* trace,const std::string& path) {
     const auto record=[&](std::string backend){if(trace)trace->push_back(path+" ["+expression.occurrence()+"] -> "+std::move(backend));};
@@ -53,7 +55,7 @@ FormulaValueKernel valueKernel(
         }
         case Kind::Negate: {
             record("local.negate");
-            auto child=valueKernel(formula,expression.arguments()[0],catalog,bindings,used,slots,state,trace,path+"/0");
+            auto child=valueKernel(formula,expression.arguments()[0],catalog,bindings,consumed,used,slots,state,trace,path+"/0");
             return [child=std::move(child)](const FormulaValues& values,int cell,int component) {
                 return -child(values,cell,component);
             };
@@ -62,8 +64,8 @@ FormulaValueKernel valueKernel(
         case Kind::Subtract:
         case Kind::Multiply:
         case Kind::Divide: {
-            auto left=valueKernel(formula,expression.arguments()[0],catalog,bindings,used,slots,state,trace,path+"/0");
-            auto right=valueKernel(formula,expression.arguments()[1],catalog,bindings,used,slots,state,trace,path+"/1");
+            auto left=valueKernel(formula,expression.arguments()[0],catalog,bindings,consumed,used,slots,state,trace,path+"/0");
+            auto right=valueKernel(formula,expression.arguments()[1],catalog,bindings,consumed,used,slots,state,trace,path+"/1");
             record(std::string("local.")+Math::name(expression.operation()));
             const auto kind=expression.kind();
             return [left=std::move(left),right=std::move(right),kind](
@@ -79,27 +81,29 @@ FormulaValueKernel valueKernel(
         }
         case Kind::Operator: {
             if(expression.operation()==Math::Op::Component) {
-                auto vector=valueKernel(formula,expression.arguments()[0],catalog,bindings,used,slots,state,trace,path+"/0");
+                auto vector=valueKernel(formula,expression.arguments()[0],catalog,bindings,consumed,used,slots,state,trace,path+"/0");
                 const int index=static_cast<int>(expression.arguments()[1].constant());record("local.component");
                 return [vector=std::move(vector),index](const FormulaValues& values,int cell,int){return vector(values,cell,index);};
             }
             if(expression.operation()==Math::Op::Vector) {
                 std::vector<FormulaValueKernel> components;
-                for(std::size_t i=0;i<3;++i)components.push_back(valueKernel(formula,expression.arguments()[i],catalog,bindings,used,slots,state,trace,path+"/"+std::to_string(i)));
+                for(std::size_t i=0;i<3;++i)components.push_back(valueKernel(formula,expression.arguments()[i],catalog,bindings,consumed,used,slots,state,trace,path+"/"+std::to_string(i)));
                 record("local.vector");return [components=std::move(components)](const FormulaValues& values,int cell,int c){return components.at(c)(values,cell,0);};
             }
             if(expression.operation()==Math::Op::Pow) {
                 record("local.pow");
-                auto base=valueKernel(formula,expression.arguments()[0],catalog,bindings,used,slots,state,trace,path+"/0");
+                auto base=valueKernel(formula,expression.arguments()[0],catalog,bindings,consumed,used,slots,state,trace,path+"/0");
                 const double exponent=expression.arguments()[1].constant();
                 return [base=std::move(base),exponent](const FormulaValues& values,int cell,int component){return std::pow(base(values,cell,component),exponent);};
             }
-            const auto& provider=catalog.resolve(formula,expression,bindings);
+            const auto* selection=selectFormulaBinding(formula,expression,expression.occurrence(),bindings);
+            const auto& provider=catalog.resolve(formula,expression,selection);
             if (!provider.compileValue)
                 throw std::runtime_error("Equation operator '"+expression.name()
                     +"' provider '"+provider.id+"' cannot evaluate explicitly.");
             record(provider.id);
             appendProvider(used,provider.id);
+            if(selection)consumed.push_back(selection);
             return provider.compileValue(expression);
         }
     }
@@ -161,7 +165,14 @@ FormulaValueKernel compileFormulaValue(const Equation& equation,const FormulaExp
         const FormulaOperatorCatalog& providers,std::vector<std::string>& used,
         const std::vector<std::string>& boundSymbols,const StateRegistry* state,std::vector<std::string>* trace,
         const std::vector<FormulaOperatorBinding>& bindings) {
-    return valueKernel(equation,expression,providers,bindings,used,boundSymbols.empty()?nullptr:&boundSymbols,state,trace,"rhs");
+    std::vector<const FormulaOperatorBinding*> consumed;
+    auto kernel=valueKernel(equation,expression,providers,bindings,consumed,used,
+        boundSymbols.empty()?nullptr:&boundSymbols,state,trace,"rhs");
+    for(const auto& binding:bindings)
+        if(std::find(consumed.begin(),consumed.end(),&binding)==consumed.end())
+            throw std::runtime_error("Unconsumed numerical operator choice: "+binding.formula+"/"+binding.occurrence+
+                " implementation="+binding.provider);
+    return kernel;
 }
 
 void FormulaOperatorCatalog::add(FormulaOperatorProvider provider) {
@@ -183,20 +194,13 @@ void FormulaOperatorCatalog::add(FormulaOperatorProvider provider) {
 
 const FormulaOperatorProvider& FormulaOperatorCatalog::resolve(
         const Equation& formula,const FormulaExpr& expression,
-        const std::vector<FormulaOperatorBinding>& bindings) const {
-    for(const auto& binding:bindings)if(binding.formula==formula.id && !binding.occurrence.empty()) {
-        const auto left=inspectFormula(formula.lhs),right=inspectFormula(formula.rhs);
-        const auto contains=[&](const FormulaStructure& structure){return std::any_of(structure.nodes.begin(),structure.nodes.end(),[&](const auto& node){return node.expression->kind()==FormulaExpr::Kind::Operator && node.expression->occurrence()==binding.occurrence;});};
-        if(!contains(left) && !contains(right))throw std::runtime_error("Numerical binding does not address an AST operator: "+formula.id+"/"+binding.occurrence);
-    }
-    const auto* selected=selectFormulaBinding(
-        formula,expression,expression.occurrence(),bindings);
+        const FormulaOperatorBinding* selected) const {
     const FormulaOperatorProvider* resolved=nullptr;
     for (const auto& provider:providers_) {
         if (provider.mathematicalOperator==Math::Op::Extension && (provider.extensionName!=expression.name() || provider.extensionRule!=expression.extensionRule())) continue;
         if (provider.mathematicalOperator!=expression.operation()
             || !provider.matches(expression)
-            || (selected && selected->provider!=provider.id))
+            || (selected ? selected->provider!=provider.id : !provider.defaultSelection))
             continue;
         if (resolved)
             throw std::runtime_error("Equation operator '"+formula.id+"/"

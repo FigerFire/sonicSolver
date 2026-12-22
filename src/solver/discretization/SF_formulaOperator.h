@@ -2,6 +2,9 @@
 
 /// @file SF_formulaOperator.h
 /// @brief Numerical-provider contract for Equation AST operator occurrences.
+///
+/// @par 接口约定
+/// 绑定发生在公式中具体的算子位置。解析后返回实现或编译结果，调用者需提供该实现要求的操作数。
 
 #include "methods/math/SF_signature.h"
 #include "solver/linearAlgebra/SF_globalDofSystem.h"

@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_IORegistry.h
 /// @brief SonicFile 的 object/注册角色分派表。它只管理文件语义，不包含物理模型实现。
+///
+/// @par 接口约定
+/// 注册文件身份和 handler 角色分别核验。文件解析结果交给相应对象的 reader；文件存在本身不会激活模型。
 #include "core/model/SF_model.h"
 #include "infrastructure/io/serialization/SF_serialization.h"
 #include <filesystem>

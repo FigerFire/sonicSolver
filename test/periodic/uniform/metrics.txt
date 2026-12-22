@@ -1,0 +1,21 @@
+uniform 4
+0.000000000000e+00 uniform_000000.vts fluid 1088
+rho 1.2 1.2
+p 100000.00000000001 100000.00000000001
+Temperature 289.65592172789854 289.65592172789854
+sums, rms [rho,mx,my,mz,E] [(np.float64(1305.6), np.float64(1.2)), (np.float64(0.0), np.float64(0.0)), (np.float64(208896.0), np.float64(192.0)), (np.float64(0.0), np.float64(0.0)), (np.float64(288733674.80779994), np.float64(265380.2158159927))]
+3.706430195292e-06 uniform_000001.vts fluid 1088
+rho 1.2 1.2
+p 100000.00000000001 100000.00000000001
+Temperature 289.65592172789854 289.65592172789854
+sums, rms [rho,mx,my,mz,E] [(np.float64(1305.6), np.float64(1.2)), (np.float64(0.0), np.float64(0.0)), (np.float64(208896.0), np.float64(192.0)), (np.float64(0.0), np.float64(0.0)), (np.float64(288733674.80779994), np.float64(265380.2158159927))]
+7.412860390584e-06 uniform_000002.vts fluid 1088
+rho 1.2 1.2
+p 100000.00000000001 100000.00000000001
+Temperature 289.65592172789854 289.65592172789854
+sums, rms [rho,mx,my,mz,E] [(np.float64(1305.6), np.float64(1.2)), (np.float64(0.0), np.float64(0.0)), (np.float64(208896.0), np.float64(192.0)), (np.float64(0.0), np.float64(0.0)), (np.float64(288733674.80779994), np.float64(265380.2158159927))]
+1.111929058588e-05 uniform_000003.vts fluid 1088
+rho 1.2 1.2
+p 100000.00000000001 100000.00000000001
+Temperature 289.65592172789854 289.65592172789854
+sums, rms [rho,mx,my,mz,E] [(np.float64(1305.6), np.float64(1.2)), (np.float64(0.0), np.float64(0.0)), (np.float64(208896.0), np.float64(192.0)), (np.float64(0.0), np.float64(0.0)), (np.float64(288733674.80779994), np.float64(265380.2158159927))]

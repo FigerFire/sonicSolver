@@ -3,6 +3,9 @@
 /// @file SF_runtimeRequirements.h
 /// @brief RUNTIME — 编译/运行边界的 capability 结果、workspace 与
 ///        provider/runtime-service 需求。不属于 solve-plan IR。
+///
+/// @par 接口约定
+/// 从解析结果中查询同一份程序、所需操作和运行资源。枚举操作集合不包含实际执行或推进时钟的副作用。
 
 #include "core/system/SF_equationIR.h"
 #include "SF_numericalSystem.h"
@@ -125,6 +128,7 @@ bool requiresProvider(const RuntimeRequirements& requirements,
 bool requiresRuntimeService(const RuntimeRequirements& requirements,
                             std::string_view id);
 
+/// @brief 按指定实现身份从冻结的运行需求中提取关联的操作编号。
 inline std::vector<OpId> assignedOperations(
         const RuntimeRequirements& requirements,
         std::initializer_list<std::string_view> providers) {

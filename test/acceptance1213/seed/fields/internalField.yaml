@@ -1,0 +1,9 @@
+SonicFile:
+  object: fields
+  type: internalField
+rho:
+  uniform: 1
+U:
+  uniform: [1, 0, 0]
+p:
+  uniform: 100000

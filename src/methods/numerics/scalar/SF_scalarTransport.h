@@ -4,8 +4,13 @@
 
 #pragma once
 
+#include "core/config/types/SF_boundaryReconstruction.h"
+
 /// @file SF_scalarTransport.h
 /// @brief 通用标量输运、边界和有界性诊断工具。
+///
+/// @par 接口约定
+/// 边界写入标量数组；面通量、对流散度和扩散访问相邻点。调用方负责让被读取的版本及其邻域在计算前就绪。
 
 #include "SF_boundaryGeometry.h"
 #include "reconstruction/ILW/SF_boundaryClosure.h"
@@ -35,8 +40,7 @@ struct TransportConfig {
     double diffusivity = 0.0;           ///< 常标量扩散系数。
     bool sourceEnabled = false;         ///< 是否启用常源项。
     double source = 0.0;                ///< 常源项。
-    bool ilwBoundaryEnabled = false;     ///< 辅助标量是否使用 ILW 边界闭合。
-    int ilwAccuracyOrder = 0;            ///< ILW 精度阶；0 表示关闭。
+    ExteriorReconstruction reconstruction;
     Bounds bounds;                      ///< 可选上下界诊断/投影。
 };
 
@@ -303,14 +307,14 @@ inline void applyEmptyBoundary(const Field& flow,
 
 /// @brief 独立标量与守恒变量复用同一 ILW 边界数学；geometry 只读，scalar 是唯一写目标。
 template<class S>
-inline void applyILWBoundary(const Field& flow,S& scalar,
-                             int i,int j,int k,int axis,double value,int order,BCType law) {
+inline void applyTaylorBoundary(const Field& flow,S& scalar,
+                             int i,int j,int k,int axis,double value,int order,BCType law,double alpha) {
     namespace Closure=SF::Boundary::ILW::BoundaryClosure;
     const auto constraint=law==FIXED_VALUE ? Closure::ScalarConstraint::Value
         : law==SYMMETRY ? Closure::ScalarConstraint::Even : Closure::ScalarConstraint::NormalGradient;
     Closure::writeScalarTaylor(flow,i,j,k,axis,order,constraint,law==FIXED_VALUE?value:0.,
         [&](const Field&,int a,int b,int c) { return scalar(a,b,c); },
-        [&](int a,int b,int c,double v) { scalar(a,b,c)=v; },"scalar");
+        [&](int a,int b,int c,double v) { scalar(a,b,c)=v; },"scalar",alpha);
 }
 
 /// @brief 应用通用标量边界条件。
@@ -318,8 +322,7 @@ template<class S>
 inline void applyBoundaryConditions(const Field& flow,
                                     S& scalar,
                                     const std::vector<BCSetting<double>>& settings,
-                                    bool ilwEnabled = false,
-                                    int ilwAccuracyOrder = 0) {
+                                    ExteriorReconstruction reconstruction = {}) {
     requireCompatible(flow, scalar, "Scalar boundary conditions");
     for (const auto& bc : settings) {
         if (bc.type == FIXED_VALUE && !std::isfinite(bc.value)) {
@@ -349,16 +352,16 @@ inline void applyBoundaryConditions(const Field& flow,
 
             switch (bc.type) {
             case FIXED_VALUE:
-                if (ilwEnabled && ilwAccuracyOrder > 0) {
-                    applyILWBoundary(flow,scalar,i,j,k,axis,bc.value,ilwAccuracyOrder,bc.type);
+                if (reconstruction.usesTaylor()) {
+                    applyTaylorBoundary(flow,scalar,i,j,k,axis,bc.value,reconstruction.accuracy(),bc.type,reconstruction.projectionCoefficient);
                 } else {
                     applyFixedBoundary(flow, scalar, i, j, k, axis, bc.value);
                 }
                 break;
             case ZERO_GRADIENT:
             case SYMMETRY:
-                if (ilwEnabled && ilwAccuracyOrder > 0) {
-                    applyILWBoundary(flow,scalar,i,j,k,axis,0.,ilwAccuracyOrder,bc.type);
+                if (reconstruction.usesTaylor()) {
+                    applyTaylorBoundary(flow,scalar,i,j,k,axis,0.,reconstruction.accuracy(),bc.type,reconstruction.projectionCoefficient);
                 } else {
                     applyZeroGradientBoundary(flow, scalar, i, j, k, axis);
                 }
@@ -366,6 +369,8 @@ inline void applyBoundaryConditions(const Field& flow,
             case EMPTY:
                 applyEmptyBoundary(flow, scalar, i, j, k, axis);
                 break;
+            case SLIP_WALL:
+                throw std::runtime_error("slipWall applies to velocity, not transport scalars.");
             }
         }
     }
@@ -617,7 +622,7 @@ inline void advanceForwardEuler(const Field& flow,
 
     applyBoundaryConditions(
         flow, scalar, boundaries,
-        config.ilwBoundaryEnabled, config.ilwAccuracyOrder);
+        config.reconstruction);
     applyBounds(flow, scalar, config.bounds);
 
     const std::vector<double> oldValues = scalar.values();
@@ -655,12 +660,12 @@ inline void advanceForwardEuler(const Field& flow,
     scalar.values().swap(nextValues);
     applyBoundaryConditions(
         flow, scalar, boundaries,
-        config.ilwBoundaryEnabled, config.ilwAccuracyOrder);
+        config.reconstruction);
     const BoundReport report = applyBounds(flow, scalar, config.bounds);
     if (report.violated() && config.bounds.mode == BoundMode::Project) {
         applyBoundaryConditions(
             flow, scalar, boundaries,
-            config.ilwBoundaryEnabled, config.ilwAccuracyOrder);
+            config.reconstruction);
     }
 }
 

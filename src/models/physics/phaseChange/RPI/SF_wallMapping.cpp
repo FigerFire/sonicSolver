@@ -1,5 +1,5 @@
 /// @file SF_wallMapping.cpp
-/// @brief RPI 壁面沸腾闭式模型与热流分配实现。
+/// @brief 将指定沸腾壁面位置与接受 RPI 贡献的网格位置关联。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

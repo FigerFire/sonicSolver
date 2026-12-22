@@ -2,6 +2,9 @@
 
 /// @file SF_resultWriter.h
 /// @brief 求解结果输出会话，独立于 case 解析器。
+///
+/// @par 接口约定
+/// 输出路径、字段描述和可读数据由写出端接收，分片文件与集合索引保留同一步的信息。写出仅采样当前状态。
 
 #include "SF_valueTypes.h"
 

@@ -2,6 +2,9 @@
 
 /// @file SF_distributedField.h
 /// @brief 分布式状态的非拥有字段视图和统一交换语义。
+///
+/// @par 接口约定
+/// 修改数组后需要通知其版本变化。同步标记记录交换状态，不能用标记本身替代数据传输。
 
 #include "core/field/SF_field.h"
 #include "SF_scalarField.h"
@@ -227,6 +230,7 @@ public:
     bool empty() const { return fields_.empty(); }
     size_t size() const { return fields_.size(); }
 
+    /// @brief 使指定字段或块的 owner 代次前进，从而失效旧的 halo 记录。
     void markModified(const std::string& name,int block=-1) {
         bool found = false;
         for (auto& item : fields_) {
@@ -279,6 +283,7 @@ public:
         return result;
     }
 
+    /// @brief 比较请求深度及已同步代次，返回邻域是否仍需交换。
     bool needsExchange(const std::string& name, int depth) const {
         bool found = false;
         for (const auto& item : fields_) {
@@ -303,6 +308,7 @@ public:
                    << item.availableDepth << '\n';
     }
 
+    /// @brief 记录已完成交换的深度和代次。调用者必须先完成真实的数据交换。
     void markSynchronized(const std::string& name, int depth) {
         for (auto& item : fields_) {
             if (item.view.name != name) continue;

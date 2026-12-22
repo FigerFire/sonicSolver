@@ -8,7 +8,8 @@ namespace SF::GUI {
 /// @brief 顶部工具栏当前服务的主工作区。
 enum class ViewerWorkspaceMode {
     Geometry,
-    Mesh
+    Mesh,
+    PostProcessing
 };
 
 /// @brief 切片法向轴；坐标值沿该轴解释。

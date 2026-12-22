@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_model.h
 /// @brief 前端共享的通用模型描述；不依赖具体物理、求解器或磁盘格式。
+///
+/// @par 接口约定
+/// 字段登记保存描述及回调，lookup 返回已登记的视图。参数 schema 校验只处理模型参数的结构。
 #include <nlohmann/json.hpp>
 #include <map>
 #include <string>
@@ -47,6 +50,7 @@ struct Description {
     std::string caseDir, name;
     std::vector<FieldDescriptor> fields;
     std::vector<ObjectDescriptor> objects;
+    Parameters wallDistance=Parameters::object();
     Parameters runtime=Parameters::object(), numerics=Parameters::object();
     Parameters solver=Parameters::object(), mesh=Parameters::object();
     Parameters meshGeneration=Parameters::object();
@@ -63,6 +67,14 @@ struct Schema {
     bool allowAdditional=false;
     void validate(const Parameters& value, const std::string& context) const;
 };
+/// @brief 磁盘 reader 与内存 Description 共用 mesh registry 的同一组字段。
+inline void validateMeshRegistry(const Parameters& mesh,const std::string& source) {
+    Schema{{{"files","array",true},{"generation","object"},{"periodic","object"}},false}
+        .validate(mesh,source);
+    if(mesh.contains("periodic"))
+        Schema{{{"lower","string",true},{"upper","string",true},{"axis","string",true},
+                {"length","number",true}},false}.validate(mesh.at("periodic"),source+".periodic");
+}
 /// @brief 通用、显式注册的工厂表；重复或未知类型直接报告。
 template<class Context> class FactoryRegistry {
 public:

@@ -2,4 +2,6 @@
 SonicFile:
   object: solver
   type: equations
-preset: compressible
+Continuity: default
+Momentum: default
+Energy: default

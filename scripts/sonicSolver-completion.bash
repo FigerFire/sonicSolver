@@ -7,7 +7,7 @@ _sonicSolver_complete() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     command="${COMP_WORDS[1]}"
 
-    local commands="run check explain doctor models why explainModel recipes init cleanResult postProcessing initialOutput steps help"
+    local commands="run createMesh check explain doctor models why explainModel recipes init cleanResult postProcessing initialOutput steps help"
     local options="--initial-output --steps"
     local models="ghostCell peskinOriginal dfmExplicitSelfPropelled dfmFractionalStepSelfPropelled dfmFractionalStepPrescribed dfmImplicitPrescribed dfmImplicitSelfPropelled dfmAugmentedLagrangian velocityForcingFTS velocityForcingBP"
     local recipes="compressibleSingleFluid compressibleFixedImmersedBody compressibleMovingBody selfPropelledBody levelSetSurfaceTension"
@@ -33,6 +33,9 @@ _sonicSolver_complete() {
             ;;
         why|explainModel)
             COMPREPLY=( $(compgen -W "$models" -- "$cur") )
+            ;;
+        createMesh)
+            COMPREPLY=( $(compgen -f -- "$cur") )
             ;;
         steps)
             if (( COMP_CWORD > 2 )); then

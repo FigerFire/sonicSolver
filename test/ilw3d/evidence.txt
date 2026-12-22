@@ -1,0 +1,333 @@
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u cases.py finalOpen ductMean ductReverse ductY ductZ ductEuler ductSSP ductStatic ductThree ductSeven ductNine badNormal badTangent badEdge badTime badPair badExit badConflict badDirection badMethod badLaw badSource original_subsonicCascade original_transonicCascade subsonicCascade transonicCascade meanILW_subsonicCascade meanILW_transonicCascade static outgoing meanPulse outgoingILW meanPulseILW limit biasFree bias biasILW > finalOpen.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u immersed.py finalWalls sphereOccluded sphereDuct sheet sphere sphereFine sphereSparse sheetClosed sheetOrder sheetThin sheetCentral sheetVariable > finalWalls.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u local.py finalKernels open walls stencil jets bound translated > finalKernels.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u review.py finalOpen finalWalls > finalReview.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u convergence.py finalKernels finalKernels > finalRates.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u orient.py finalOpen finalOpen > finalMirror.log
+29 completed, 18 rejected for the intended reason. Local criteria passed.
+sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+finalOpen/ductMean 0
+finalOpen/ductReverse 0
+finalOpen/ductY 0
+finalOpen/ductZ 0
+finalOpen/ductEuler 0
+finalOpen/ductSSP 0
+finalOpen/ductStatic 0
+finalOpen/ductThree 0
+finalOpen/ductSeven 0
+finalOpen/ductNine 0
+finalOpen/badNormal 1
+finalOpen/badTangent 1
+finalOpen/badEdge 1
+finalOpen/badTime 255
+finalOpen/badPair 1
+finalOpen/badExit 255
+finalOpen/badConflict 1
+finalOpen/badDirection 1
+finalOpen/badMethod 255
+finalOpen/badLaw 1
+finalOpen/badSource 255
+finalOpen/original_subsonicCascade 0
+finalOpen/original_transonicCascade 0
+finalOpen/subsonicCascade 0
+finalOpen/transonicCascade 0
+finalOpen/meanILW_subsonicCascade 0
+finalOpen/meanILW_transonicCascade 0
+finalOpen/static 0
+finalOpen/outgoing 0
+finalOpen/meanPulse 0
+finalOpen/outgoingILW 0
+finalOpen/meanPulseILW 0
+finalOpen/limit 0
+finalOpen/biasFree 0
+finalOpen/bias 0
+finalOpen/biasILW 0
+sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+finalWalls/sphereOccluded 1 seconds 0.994807209
+[SF] Fatal: Left: immersed wall obstructs characteristic support
+finalWalls/sphereDuct 0 seconds 97.330668542
+finalWalls/sheet 0 seconds 46.28503541699999
+finalWalls/sphere 0 seconds 90.01779725
+finalWalls/sphereFine 0 seconds 87.35622054199999
+finalWalls/sphereSparse 1 seconds 0.14065524999995205
+[SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+finalWalls/sheetClosed 1 seconds 0.13440362500000447
+[SF] Fatal: 3D STL topology does not match sheet/closed selection
+finalWalls/sheetOrder 1 seconds 0.10492958300000055
+[SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+finalWalls/sheetThin 1 seconds 1.2754912080000054
+[SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+finalWalls/sheetCentral 255 seconds 0.18168537500002913
+[SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+finalWalls/sheetVariable 255 seconds 0.09946437499996819
+[SF] Fatal workflow compatibility: ViscousCompatibility requires a serial single-patch PerfectGas hConst flow with constant transport, no turbulence closure and no active sources.
+finalOpen sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+finalOpen/badConflict rejected already supplies the coupled state
+finalOpen/badDirection rejected direction must point inward
+finalOpen/badEdge rejected incompatible characteristic/symmetry edge
+finalOpen/badExit rejected reference outlet must be subsonic
+finalOpen/badLaw rejected unknown parameter meanPressure
+finalOpen/badMethod rejected Linear or ILW
+finalOpen/badNormal rejected insufficient real interior nodes
+finalOpen/badPair rejected requires meanPressure and relaxationTime together
+finalOpen/badSource rejected no unbound source terms
+finalOpen/badTangent rejected Insufficient independent tangential nodes
+finalOpen/badTime rejected finite positive meanPressure
+finalOpen/bias steps 160 dt 4.772129e-06 4.781683e-06 first stage times 0.0 2.3908414216054946e-06 2.3908414216054946e-06 4.781682843210989e-06
+  frames 21 final 0.0007638785959395 rho,p,T min/max 1.1619672714858682 1.1702660508946046 100005.4884342992 101006.80049382227 299.15316179166166 300.00581022195934
+  inlet p0,T0,direction and exit defect 7.275957614183426e-11 5.684341886080802e-14 0.0 0.0 pMean 101000.00000000001 100005.4884342992 J- change 4.910285109440446
+finalOpen/biasFree steps 160 dt 4.781683e-06 4.781683e-06 first stage times 0.0 2.3908414216054946e-06 2.3908414216054946e-06 4.781682843210989e-06
+  frames 21 final 0.0007650692549138 rho,p,T min/max 1.1702099237807093 1.1702099237807104 100999.99999999993 101000.00000000003 299.9999999999998 300.0000000000001
+  inlet p0,T0,direction and exit defect 7.275957614183426e-11 5.684341886080802e-14 0.0 9.237055564881302e-14 pMean 101000.00000000001 101000.00000000001 J- change 9.237055564881302e-14
+finalOpen/biasILW steps 160 dt 4.772136e-06 4.781683e-06 first stage times 0.0 2.3908414216054946e-06 2.3908414216054946e-06 4.781682843210989e-06
+  frames 21 final 0.0007638853853689 rho,p,T min/max 1.161969950988817 1.170264554466874 100005.87195926672 101006.63452399809 299.15361920586247 300.00570088540417
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 0.0 0.0 pMean 101000.00000000001 100005.87195926672 J- change 4.9079855640534
+finalOpen/ductEuler steps 6 dt 2.972573e-06 2.972797e-06 first stage times 0.0
+  frames 7 final 1.783606221669e-05 rho,p,T min/max 1.1577915469647142 1.1663894952447973 99919.93242385621 100662.13983243948 299.861038892676 300.1129863293219
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.965017534417029e-13 pMean 100296.20029226656 100261.56452665366 J- change 0.1655876318044404
+  first-step stages 1 max abs J- error 6.499661919789901e-13 naive rate gap 875.0716170638443 canonical faces exact, local owners only
+finalOpen/ductMean steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734703 1.166393796002582 99921.24906493051 100662.30163703073 299.861059316069 300.11245381585906
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.609191055024667e-13 pMean 100296.20029226656 100261.95590878135 J- change 0.16403573151492648
+  first-step stages 4 max abs J- error 9.074112988782801e-13 naive rate gap 875.0716170638443 canonical faces exact, local owners only
+finalOpen/ductNine steps 6 dt 2.972589e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610452726e-05 rho,p,T min/max 1.1578054851197317 1.1663523800996678 99921.46902227678 100658.93609119389 299.86079016239665 300.11241396567567
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.916167721333522e-13 pMean 100296.20029226656 100262.094947839 J- change 0.16401897400225435
+finalOpen/ductReverse steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734725 1.1663937960025819 99921.24906493066 100662.30163703073 299.8610593160695 300.1124538158591
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.826517212095041e-13 pMean 100296.20029226656 100261.95590878135 J- change 0.16403573151496537
+finalOpen/ductSSP steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 2.972797197335174e-06 1.486398598667587e-06
+  frames 7 final 1.783610167761e-05 rho,p,T min/max 1.1578030210515011 1.1663937670174174 99921.24929397862 100662.29897288507 299.8610597948999 300.1124537667097
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.940176294241041e-13 pMean 100296.20029226656 100261.95551683064 J- change 0.1640357278807605
+  first-step stages 3 max abs J- error 8.898645709187747e-13 naive rate gap 875.0716170638443 canonical faces exact, local owners only
+finalOpen/ductSeven steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610309707e-05 rho,p,T min/max 1.1578029917607293 1.1663740067176545 99921.25325532569 100660.68817101228 299.8609203867426 300.112426373238
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 8.006928453596629e-13 pMean 100296.20029226656 100262.02817983653 J- change 0.16403000569052398
+finalOpen/ductStatic steps 6 dt 2.972483e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783571997652e-05 rho,p,T min/max 1.1581254239077234 1.1661560021628163 99959.87294957759 100630.42684025453 299.28440243941657 300.1125331697757
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 1.1368683772161603e-13 0.0 2.9103830456733704e-11 pMean 100000.0 100000.0 J- change 0.0
+finalOpen/ductThree steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610134227e-05 rho,p,T min/max 1.1578047497296031 1.1664137087893187 99921.38929001286 100663.94431479218 299.8611909909984 300.11247947247995
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 6.55737588071507e-13 pMean 100296.20029226656 100261.8747630961 J- change 0.16403822383303213
+finalOpen/ductY steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734714 1.1663937960025845 99921.24906493055 100662.3016370309 299.8610593160694 300.11245381585906
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.555692183025542e-13 pMean 100296.20029226656 100261.95590878138 J- change 0.16403573151495562
+finalOpen/ductZ steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734705 1.1663937960025839 99921.24906493048 100662.30163703085 299.86105931606915 300.11245381585917
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.693151671261944e-13 pMean 100296.20029226656 100261.95590878138 J- change 0.1640357315148971
+finalOpen/limit steps 3 dt 1e-06 1e-06 first stage times 0.0 5e-07 5e-07 1e-06
+  frames 4 final 3e-06 rho,p,T min/max 1.162506153208606 1.1702120569238341 100061.27958018193 101000.34343884735 299.18130328419477 300.00047325286914
+  inlet p0,T0,direction and exit defect 5.820766091346741e-11 0.0 0.0 0.0 pMean 101000.00000000001 100061.27958018193 J- change 4.745738669890381
+finalOpen/meanILW_subsonicCascade steps 3 dt 5e-08 5e-08 first stage times 0.0 2.5e-08 2.5e-08 5e-08
+  frames 4 final 1.5e-07 rho,p,T min/max 1.1733724623771546 1.218715141823745 96945.69030401619 103028.57907314284 287.1813769244353 294.9907400892077
+  inlet p0,T0,direction and exit defect 4.3655745685100555e-11 5.684341886080802e-14 2.220446049250313e-16 0.0 pMean 99999.99999999999 99999.99999999999 J- change -1.4210854715202004e-14
+finalOpen/meanILW_transonicCascade steps 3 dt 1.254275e-07 1.256371e-07 first stage times 0.0 6.281856449546807e-08 6.281856449546807e-08 1.2563712899093613e-07
+  frames 4 final 3.766020540272e-07 rho,p,T min/max 1.143119526346345 1.283190135354405 93931.3668520621 111071.45015259214 285.51472066661194 300.93779777672506
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 2.220446049250313e-16 2.516328173051318e-13 pMean 100000.00000000001 100000.0 J- change -6.100598642931232e-14
+finalOpen/meanPulse steps 560 dt 4.779399e-06 4.78161e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  frames 15 final 0.002677130340743 rho,p,T min/max 1.15856177175933 1.1586452763995154 99992.51948764527 100002.60896403607 299.993589680831 300.00223672962545
+  inlet p0,T0,direction and exit defect 1.1641532182693481e-10 0.0 0.0 0.0 pMean 100000.00000000001 99996.96702493387 J- change 0.015028643076848558
+  peak Pa 7.521561056302744 frames in window 4
+finalOpen/meanPulseILW steps 560 dt 4.77942e-06 4.781644e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  frames 15 final 0.002677143625378 rho,p,T min/max 1.1585909643304837 1.1586241566664142 99996.04637335049 100000.0567934015 299.99661181362217 300.0000487475549
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 0.0 0.0 pMean 100000.00000000001 99996.95714039593 J- change 0.015109764016492774
+  peak Pa 3.9573276324226754 frames in window 4
+finalOpen/original_subsonicCascade steps 3 dt 5e-08 5e-08 first stage times 0.0 2.5e-08 2.5e-08 5e-08
+  reference cache/original_subsonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 1.5e-07 rho,p,T min/max 1.1733724623771546 1.218715141823745 96945.69030401619 103028.57907314284 287.1813769244353 294.9907400892077
+finalOpen/original_transonicCascade steps 3 dt 1.255868e-07 1.256371e-07 first stage times 0.0 6.281856449546807e-08 6.281856449546807e-08 1.2563712899093613e-07
+  reference cache/original_transonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 3.76837341102e-07 rho,p,T min/max 1.1430861455140107 1.2832342223239432 93928.1132742562 111077.43925475173 285.5130575668518 300.9431744092001
+finalOpen/outgoing steps 560 dt 4.779407e-06 4.781646e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  reference ../characteristic/outgoing
+  identical SHA256 16 files and every dt/time
+  frames 15 final 0.002677141849765 rho,p,T min/max 1.1585929112847888 1.1586532325543926 99996.28158410917 100003.5703227531 299.99681333615183 300.0030606989182
+  inlet p0,T0,direction and exit defect 1.1641532182693481e-10 5.684341886080802e-14 0.0 4.908159992257806e-13 pMean 100000.00000000001 99999.99398277901 J- change 3.868565590212005e-13
+  peak Pa 3.767014610901242 frames in window 4
+finalOpen/outgoingILW steps 560 dt 4.779424e-06 4.78168e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  frames 15 final 0.002677155024159 rho,p,T min/max 1.1586220942815932 1.158625552110401 99999.80738150896 100000.22533746569 299.99983452064356 300.0001930600731
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 0.0 6.889871050992323e-13 pMean 100000.00000000001 99999.99980251807 J- change -1.2079429319373011e-13
+  peak Pa 0.24240348978491966 frames in window 4
+finalOpen/static steps 560 dt 4.778561e-06 4.780761e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  reference ../characteristic/static
+  identical SHA256 16 files and every dt/time
+  frames 15 final 0.002676856366727 rho,p,T min/max 1.1578351719288813 1.1586237108584019 99904.73715849067 100000.00123874881 299.9183244200517 300.0000122535327
+  inlet p0,T0,direction and exit defect 1.3096723705530167e-10 5.684341886080802e-14 0.0 1.4551915228366852e-11 pMean 100000.00000000001 100000.0 J- change 0.0
+  peak Pa 96.05549185878772 frames in window 4
+finalOpen/subsonicCascade steps 3 dt 5e-08 5e-08 first stage times 0.0 2.5e-08 2.5e-08 5e-08
+  reference ../characteristic/subsonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 1.5e-07 rho,p,T min/max 1.1733724623771546 1.218715141823745 96945.69030401619 103028.57907314284 287.1813769244353 294.9907400892077
+  inlet p0,T0,direction and exit defect 5.820766091346741e-11 5.684341886080802e-14 2.220446049250313e-16 2.1316282072803006e-13 pMean 99999.99999999983 99999.99999999983 J- change 2.1316282072803006e-13
+finalOpen/transonicCascade steps 3 dt 1.254408e-07 1.256371e-07 first stage times 0.0 6.281856449546807e-08 6.281856449546807e-08 1.2563712899093613e-07
+  reference ../characteristic/transonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 3.766203153254e-07 rho,p,T min/max 1.14311693527969 1.2831935574184294 93931.114289241 111071.91507263275 285.5145914943045 300.9382153836734
+  inlet p0,T0,direction and exit defect 1.1641532182693481e-10 1.1368683772161603e-13 2.220446049250313e-16 1.4551915228366852e-11 pMean 100000.00000000001 100000.00000000001 J- change 0.0
+finalOpen/ductReverse max Q differences in aligned frame 7.105427357601002e-15 3.0269120543380268e-12 1.513789094076401e-13 1.208477762304483e-13 1.2223608791828156e-09 p 5.093170329928398e-10
+finalOpen/ductY max Q differences in aligned frame 1.021405182655144e-14 2.7924329515371937e-12 1.2401191185062999e-13 1.2141676553056868e-13 1.57160684466362e-09 p 6.548361852765083e-10
+finalOpen/ductZ max Q differences in aligned frame 6.661338147750939e-15 2.7711166694643907e-12 1.2012613126444194e-13 1.1390888232654106e-13 1.0477378964424133e-09 p 4.511093720793724e-10
+finalWalls sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+finalWalls/sheet steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.2249999999742787 1.2250000000359071 101324.99999746268 101325.00000393711 288.1528852590165 288.15288526418897
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=1380 minDonors=1680 maxGain=358.834 maxConstraint=5.86197e-16 maxReproduction=1.55902e-13 single=1380 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0
+finalWalls/sheetCentral rejected boundary requires active CENTRAL6 viscous diffusion
+finalWalls/sheetClosed rejected topology does not match
+finalWalls/sheetOrder rejected explicit integer order in 1..5
+finalWalls/sheetThin rejected Visible donor matrix: numerical rank
+finalWalls/sheetVariable rejected constant transport
+finalWalls/sphere steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.2249997986292014 1.225000201335088 101324.97833943041 101325.02230723356 288.1528710298536 288.1529013403613
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=2294 minDonors=1257 maxGain=135.878 maxConstraint=3.19852e-15 maxReproduction=1.72414e-14 single=2294 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.00315899
+finalWalls/sphereDuct steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.1642737145933262 1.1647475805340513 100245.82234632087 100307.57409936454 299.95329631372533 300.0159603667472
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=2294 minDonors=1484 maxGain=127.816 maxConstraint=2.21193e-15 maxReproduction=8.96453e-15 single=2294 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.00315899
+  inlet p0,T0,direction and exit defect 7.275957614183426e-11 5.684341886080802e-14 0.0 1.0145495554780837e-12 pMean 100299.99999999999 100245.82863203809 J- change 0.26909090247258405
+finalWalls/sphereFine steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.2249997986294048 1.2250001854373385 101324.97833939771 101325.0206532102 288.15287102971274 288.15290037614835
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=2292 minDonors=1257 maxGain=129.083 maxConstraint=2.40882e-15 maxReproduction=1.78371e-14 single=2292 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=3.00038e-05
+finalWalls/sphereOccluded rejected immersed wall obstructs characteristic support
+finalWalls/sphereSparse rejected needs 28 independent samples
+Selected rejection messages (no positive steps)
+finalOpen/badConflict/run.log
+[SF] Fatal: fields/boundaries.yaml p.Left already supplies the coupled state including U
+finalOpen/badDirection/run.log
+[SF] Fatal: Left: total inlet direction must point inward
+finalOpen/badEdge/run.log
+[SF] Fatal: Left: incompatible characteristic/symmetry edge
+finalOpen/badExit/run.log
+[SF] Fatal workflow compatibility: Right: reference outlet must be subsonic and outward
+finalOpen/badLaw/run.log
+[SF] Fatal: fields/boundaries.yaml p.Right: unknown parameter meanPressure
+finalOpen/badMethod/run.log
+[SF] Fatal workflow compatibility: Left: characteristics require serial perfectGas+hConst and Linear or ILW
+finalOpen/badNormal/run.log
+[SF] Fatal: Left: insufficient real interior nodes for characteristic ILW
+finalOpen/badPair/run.log
+[SF] Fatal: fields/boundaries.yaml p.Right requires meanPressure and relaxationTime together
+finalOpen/badSource/run.log
+[SF] Fatal workflow compatibility: Left: characteristic ILW needs convection and no unbound source terms
+finalOpen/badTangent/run.log
+[SF] Fatal: Insufficient independent tangential nodes for characteristic ILW
+finalOpen/badTime/run.log
+[SF] Fatal workflow compatibility: Right: nonReflectingOutlet requires finite positive meanPressure and relaxationTime
+finalWalls/sphereOccluded/run.log
+[SF] Fatal: Left: immersed wall obstructs characteristic support
+finalWalls/sphereSparse/run.log
+[SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+finalWalls/sheetClosed/run.log
+[SF] Fatal: 3D STL topology does not match sheet/closed selection
+finalWalls/sheetOrder/run.log
+[SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+finalWalls/sheetThin/run.log
+[SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+finalWalls/sheetCentral/run.log
+[SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+finalWalls/sheetVariable/run.log
+[SF] Fatal workflow compatibility: ViscousCompatibility requires a serial single-patch PerfectGas hConst flow with constant transport, no turbulence closure and no active sources.
+Before cache fix, python3 -B orient.py channel reflect
+Q 0 [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+Q 1 [2.22044605e-16 1.42108547e-14 2.44249065e-15 1.22124533e-15
+ 9.91702827e+01] (0, 6, 4, 4)
+Q physical [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+Q 2 [2.22044605e-16 1.42108547e-14 2.44249065e-15 1.22124533e-15
+ 9.91702827e+01] (0, 6, 4, 4)
+Q physical [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+F0 [3.29597460e-17 6.03961325e-14 4.16333634e-17 1.00089208e-14
+ 8.18545232e-12] (7, 6, 9, 4)
+F1 [5.49690501e-17 7.88917542e-14 1.13686838e-13 7.33495843e-14
+ 1.68114411e-11] (10, 7, 9, 4)
+F2 [3.47373736e-06 1.37628006e-04 2.70956529e-06 1.45441763e-03
+ 1.38130195e+00] (0, 9, 2, 4)
+R [8.08178617e-01 3.20172566e+01 6.89853962e-01 3.31834897e+02
+ 3.65382533e+05] (0, 9, 1, 4)
+Q 10 [4.56692970e-05 4.52585431e-03 2.56621616e-03 1.72460455e-02
+ 1.80464171e+01] (3, 0, 0, 4)
+Q physical [1.20127556e-06 8.62746364e-04 1.02539796e-06 4.93238927e-04
+ 5.43190963e-01] (0, 9, 2, 4)
+F0 [2.44611120e-07 1.07832438e-04 2.53258936e-05 5.33701066e-05
+ 6.10486927e-02] (1, 9, 0, 4)
+F1 [2.77507645e-08 1.42674927e-05 7.28195119e-05 1.07005048e-05
+ 1.09627041e-02] (1, 11, 23, 4)
+F2 [1.23981879e-07 6.36525025e-05 1.43060149e-07 5.65344600e-05
+ 3.73694851e-02] (1, 6, 23, 4)
+R [6.07597813e-02 1.47207897e+01 1.05872064e+01 1.63754454e+01
+ 1.31141182e+04] (0, 10, 0, 4)
+Q 18 [2.37366809e-06 8.51491271e-04 5.53421578e-04 5.93173947e-04
+ 6.42814716e-01] (2, 4, 0, 4)
+Q physical [9.03132538e-08 5.60716309e-05 1.57368087e-05 2.43404391e-05
+ 1.94928070e-02] (1, 10, 1, 4)
+F0 [6.66744846e-09 2.78294209e-06 2.02846108e-06 2.33147479e-06
+ 2.34113087e-03] (1, 7, 0, 4)
+F1 [3.94425235e-09 5.38387396e-07 2.58626925e-06 6.80693174e-07
+ 1.10310418e-03] (1, 11, 23, 4)
+F2 [4.95961035e-09 2.56678136e-06 5.81879842e-07 2.48872492e-06
+ 1.43247839e-03] (1, 1, 1, 4)
+R [2.36031578e-03 4.10068460e-01 5.44502926e-01 6.43144271e-01
+ 8.11753425e+02] (0, 1, 0, 4)
+Q 26 [3.91384150e-07 6.03363250e-05 4.70740286e-05 6.41851263e-05
+ 1.19137840e-01] (2, 5, 0, 4)
+Q physical [7.01674008e-09 1.11468660e-05 1.61869677e-06 2.07835023e-06
+ 2.41317830e-03] (1, 1, 1, 4)
+F0 [4.32381064e-09 1.04406809e-06 6.67896748e-07 3.13931568e-07
+ 1.19065616e-03] (1, 2, 0, 4)
+F1 [4.63385268e-10 3.29538659e-07 3.00663679e-07 6.64218776e-08
+ 1.26575522e-04] (1, 11, 21, 4)
+F2 [5.10002481e-10 8.06957949e-07 1.10971942e-07 2.52913829e-07
+ 1.32347125e-04] (0, 11, 1, 4)
+R [9.36266880e-04 2.27249158e-01 2.12030106e-01 1.37524375e-01
+ 2.54661807e+02] (0, 2, 0, 4)
+After cache fix, python3 -B orient.py finalOpen finalOpen
+Q 0 [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+Q 1 [2.22044605e-16 1.42108547e-14 2.44249065e-15 1.22124533e-15
+ 5.82076609e-11] (3, 6, 30, 4)
+Q physical [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+Q 2 [2.22044605e-16 1.42108547e-14 2.44249065e-15 1.22124533e-15
+ 5.82076609e-11] (3, 6, 30, 4)
+Q physical [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+F0 [3.29597460e-17 6.03961325e-14 4.16333634e-17 1.00089208e-14
+ 8.18545232e-12] (7, 6, 9, 4)
+F1 [5.49690501e-17 7.88917542e-14 1.13686838e-13 7.33495843e-14
+ 1.68114411e-11] (10, 7, 9, 4)
+F2 [2.27376466e-17 5.82084429e-15 2.27453757e-17 1.03028697e-13
+ 7.94748989e-12] (7, 6, 20, 4)
+R [1.24440527e-11 2.50474841e-09 3.33966454e-09 3.23416316e-09
+ 2.95415521e-06] (3, 8, 1, 4)
+Q 10 [8.43769499e-15 9.66338121e-13 7.38564765e-12 6.32346953e-12
+ 2.32830644e-09] (1, 10, 0, 4)
+Q physical [2.22044605e-15 7.03437308e-13 2.45636844e-14 1.41553436e-14
+ 4.65661287e-10] (8, 2, 24, 4)
+F0 [1.38777878e-16 6.39488462e-14 7.97140132e-14 4.33333924e-14
+ 4.27462510e-11] (10, 7, 0, 4)
+F1 [7.27579067e-17 7.91467586e-14 1.13686838e-13 7.33525551e-14
+ 1.67830194e-11] (7, 5, 7, 4)
+F2 [6.80472389e-17 3.46810254e-14 7.06032455e-16 1.03028697e-13
+ 1.39099843e-11] (2, 6, 24, 4)
+R [3.41415785e-11 9.16014642e-09 1.87046680e-08 1.26148905e-08
+ 1.11879781e-05] (8, 7, 0, 4)
+Q 18 [3.04201109e-14 2.41584530e-12 7.65187913e-12 5.79350456e-12
+ 3.25962901e-09] (9, 2, 30, 4)
+Q physical [5.55111512e-15 1.63424829e-12 4.57966998e-14 2.47484325e-14
+ 1.01863407e-09] (4, 3, 24, 4)
+F0 [3.69496100e-16 9.23705556e-14 7.07975345e-14 4.09811074e-14
+ 1.06410880e-10] (0, 10, 0, 4)
+F1 [1.09992310e-16 7.94364574e-14 1.35003120e-13 7.33525410e-14
+ 1.67261760e-11] (9, 4, 3, 4)
+F2 [8.29143611e-17 6.57284557e-14 1.40425865e-15 1.03028697e-13
+ 1.77493575e-11] (4, 3, 24, 4)
+R [6.09077233e-11 1.90120772e-08 1.69602572e-08 1.21299308e-08
+ 1.96397305e-05] (0, 10, 0, 4)
+Q 26 [2.84217094e-14 2.93454150e-12 9.95759031e-12 7.60469465e-12
+ 4.97675501e-09] (13, 10, 0, 4)
+Q physical [4.21884749e-15 1.63424829e-12 6.61692923e-14 5.24580379e-14
+ 7.85803422e-10] (2, 2, 24, 4)
+F0 [3.46944695e-16 9.94759830e-14 9.09411435e-14 5.35960165e-14
+ 1.07775122e-10] (0, 1, 0, 4)
+F1 [9.07206168e-17 7.91797183e-14 1.49213975e-13 7.33554925e-14
+ 1.92130756e-11] (9, 11, 7, 4)
+F2 [9.11678502e-17 7.12954001e-14 3.91180144e-15 1.10134124e-13
+ 1.99307237e-11] (5, 1, 24, 4)
+R [7.28839211e-11 1.96450856e-08 1.83063094e-08 1.24200596e-08
+ 2.11577863e-05] (6, 3, 0, 4)

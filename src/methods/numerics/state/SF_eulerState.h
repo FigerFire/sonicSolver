@@ -31,6 +31,13 @@ enum LocalVar {
     LP   = 4
 };
 
+/// @brief Euler 壁面法向动量的压力导数，曲率取当前外法向的约定。
+inline double slipWallPressureNormal(double rho, double relativeU1, double relativeU2,
+        double k11, double k12, double k22) {
+    return -rho*(k11*relativeU1*relativeU1
+        +2.0*k12*relativeU1*relativeU2+k22*relativeU2*relativeU2);
+}
+
 /// @brief 从守恒变量计算全局原始变量。
 /// @param q 守恒变量 `[rho,rho*u,rho*v,rho*w,E]`。
 /// @param gamma 比热比。

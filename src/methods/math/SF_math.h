@@ -16,6 +16,8 @@
 /// - SF_tensor.h   : 三维张量、对称张量和缩并运算
 /// - SF_taylor.h   : Taylor展开与外推
 /// - SF_derivative.h: 非均匀有限差分权重与导数计算
+/// - SF_oneSidedTaylor.h: 单侧向量采样的非线性 Taylor 外推
+/// - SF_repeatedProjection.h: 共用标量采样矩阵的分量耦合投影
 /// - SF_polynomial.h: 局部多项式基与最小二乘投影矩阵
 /// - SF_linearSystem.h: 小型稠密线性方程组求解
 /// - SF_localFrame.h: 局部坐标系与坐标投影
@@ -36,6 +38,8 @@
 #include "SF_vector.h"
 #include "SF_tensor.h"
 #include "SF_taylor.h"
+#include "discrete/SF_oneSidedTaylor.h"
+#include "discrete/SF_repeatedProjection.h"
 #include "SF_derivative.h"
 #include "methods/math/discrete/SF_polynomial.h"
 #include "SF_linearSystem.h"

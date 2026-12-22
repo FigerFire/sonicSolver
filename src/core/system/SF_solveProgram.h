@@ -3,6 +3,9 @@
 /// @file SF_solveProgram.h
 /// @brief HOW — ordered equation occurrences and generic scope IR; frozen plan lowering.
 ///        执行顺序只来自 CompiledSolvePlan 的 root。
+///
+/// @par 接口约定
+/// 执行节点引用方程、目标和作用域。实例操作的标识供 lowering 和绑定定位调用，同名字段不代表同一次发布。
 
 #include "core/system/SF_equationIR.h"
 #include "core/interfaces/SF_solveStrategy.h"
@@ -18,6 +21,7 @@
 #include <optional>
 
 namespace SF::FDM { struct NumericalRecipeSet; }
+namespace SF::SolverAlgorithm { struct BoundEquation; struct EquationBindingInput; }
 
 namespace SF::System {
 
@@ -121,6 +125,7 @@ struct ExecutionScope {
     ExecutionFrequency frequency=ExecutionFrequency::Inherit;
     /// @brief 算法预制向组合层导出的数学接入位置；不参与运行时分派。
     std::vector<std::string> slots;
+    std::int16_t priority=0; // Default placement only, independent of backbone order.
     std::string condition; // res(id) 或无歧义的 res(target)，仅声明输入。
 };
 
@@ -283,10 +288,13 @@ using SpatialLowering = void (*)(const ExecutableEquationSystem&,CompiledEquatio
     const FDM::NumericalRecipeSet&,const TermProviderCatalog&,
     const std::vector<FormulaOperatorBinding>&,CompiledNumericalSystem&);
 
+/// @brief 已选方法的运行接线入口。只有执行启动提供实际资源。
+using RuntimeBinding = SolverAlgorithm::BoundEquation (*)(const SolverAlgorithm::EquationBindingInput&);
+
 struct CompiledEquationCall {
     EquationCall source;
-    /// @brief 迁移期间仅用于隔离仍由旧接口编译的调用，不是运行能力或方法选择。
-    bool legacyProvider=false;
+    /// Whole-model updates publish their own arrays, including fused outputs.
+    bool modelPublishesFields=false;
     CompiledTarget target;
     /// @brief 输入准备按所属物理步/最近迭代/直接非根组解释，不得包含 clock 或树节点。
     std::vector<BoundOperation> stepInputs,iterationInputs,iterationOutputs,groupInputs;
@@ -297,6 +305,8 @@ struct CompiledEquationCall {
     std::optional<CompiledFaceFlux> faceFlux;
     bool spatialTerms = false;
     SpatialLowering lowerSpatial=nullptr;
+    /// @brief 独立调用接线。共享操作宿主继续按计划操作提供端口。
+    RuntimeBinding bindRuntime=nullptr;
     bool primitiveSourceRequired = false;
     std::string residualWorkspace;
     int requiredHaloWidth=0;
@@ -324,7 +334,6 @@ struct CompiledEquationCall {
     std::string stageWorkspace;
     bool publishesStageToPhysicalTarget=false;
     std::vector<CompiledMathRef> calls;
-    std::vector<std::string> reads;
     std::vector<std::string> writes;
     std::vector<std::string> sourceMathInputs;
     std::vector<std::string> requirements;
@@ -359,7 +368,7 @@ struct CompiledEquationCall {
     std::vector<CapabilityRequirement> capabilityRequirements;
     /// @brief 所选实现要求的具体运行端口；资源 owner 在 application 绑定，HOW 不分配。
     std::vector<ResourceViewRequirement> physicalResources;
-    /// @brief 所选方法的不可变计算数据；过程编译与执行器不解释它。
+    /// @brief 所选方法的不可变计算数据，供对应空间编译、绑定、能力校验与说明使用。
     std::any providerContract;
     std::vector<ResidualKind> residualCapabilities;
     std::string residualTarget;
@@ -375,7 +384,7 @@ struct CompiledExecutionProgram {
     ExecutionScope root;
     std::vector<CompiledEquationCall> steps;
 
-    /// The selected TemporalMethod, rather than SolvePlanner, owns this
+    /// The selected recipe supplies this
     /// numerical stage topology for a transient equation body.
     SolvePlanNode temporalRoot;
     bool hasTemporalRoot = false;

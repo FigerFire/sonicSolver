@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将配置文本解析为标量、向量、列表及边界条件枚举。
+
 #include "private/SF_valueParser.h"
 #include <algorithm>
 #include <cctype>
@@ -147,11 +150,11 @@ BCType valueBCTypeValue(const std::string& text, BCType fallback,
                       bool velocityBoundary) {
     const std::string type = valueLower(valueUnquote(text));
     if (type.empty()) return fallback;
-    if (type == "noslip" || type == "slip") {
+    if (type == "noslip" || type == "noslipwall" || type == "slip" || type == "slipwall") {
         if (!velocityBoundary)
             throw std::runtime_error("Boundary law '"+type
                 +"' is only valid for velocity patches; scalar, thermal and initial conditions are independent.");
-        return type == "noslip" ? FIXED_VALUE : SYMMETRY;
+        return type == "noslip" || type == "noslipwall" ? FIXED_VALUE : SLIP_WALL;
     }
     if (type == "fixedvalue" || type == "fixed_value") {
         return FIXED_VALUE;
@@ -172,7 +175,8 @@ ThermalBCType valueThermalBCTypeValue(const std::string& text,
                                   return c == '_' || c == '-' || std::isspace(c);
                               }),
                type.end());
-    if (type == "noslip" || type == "slip")
+    if (type.empty()) return fallback;
+    if (type == "noslip" || type == "noslipwall" || type == "slip" || type == "slipwall")
         throw std::runtime_error("slip/noSlip are velocity laws; choose the thermal boundary independently.");
     if (type == "fixedvalue" || type == "fixedtemperature") {
         return ThermalBCType::FixedTemperature;
@@ -186,7 +190,7 @@ ThermalBCType valueThermalBCTypeValue(const std::string& text,
         return ThermalBCType::HeatFlux;
     }
     if (type == "empty") return ThermalBCType::Empty;
-    return fallback;
+    throw std::runtime_error("Unknown thermal boundary law: "+type);
 }
 
 bool valueWallHeatSourceType(const std::string& text) {

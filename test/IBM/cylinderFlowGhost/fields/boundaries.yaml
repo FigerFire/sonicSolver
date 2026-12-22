@@ -3,7 +3,7 @@ SonicFile:
   object: fields
   type: boundaries
 U:
-  Left: fixedValue: [2.36643, 0, 0]
+  Left: fixedValue: [68, 0, 0]
   Right: zeroGradient
   sideWalls: zeroGradient
   frontBack: empty
@@ -18,10 +18,13 @@ k:
   sideWalls: zeroGradient
   frontBack: empty
 p:
-  Left: fixedValue: 101325.0
-  Right: zeroGradient
+  Left: zeroGradient
+  Right: {type: fixedValue, value: 101325.0}
   sideWalls: zeroGradient
   frontBack: empty
+T:
+  # Open boundaries derive T from the pressure and density conditions.
+  sideWalls: adiabatic
 rho:
   Left: fixedValue: 1.225
   Right: zeroGradient

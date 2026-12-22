@@ -2,6 +2,9 @@
 
 /// @file SF_reduction.h
 /// @brief Reduction、Barrier 和 Broadcast 全局通信能力。
+///
+/// @par 接口约定
+/// 归约、广播和 owner 复制是不同操作。跨 rank 调用必须就实体布局、根或归约种类达成一致；串行实现保留同一接口。
 
 #include "backend/SF_communicationBackend.h"
 

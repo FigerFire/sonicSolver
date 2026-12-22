@@ -1,0 +1,40 @@
+SonicFile:
+  object: fields
+  type: boundaries
+U:
+  left: zeroGradient
+  right: zeroGradient
+  bottom: fixedValue: [0, 0, 0]
+  top: fixedValue: [0, 0, 0]
+  front: empty
+  back: empty
+p:
+  left: fixedValue: 101325.05
+  right: fixedValue: 101324.95
+  bottom: zeroGradient
+  top: zeroGradient
+  front: empty
+  back: empty
+rho:
+  left: fixedValue: 1.0
+  right: fixedValue: 1.0
+  bottom: zeroGradient
+  top: zeroGradient
+  front: empty
+  back: empty
+
+k:
+  left: fixedValue: 0.001
+  right: fixedValue: 0.001
+  bottom: fixedValue: 0.001
+  top: fixedValue: 0.001
+  front: empty
+  back: empty
+
+omega:
+  left: fixedValue: 1
+  right: fixedValue: 1
+  bottom: fixedValue: 1
+  top: fixedValue: 1
+  front: empty
+  back: empty

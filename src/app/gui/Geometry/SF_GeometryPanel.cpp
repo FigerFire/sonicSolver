@@ -1,5 +1,5 @@
 /// @file SF_GeometryPanel.cpp
-/// @brief GUI 几何编辑与参数面板实现。
+/// @brief 提供顶点、网格划分和几何编辑使用的 Qt 输入控件。
 
 #include "SF_GeometryPanel.h"
 #include <QEvent>

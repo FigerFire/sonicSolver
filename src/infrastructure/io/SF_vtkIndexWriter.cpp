@@ -1,5 +1,5 @@
 /// @file SF_vtkIndexWriter.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 写出引用时序结果或分块数据文件的 VTK 索引。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/

@@ -7,7 +7,7 @@
 #include "SF_thermodynamicClosure.h"
 
 /// @file SF_boundaryClosure.h
-/// @brief ILW 物理边界高阶闭合工具。
+/// @brief ILW 物理边界相容关系、常系数扩散奇偶延拓及 Taylor 外推。
 ///
 /// 该文件只服务普通物理边界 ghost 层。IBM 曲面 ghost-cell 闭合由
 /// `src/models/ibm/method/ghost/SF_ilwClosure.*` 中的局部几何预处理和 Taylor 构造负责。
@@ -16,9 +16,13 @@
 /// 2D 时收集 N×N 模板，3D 时收集 N×N×N 模板（N = ILW 阶数），
 /// 对张量积多项式做最小二乘拟合，再以 WENO 型非线性权重
 /// 合成法向 Taylor 系数。样本不足或拟合失败时 fail-fast。
+///
+/// @par 接口约定
+/// 从已准备的内侧模板构造法向 Taylor 系数，施加所选边界法则后经 setter 写回。请求精度、导数阶数和 ghost 层号分别表示不同概念。
 
 #include "SF_ILW.h"
 #include "core/mesh/SF_dimension.h"
+#include "core/mesh/SF_meshBoundaryGeometry.h"
 #include "methods/math/discrete/SF_polynomial.h"
 
 #include <algorithm>
@@ -37,9 +41,6 @@ namespace BoundaryClosure {
 
 /// @brief 支持的最高 ILW 精度阶。
 constexpr int kMaxAccuracyOrder = 9;
-
-/// @brief 支持的最高 Taylor 法向导数阶。
-constexpr int kMaxTaylorOrder = 8;
 
 /// @brief 物理边界法向信息。
 struct BoundaryNormal {
@@ -92,6 +93,7 @@ int requireAccuracyOrder(int accuracyOrder);
 int taylorOrder(int accuracyOrder);
 
 /// @brief 判断边界点或 ghost 点所在的活跃法向。
+/// @param[in] axis 计算坐标轴编号，用于选择当前 patch 的法向。
 /// @param field 结构网格场。
 /// @param i i 索引。
 /// @param j j 索引。
@@ -102,8 +104,9 @@ BoundaryNormal boundaryNormal(const Field& field, int i, int j, int k,
 
 /// @brief Mapped tangential halo is part of the same physical ILW stencil.
 inline bool readableStencilPoint(const Field& field,int i,int j,int k) {
-    if(i<0 || i>=field.MX() || j<0 || j>=field.MY() || k<0 || k>=field.MZ())return false;
-    return Boundary::isPhysicalCell(field,i,j,k) || field.isCommunicationHalo(i,j,k);
+    if(!StructuredMesh::BoundaryGeometry::isMappedPoint(field,i,j,k))return false;
+    const int flag=field.CellFlag(i,j,k);
+    return flag!=IBM_GHOST_CELL && flag!=SOLID_CELL;
 }
 
 /// @brief 取法向局部网格间距。
@@ -141,6 +144,7 @@ double ghostDistance(int layer, double h);
 /// 样本按内点优先（s 越小越靠内）排序，每个样本包含 `(value, s, a, b)`。
 /// `useT2 == true` 时使用 `(s,a,b)` 三变量拟合；否则只用 `(s,a)` 平面。
 ///
+/// @param[out] availableOrder 拟合得到的法向 Taylor 阶数。
 /// @param samples 样本值及局部 `(s,a,b)` 坐标。
 /// @param accuracyOrder ILW 精度阶，3/5/7/9。
 /// @param useT2 是否启用第二切向坐标。
@@ -150,7 +154,7 @@ bool extrapolateMultiDim(
     const std::vector<std::pair<double, Math::Polynomial::TensorPoint>>& samples,
     int accuracyOrder,
     bool useT2,
-    std::array<double, kMaxAccuracyOrder>& coefficients);
+    std::array<double, kMaxAccuracyOrder>& coefficients, int& availableOrder,double alpha=0.);
 
 /// @brief 计算 Taylor 系数在 ghost 点的值。
 /// @param coefficients `U^(m)(0)/m!` 系数。
@@ -288,7 +292,9 @@ int collectMultiDimSamples(
         }
         if (upper-lower+1 < N)
             fatalClosure("BoundaryClosure",i,j,k,
-                         "insufficient current tangential samples for selected ILW order.");
+                         "insufficient fluid tangential samples: requested accuracy="
+                         + std::to_string(N) + ", available contiguous samples="
+                         + std::to_string(std::max(0, upper-lower+1)) + "; no Taylor table built.");
         return std::max(lower,std::min(origin-half,upper-N+1))-origin;
     };
     const int startA = tangentStart(t1);
@@ -305,7 +311,7 @@ int collectMultiDimSamples(
         else if (normal.axis == 1) sj -= normal.sign * ns;
         else sk -= normal.sign * ns;
 
-        if (!Boundary::isPhysicalCell(field, si, sj, sk)) continue;
+        if (!StructuredMesh::BoundaryGeometry::isPhysicalPoint(field, si, sj, sk)) continue;
 
         const double s = -ns * h;  ///< 负值表示域内。
 
@@ -353,6 +359,7 @@ int collectMultiDimSamples(
 /// 用张量积多项式最小二乘拟合和多维 WENO 型非线性权重
 /// 合成法向 Taylor 系数。样本不足或拟合失败时直接报错，不做隐式降维兜底。
 ///
+/// @param[in] accuracyOrder 所请求的 ILW 精度阶。
 /// @param field 结构网格场。
 /// @param i 实边界节点 i。
 /// @param j 实边界节点 j。
@@ -369,7 +376,7 @@ void buildMultiDimScalarTaylorCoefficients(
         int accuracyOrder,
         Getter&& getter,
         const char* bcName,
-        std::array<double, kMaxAccuracyOrder>& coefficients) {
+        std::array<double, kMaxAccuracyOrder>& coefficients,double alpha=0.) {
     const int accuracy = requireAccuracyOrder(accuracyOrder);
     const double h = normalSpacing(field, i, j, k, normal);
 
@@ -379,39 +386,68 @@ void buildMultiDimScalarTaylorCoefficients(
         std::forward<Getter>(getter), h, samples);
 
     const bool useT2 = activeTangentialAxes(normal).useT2;
-    const int minRequired = useT2
-        ? Math::Polynomial::tensorBasisSize(true, accuracy - 1)
-        : Math::Polynomial::tensorBasisSize(false, accuracy - 1);
-
-    if (collected < minRequired) {
+    int availableOrder = -1;
+    if (!extrapolateMultiDim(samples, accuracy, useT2, coefficients, availableOrder,alpha)) {
         fatalClosure(bcName, i, j, k,
-                     "insufficient multi-dimensional samples for ILW"
-                     + std::to_string(accuracy)
-                     + " boundary extrapolation: collected "
-                     + std::to_string(collected)
-                     + ", required at least "
-                     + std::to_string(minRequired)
-                     + ". Reduce [numerics].ILW explicitly or enlarge the "
-                       "valid multi-dimensional stencil.");
+            "insufficient support, rank or finite extrapolation weights: requested accuracy="
+            + std::to_string(accuracy) + ", requested Taylor order="
+            + std::to_string(taylorOrder(accuracy)) + ", available Taylor order="
+            + std::to_string(availableOrder) + ", interior samples=" + std::to_string(collected));
     }
 
-    if (!extrapolateMultiDim(samples, accuracy, useT2, coefficients)) {
-        fatalClosure(bcName, i, j, k,
-                     "multi-dimensional ILW WENO-type extrapolation "
-                     "failed for ILW" + std::to_string(accuracy)
-                     + ". No implicit dimension fallback is applied.");
-    }
 }
 
 /// @brief 普通物理边界的 Taylor 约束；对称面的奇偶性不同于单个 Neumann 条件。
 enum class ScalarConstraint { Value, NormalGradient, Even, Odd };
 
+/// @brief 常系数无源扩散的直接延拓。每个物理面绑定一次，各条法向线复用同一组偏置。
+/// @details 面内定值随时间仿射变化，或外法向导数为常量。外点层数由实际空间模板决定。
+class DiffusionParity {
+public:
+    using Line=std::array<double,3>;
+    /// @param[in] layers 轴向读点半径，Central2 为 1，Central6 为 3。
+    /// @param[in] spacing 均匀法向网格间距 h，m。
+    /// @param[in] diffusivity 实际方程中的常扩散率 D，m²/s。
+    /// @param[in] law 只能为 Value 或 NormalGradient。
+    /// @param[in] derivative Value 的时间导数 [场量/s] 或沿外法向的空间导数 [场量/m]。
+    DiffusionParity(int layers,double spacing,double diffusivity,ScalarConstraint law,double derivative);
+    int layers() const { return layers_; }
+    /// @param[in] trace 当前阶段给定的壁值或已演化的 Neumann 端点。
+    /// @param[in] inward 沿内法向从近至远的物理节点值，只读前 layers() 项。
+    /// @return 前 layers() 项为与各节点等距的域外值。调用方负责发布，不改动端点。
+    Line evaluate(double trace,const Line& inward) const;
+private:
+    int layers_;
+    bool dirichlet_;
+    Line shift_{};
+};
+
+/// @brief 一维仿射 Dirichlet 或齐次 Neumann 的相容多项式。
+/// 采样与结果按距边界的网格层排序，外法向速度为正表示流出。
+std::vector<double> normalPolynomial(
+    int order, double spacing, double outwardVelocity, double diffusivity,
+    ScalarConstraint constraint, double value, double timeDerivative,
+    const std::vector<double>& inward, int ghostLayers);
+
+/// @brief 校验框架分量方向与真实平面法向一致，返回外法向符号。
+int requireCartesianWall(const Field& field,int i,int j,int k,int axis);
+
 /// @brief 从当前内点一次构造 Taylor，发布实边界和沿当前 patch 法向的 ghost。
+/// @param[in] accuracyOrder 所请求的 ILW 精度阶。
+/// @param[in] axis 计算坐标轴编号，用于选择当前 patch 的法向。
+/// @param[in] bcName 错误信息中的边界名称。
+/// @param[in] constraint 在壁面施加的值、法向梯度或奇偶约束。
+/// @param[in] field 提供边界节点几何与可读模板的场。
+/// @param[in] getter 从可读模板提取当前标量值的回调。
+/// @param[in] i 节点的 i 索引。
+/// @param[in] j 节点的 j 索引。
+/// @param[in] k 节点的 k 索引。
+/// @param[in] setter 接收重构标量并写回目标节点的回调。
 /// @param prescribed Value 为边界值；NormalGradient 为外法向导数。
 template <typename Getter, typename Setter>
 void writeScalarTaylor(const Field& field, int i,int j,int k, int axis,int accuracyOrder,
                        ScalarConstraint constraint,double prescribed,
-                       const Getter& getter,const Setter& setter,const char* bcName) {
+                       const Getter& getter,const Setter& setter,const char* bcName,double alpha=0.) {
     const auto normal = boundaryNormal(field,i,j,k,axis);
     if (normal.axis < 0 || normal.sign == 0)
         fatalClosure(bcName,i,j,k,"point is not on the selected active physical boundary.");
@@ -419,49 +455,50 @@ void writeScalarTaylor(const Field& field, int i,int j,int k, int axis,int accur
     nearestInteriorCell(field,i,j,k,ri,rj,rk);
     std::array<double,kMaxAccuracyOrder> coeff{};
     buildMultiDimScalarTaylorCoefficients(
-        field,ri,rj,rk,normal,accuracyOrder,getter,bcName,coeff);
+        field,ri,rj,rk,normal,accuracyOrder,getter,bcName,coeff,alpha);
+    const int order = taylorOrder(accuracyOrder);
     if (constraint == ScalarConstraint::Value) coeff[0] = prescribed;
     else if (constraint == ScalarConstraint::NormalGradient) coeff[1] = prescribed;
-    else for (int d=0;d<=taylorOrder(accuracyOrder);++d) {
+    else for (int d=0;d<=order;++d) {
         if ((constraint == ScalarConstraint::Even && d%2 == 1)
             || (constraint == ScalarConstraint::Odd && d%2 == 0)) coeff[d] = 0.;
     }
+    if (constraint == ScalarConstraint::Even) coeff[1]=prescribed;
     const double h = normalSpacing(field,ri,rj,rk,normal);
     int inside[3]={ri,rj,rk};inside[normal.axis]-=normal.sign;
+    if (!readableStencilPoint(field,inside[0],inside[1],inside[2]))
+        fatalClosure(bcName,i,j,k,"first interior point is not a readable fluid sample.");
     const double currentInside=getter(field,inside[0],inside[1],inside[2]);
     // The first interior Taylor relation and the boundary law determine the
     // missing value/first derivative. Higher derivatives retain WENO treatment.
     if (constraint == ScalarConstraint::NormalGradient || constraint == ScalarConstraint::Even) {
         coeff[0]=0.;
-        coeff[0]=currentInside-evaluateTaylor(coeff,taylorOrder(accuracyOrder),-h);
+        coeff[0]=currentInside-evaluateTaylor(coeff,order,-h);
     } else {
         coeff[1]=0.;
-        coeff[1]=(currentInside-evaluateTaylor(coeff,taylorOrder(accuracyOrder),-h))/(-h);
+        coeff[1]=(currentInside-evaluateTaylor(coeff,order,-h))/(-h);
     }
     auto writeGhost = [&](int gi,int gj,int gk,int,int,int) {
         const int layer=ghostLayer(gi,gj,gk,ri,rj,rk,normal);
         if (layer < 1 || layer > field.NG())
             fatalClosure(bcName,gi,gj,gk,"invalid ghost layer for selected physical boundary.");
-        setter(gi,gj,gk,evaluateTaylor(coeff,taylorOrder(accuracyOrder),ghostDistance(layer,h)));
+        const double ghost = evaluateTaylor(coeff,order,ghostDistance(layer,h));
+        if (!std::isfinite(ghost)) fatalClosure(bcName,gi,gj,gk,"non-finite Taylor value.");
+        setter(gi,gj,gk,ghost);
     };
     if (i!=ri || j!=rj || k!=rk) writeGhost(i,j,k,ri,rj,rk);
     else {
+        if (!std::isfinite(coeff[0])) fatalClosure(bcName,i,j,k,"non-finite boundary value.");
         setter(i,j,k,coeff[0]);
         forBoundaryGhostsAlongAxis(field,i,j,k,normal.axis,writeGhost);
     }
 }
 
 /// @brief 以 primitive velocity 重构边界，再按目标点密度写回 rhoU。
-inline double velocityDensity(const Field& field,int i,int j,int k) {
-    const double rho=field(i,j,k,RHO);
-    if (!std::isfinite(rho) || rho<=0.)
-        fatalClosure("velocity",i,j,k,"velocity reconstruction requires finite positive density.");
-    return rho;
-}
 struct VelocityComponentGetter {
     int component;
     double operator()(const Field& field,int i,int j,int k) const {
-        return field(i,j,k,RU+component)/velocityDensity(field,i,j,k);
+        return field(i,j,k,RU+component)/densityAt(field,i,j,k);
     }
 };
 

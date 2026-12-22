@@ -2,6 +2,9 @@
 
 /// @file SF_immersedConstraint.h
 /// @brief 浸没体约束校正与拉格朗日乘子诊断的求解器中立接口。
+///
+/// @par 接口约定
+/// 组装约束所需的数据和接受求解结果是两个操作。约束行、乘子或作用力的可用性取决于所绑定的约束实现。
 
 #include "core/field/SF_field.h"
 #include "core/model/SF_globalEntityId.h"

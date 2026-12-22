@@ -1,4 +1,5 @@
 #include "SF_builtinState.h"
+#include "core/system/SF_how.h"
 /// @file SF_presets.cpp
 /// @brief COMPOSE — built-in 物理方程 bundle 的四模块贡献。
 ///
@@ -6,14 +7,15 @@
 /// 仍来自独立显式请求，Equation pack 不选择 loop topology。
 
 #include "SF_presets.h"
-#include "SF_systemBuilder.h"
 #include "SF_equationContribution.h"
 #include "SF_singleFluidPreset.h"
+#include "SF_systemQuery.h"
 #include "SF_eulerianRelations.h"
 
 #include "SF_config.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <tuple>
@@ -21,16 +23,6 @@
 
 namespace SF::System {
 namespace Compose {
-ExecutionProgram explicitProgram(std::vector<ExecutionScope> calls) {
-    ExecutionProgram program;program.recipeScopes=true;
-    program.root.children=std::move(calls);
-    ExecutionScope commit;commit.kind=ExecutionKind::Commit;
-    commit.id="physicalStep.commit";commit.order=1000000;
-    commit.origin={OriginKind::BuiltinPreset,"builtin explicit"};
-    program.root.children.push_back(std::move(commit));
-    return program;
-}
-
 namespace {
 
 void addState(
@@ -61,15 +53,146 @@ void addState(
 
 } // namespace
 
-void addPressureConstraintFluid(
-        SystemCompositionBuilder& system,
-        const PressureConstraintSpec& spec,
-        const EquationCompositionConfig& composition) {
-    // The pressure predictor advances the same packed physical equations.
-    // Its native WHICH method explicitly fuses these inputs without duplicating WHAT.
-    Preset::installSingleFluid(system,SingleFluidPresetSpec{false},composition);
-    system.addConstraint({"C_INCOMPRESSIBILITY","pressure/continuity constraint",
-                          "pressureVelocityConsistency = 0","p",{},{"pSimple","correctU","correctFluxp"}});
+void addPlaneWalls(SystemCompositionBuilder& declarations,const FDM::SolverConfig& solver,const StateRegistry& state) {
+    const auto& bc=solver.boundaries;
+    if(bc.reconstruction.usesViscousCompatibility())
+        throw std::invalid_argument("Select ViscousCompatibility per exterior patch");
+    for (const auto& [name,method]:bc.patchReconstruction) {
+        if(!method.usesViscousCompatibility()) continue;
+        const auto error="ViscousCompatibility patch "+name+": ";
+        if(method.order<1 || method.order>5 || !(method.projectionCoefficient>=0.)
+           || !std::isfinite(method.projectionCoefficient))
+            throw std::invalid_argument(error+"requires order 1..5 and a finite nonnegative projection coefficient");
+        const auto named=[&patch=name](const auto& b){return b.name==patch;};
+        const auto u=std::find_if(bc.velocity.begin(),bc.velocity.end(),named);
+        const auto p=std::find_if(bc.pressure.begin(),bc.pressure.end(),named);
+        const bool opening=p!=bc.pressure.end();
+        if(opening) {
+            if(u==bc.velocity.end() || u->type!=ZERO_GRADIENT || p->type!=FIXED_VALUE || !std::isfinite(p->value))
+                throw std::invalid_argument(error+"pressure opening requires zeroGradient U and a finite fixedValue p");
+        } else if(u==bc.velocity.end() || u->type!=FIXED_VALUE || !std::isfinite(u->value.x) ||
+                  !std::isfinite(u->value.y) || !std::isfinite(u->value.z))
+            throw std::invalid_argument(error+"finite constant velocity or zeroGradient U with fixedValue p required");
+        if(std::any_of(bc.density.begin(),bc.density.end(),named)
+            || std::any_of(bc.characteristics.begin(),bc.characteristics.end(),named))
+            throw std::invalid_argument(error+"conflicting density or characteristic writer");
+        if(solver.turbulence.enabled && solver.turbulence.family!=FDM::TurbulenceFamily::DNS)
+            throw std::invalid_argument(error+"turbulent wall stress is not bound");
+        if(solver.ibm.enabled && solver.ibm.boundaryReconstruction.motion.moving())
+            throw std::invalid_argument(error+"requires fixed interior support");
+        if(solver.ibm.enabled && solver.ibm.method==FDM::IBMMethod::Ghost && bc.periodic)
+            throw std::invalid_argument(error+"no visibility test through a periodic seam with Ghost IBM");
+        BoundaryClosureContract closure;
+        closure.id="wall."+name;
+        closure.provider="boundary.viscousCompatibility";
+        closure.order={BoundaryStep::Physical};
+        auto& wall=closure.viscousWall.emplace();
+        wall.exteriorPatch=name;
+        if(opening) wall.prescribed=p->value;
+        else wall.prescribed=ViscousWallLaw::Velocity{u->value.x,u->value.y,u->value.z};
+        wall.method.order=method.order;
+        wall.method.coefficient=method.projectionCoefficient;
+        const auto t=std::find_if(bc.thermal.begin(),bc.thermal.end(),named);
+        if(state.isSolution("rhoU") && state.isSolution("rhoE")) {
+            if(opening) throw std::invalid_argument(error+"zeroGradient U with fixedValue p needs a constant-density continuity constraint");
+            const auto* material=solver.thermophysical.get();
+            if(!material || material->selection.equationOfState!="perfectGas" || material->selection.thermo!="hConst"
+               || material->selection.transport!="const" || !(material->dynamicViscosity>0.)
+               || !std::isfinite(material->dynamicViscosity) || !(material->conductivity()>0.)
+               || !std::isfinite(material->conductivity()))
+                throw std::invalid_argument(error+"requires perfectGas, hConst and constant positive viscosity and conductivity");
+            if(t==bc.thermal.end() || t->type==ThermalBCType::Empty)
+                throw std::invalid_argument(error+"supply an explicit T boundary condition");
+            auto& law=wall.method.thermal.emplace();
+            if(t->type==ThermalBCType::FixedTemperature) {
+                if(!(t->value>0.) || !std::isfinite(t->value)) throw std::invalid_argument(error+"invalid wall temperature");
+                law={FDM::WallTemperature::Law::FixedValue,t->value};
+            } else if(t->type==ThermalBCType::HeatFlux) {
+                // q is positive into the fluid, local Y points inward and q = -k dT/dY.
+                law={FDM::WallTemperature::Law::FixedGradient,-t->value/material->conductivity()};
+                if(!std::isfinite(law.value)) throw std::invalid_argument(error+"nonfinite thermal gradient");
+            }
+            wall.mu=material->dynamicViscosity;
+            closure.packedState=PackedBoundaryState{"conservative",5,true,FDM::ViscousScheme::Central6};
+            closure.reads={"conservative(stage)","geometry","mu","conductivity"};
+            closure.writes={name+".Q",name+".ghost"};
+        } else {
+            if(!state.isSolution("U") || !state.isSolution("p") || t!=bc.thermal.end())
+                throw std::invalid_argument(error+"requires a five-component balance with T or an independent U,p response without T");
+            // 实际预测器可能显式给出黏性常量，编译后由该项确定 μ，无需额外的热物性端口。
+            closure.reads={"U(Physical/Working)","p(Current)","geometry"};
+            if(opening) closure.writes={name+".U",name+".p(exterior layer 1)"};
+            else closure.writes={name+".p"};
+        }
+        SystemContribution contribution;
+        contribution.addBoundaryClosure(std::move(closure));
+        declarations.applyContribution(std::move(contribution));
+    }
+}
+
+void addFluidDeclarations(SystemCompositionBuilder& declarations, const EquationCompositionConfig& what,
+        const FDM::SolverConfig& solver, bool defaultHow, StateRegistry& state) {
+    const BuiltinStateCatalog catalog;
+    const auto thermo = solver.thermophysical ? solver.thermophysical->selection : ThermoDynamicsSelection{};
+    const bool continuity=usesEquation(what,"Continuity");
+    const bool momentum=usesEquation(what,"Momentum");
+    const bool energy=usesEquation(what,"Energy");
+    const bool pressureConstraint=usesEquation(what,"PressureConstraint");
+    if (!continuity && !momentum && !energy && !pressureConstraint) return;
+
+    for (const auto& id:what.solutionVariables)
+        if (catalog.contains(id)) {
+            declarations.addState(catalog.solution(id));
+            state.selectSolution(id);
+        }
+
+    if (momentum && state.isSolution("U") && state.isSolution("rhoU"))
+        throw std::runtime_error("Momentum: default requires an unambiguous target. Declare the U and rhoU balances explicitly.");
+    const bool diffusion=solver.numerics.viscousEnabled || solver.turbulence.enabled;
+    if (state.isSolution("U") && (momentum || continuity || pressureConstraint)) {
+        if (thermo.equationOfState!="rhoConst")
+            throw std::runtime_error("The built-in velocity balance and continuity require a rhoConst thermodynamic relation.");
+        if (energy)
+            throw std::runtime_error("The built-in Energy balance transports rhoE. Declare a compatible energy relation and method for the U formulation.");
+        if (state.isSolution("rho"))
+            throw std::runtime_error("The rhoConst built-in velocity balance requires read-only density.");
+        auto density=catalog.at("rho");
+        density.name="constant density closure";
+        density.storageBinding=StorageBinding::SpecializedExecutor;
+        density.storageKey="rhoConst";
+        density.constantValue=thermo.constantDensity;
+        density.restartEligible=false;
+        declarations.addState(std::move(density));
+        Compose::addConstantDensityFluid(declarations,what,thermo,diffusion,solver.numerics.dynamicViscosity);
+        return;
+    }
+
+    if (continuity || momentum || energy) {
+        if (thermo.equationOfState!="perfectGas" || (energy && thermo.thermo!="hConst"))
+            throw std::runtime_error("The built-in conservative balances require a perfectGas model, with hConst for Energy.");
+        Preset::installSingleFluid(declarations,diffusion && !pressureConstraint,what,
+            defaultHow && !what.algorithm.empty());
+    }
+    if (pressureConstraint)
+        declarations.addConstraint({"C_INCOMPRESSIBILITY","pressure/continuity constraint",
+            "pressureVelocityConsistency = 0","p",{},{"pSimple","correctU","correctFluxp"}});
+}
+
+void declareThermodynamics(SystemCompositionBuilder& builtin,
+        const std::shared_ptr<const ThermophysicalContract>& selected, CaseClassification& classification) {
+    if (!selected) return;
+    const auto& thermo = selected->selection;
+    if (thermo.equationOfState=="rhoConst") {
+        classification.densityBehavior="constant";
+        classification.thermodynamicCompressibility="zero";
+        if (builtin.rawSystem().state.contains("rho"))
+            builtin.addClosure("rho = rho0 (rhoConst)",{},{"rho"},{"rho"});
+    } else if (thermo.equationOfState=="perfectGas") {
+        classification.densityBehavior="variable";
+        classification.thermodynamicCompressibility="available";
+        if (builtin.rawSystem().registry.contains("energy"))
+            builtin.addClosure("p = p(rho,T) (perfectGas)",{},{"p","rho","T"},{"p"});
+    }
 }
 
 /// @brief Raw U/p composition for rho=rho0.  It intentionally does not
@@ -82,7 +205,7 @@ void addPressureConstraintFluid(
 /// pressure-coupling 模型贡献。
 void addConstantDensityFluid(
         SystemCompositionBuilder& system,
-        const EquationCompositionConfig& composition,
+        const EquationCompositionConfig& composition, const ThermoDynamicsSelection& thermo,
         bool includeDiffusion,double dynamicViscosity) {
     system.recordContribution("builtin.continuity","builtin incompressibility constraint");
     system.recordContribution("model.rhoConst","constant-density EOS closure");
@@ -91,34 +214,33 @@ void addConstantDensityFluid(
     const auto p=BuiltinStateCatalog().expression("p");
     const auto rho=BuiltinStateCatalog().expression("rho");
     const auto& predictor=composition.predictorEquation;
-    if(predictor.empty()) {
+    if (!predictor.empty() && usesEquation(composition,"Momentum"))
+        throw std::runtime_error("Choose either built-in Momentum or the explicit pressure predictor equation.");
+    if (usesEquation(composition,"Momentum")) {
         system.recordContribution("builtin.PressureMomentum","typed constant-density momentum declaration");
-        auto spatial=E::negate(E::op(Math::Op::Div,{E::op(Math::Op::Outer,{u,u})},"momentum.convection"));
+        std::optional<E> viscous;
         if(includeDiffusion) {
-            if(composition.thermoDynamics.transport!="const")throw std::runtime_error("Cell explicit constant-density preset needs a constant transport coefficient; no variable-property response is implemented");
+            if(thermo.transport!="const")throw std::runtime_error("Cell explicit constant-density preset needs a constant transport coefficient; no variable-property response is implemented");
             auto nu=BuiltinStateCatalog().at("nu");nu.producer.reset();nu.evaluation=StateEvaluation::Direct;
-            nu.constantValue=dynamicViscosity/composition.thermoDynamics.constantDensity;
+            nu.constantValue=dynamicViscosity/thermo.constantDensity;
             nu.storageBinding=StorageBinding::SpecializedExecutor;nu.storageKey="nuConst";
             nu.runtimeStorageRequired=nu.initializationRequired=nu.boundaryRequired=nu.outputEligible=nu.restartEligible=false;
             system.addState(nu);
-            spatial=E::add(std::move(spatial),E::op(Math::Op::Diffusion,{nu.expression(),u},pressureMomentumDiffusion));
+            viscous=E::op(Math::Op::Diffusion,{nu.expression(),u},pressureMomentumDiffusion);
         }
-        const auto force=E::negate(E::divide(E::op(Math::Op::Grad,{p},"momentum.pressureGradient"),rho));
-        system.addEquation({pressureMomentumEquation,E::op(Math::Op::Ddt,{u},"momentum.time"),E::add(std::move(spatial),force),{}});
+        system.addEquation(Preset::velocityMomentum(pressureMomentumEquation,u,p,rho,std::move(viscous)));
     }
-    system.addEquation({"continuity",
-        FormulaExpr::op(Math::Op::Div,{BuiltinStateCatalog().expression("U")},"continuity.constraint"),
-        FormulaExpr::constantValue(0.0),{}});
-    ExecutionScope call;
-    call.kind=ExecutionKind::EquationCall;
-    call.order=20;
-    call.id="momentum.default";
-    call.step={predictor.empty()?pressureMomentumEquation:predictor,{"U"}};
-    call.origin={OriginKind::BuiltinPreset,"NavierStokes"};
-    system.pressureInputs=pressureCouplingInputs(call.step,PressurePredictorKind::Velocity);
-    system.addExecution(std::move(call));
-    system.addConstraint({"C_INCOMPRESSIBILITY","constant-density continuity",
-                          "div(U) = 0","p",{},{"continuity","pSimple","correctU","correctFluxp"}});
+    if (usesEquation(composition,"Momentum") || !predictor.empty()) {
+        auto call=How::call({predictor.empty()?pressureMomentumEquation:predictor,{"U"}},20,
+            {OriginKind::BuiltinPreset,"NavierStokes"});
+        system.pressureInputs=pressureCouplingInputs(call.step,PressurePredictorKind::Velocity);
+        system.addExecution(std::move(call));
+    }
+    if (usesEquation(composition,"Continuity") || usesEquation(composition,"PressureConstraint")) {
+        system.addEquation(Preset::velocityContinuity("continuity",u));
+        system.addConstraint({"C_INCOMPRESSIBILITY","constant-density continuity",
+                              "div(U) = 0","p",{},{"continuity","pSimple","correctU","correctFluxp"}});
+    }
 }
 
 void addPhaseEquationPack(
@@ -142,10 +264,8 @@ void addPhaseEquationPack(
             {"E_CONTINUITY"+suffix,"phaseMass"+suffix,"EulerianPhaseContinuity",10},
             {"momentum"+suffix,"momentum"+suffix,"EulerianPhaseMomentum",20},
             {"E_ENTHALPY"+suffix,"enthalpy"+suffix,"EulerianPhaseEnthalpy",60}}) {
-        ExecutionScope call;call.kind=ExecutionKind::EquationCall;
-        call.order=std::get<3>(item);call.step={std::get<0>(item),{std::get<1>(item)}};
-        call.origin={OriginKind::Model,"Eulerian phase equations"};
-        system.addExecution(std::move(call));
+        system.addExecution(How::call({std::get<0>(item),{std::get<1>(item)}},std::get<3>(item),
+            {OriginKind::Model,"Eulerian phase equations"}));
         system.bindNumerics({std::get<0>(item),std::get<2>(item)});
     }
 

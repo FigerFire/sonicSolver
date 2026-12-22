@@ -1,5 +1,5 @@
 /// @file SF_cellFaceMesh.cpp
-/// @brief 结构/多块网格拓扑、度量与加载实现。
+/// @brief 将结构网格组织为可按单元及面查询的几何。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

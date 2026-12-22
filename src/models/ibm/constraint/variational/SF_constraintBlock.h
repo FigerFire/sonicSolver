@@ -2,6 +2,9 @@
 
 /// @file SF_constraintBlock.h
 /// @brief 与压力/密度算法无关的 IBM `J`/`J^T` 约束块。
+///
+/// @par 接口约定
+/// 约束和传递按实体、行及支撑间的映射访问。构造或查询离散系统不会自动求出乘子；对端必须使用相同实体顺序。
 
 #include "SF_immersedConstraint.h"
 

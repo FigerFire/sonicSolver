@@ -1,5 +1,5 @@
 /// @file SF_MultiBlockMesh.cpp
-/// @brief 结构/多块网格拓扑、度量与加载实现。
+/// @brief 保存已加载的结构块、分区与 halo 交换计划，供调用方按块访问几何和字段。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

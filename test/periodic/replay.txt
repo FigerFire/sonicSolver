@@ -1,0 +1,12 @@
+sonicSolver sha256 7a2c04919f501f9939f6402a66b237f2106632ee22f12a6f76d681a3ba190221
+final/uniform 0
+5 VTS/PVD files identical
+final/advection 0
+6 VTS/PVD files identical
+final/invalid 1
+final/subsonicCascade 0
+5 VTS/PVD files identical
+final/transonicCascade 0
+5 VTS/PVD files identical
+final/wing 0
+5 VTS/PVD files identical

@@ -1,18 +1,25 @@
 #pragma once
 /// @file SF_ibmConfigTypes.h
 /// @brief IBM 方法、几何分类与 forcing 配置值对象。
+///
+/// @par 接口约定
+/// 配置查询返回已选的边界或算法类型。名称转换供配置和显示使用；实际是否可执行还依赖编译结果及运行资源。
 
 #include "core/state/SF_valueTypes.h"
+#include "core/config/types/SF_boundaryReconstruction.h"
+#include "core/config/types/SF_termRecipe.h"
 
 #include <limits>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace SF::FDM {
 /// @brief WENO stencil 接触 IBM 时采用的闭合方式。
-enum class IBMBoundaryScheme { LowOrder, ILW };
+enum class IBMNearWallFlux { None, LowOrder, ClosedStencil, FluidLinear };
 /// @brief 显式选择壁面数学；黏性二次闭合不是 Euler ILW 的降阶 fallback。
-enum class ImmersedWallClosure { EulerSlip, StationaryNoSlipAdiabatic };
+enum class ImmersedWallClosure { EulerSlip, StationaryNoSlip };
 /// @brief IBM 几何分类和 ILW 法向搜索配置。
 enum class IBMMethod { Ghost, VariationalForcing };
 
@@ -153,7 +160,13 @@ struct IBMForcingConfig {
 struct IBMConfig {
     bool enabled = false;
     IBMMethod method = IBMMethod::Ghost;
+    /// @brief 无热方程的机械闭合无温度输入。原绝热简写保留显式零导数语义。
+    std::optional<WallTemperature> wallTemperature=WallTemperature{};
     ImmersedWallClosure wallClosure = ImmersedWallClosure::EulerSlip;
+    GhostReconstruction boundaryReconstruction;
+    IBMNearWallFlux nearWallFlux = IBMNearWallFlux::None;
+    /// @brief 可选的一阶面通量，仅绑定 LowOrder 面。
+    std::optional<FluxSplitter> nearWallFluxMethod;
     double normalAngleDegrees = 69.51268488527785;
     int normalSearchMinLayers = 1;
     int normalSearchMaxLayers = 0;
@@ -161,6 +174,45 @@ struct IBMConfig {
     int normalSearchKeepSamples = 256;
     IBMForcingConfig forcing;
 };
+inline void validateGhostBoundary(const IBMConfig& config, const std::string& source) {
+    using Method = GhostReconstruction::Method;
+    const auto& choice = config.boundaryReconstruction;
+    if (!config.wallTemperature && !choice.usesViscousCompatibility())
+        throw std::runtime_error(source+": a mechanical no-slip wall without temperature requires ViscousCompatibility and a U,p response.");
+    if (config.wallTemperature && config.wallTemperature->law!=WallTemperature::Law::Adiabatic && !choice.usesViscousCompatibility())
+        throw std::runtime_error(source+": prescribed temperature or gradient requires ViscousCompatibility.");
+    if (choice.method == Method::None)
+        throw std::runtime_error(source + ": active Ghost requires IBM.boundaryReconstruction.");
+    const bool noSlip = config.wallClosure == ImmersedWallClosure::StationaryNoSlip;
+    if (noSlip != (choice.method == Method::ConstrainedPolynomial || choice.usesViscousCompatibility()))
+        throw std::runtime_error(source + ": IBM.boundaryReconstruction.method="
+            + toString(choice.method) + " is incompatible with IBM.wallClosure. "
+              "Use ConstrainedPolynomial or ViscousCompatibility for stationaryNoSlipAdiabatic, or SlipReflection/EulerILW for eulerSlip.");
+    if (choice.usesViscousCompatibility()) {
+        if (choice.order < 1 || choice.order > 5)
+            throw std::runtime_error(source + ": ViscousCompatibility order must be 1..5.");
+        if (config.nearWallFlux != IBMNearWallFlux::None || config.nearWallFluxMethod)
+            throw std::runtime_error(source + ": ViscousCompatibility uses the selected closed stencil. Remove nearWallFlux and nearWallFluxMethod.");
+        return;
+    }
+    if (choice.surface != GhostReconstruction::Surface::Closed)
+        throw std::runtime_error(source + ": sheet requires ViscousCompatibility.");
+    const bool localFlux = config.nearWallFlux == IBMNearWallFlux::LowOrder
+        || config.nearWallFlux == IBMNearWallFlux::FluidLinear;
+    if (config.nearWallFluxMethod
+        && (!localFlux || choice.usesEulerILW()))
+        throw std::runtime_error(source + ": IBM.nearWallFluxMethod requires IBM.nearWallFlux: LowOrder or FluidLinear.");
+    if (choice.usesEulerILW()) {
+        if (!isILWAccuracy(choice.order))
+            throw std::runtime_error(source + ": IBM.boundaryReconstruction.order for EulerILW must be 3, 5, 7 or 9.");
+        if (config.nearWallFlux != IBMNearWallFlux::None)
+            throw std::runtime_error(source + ": IBM.nearWallFlux: LowOrder conflicts with EulerILW's closed stencil.");
+    } else if (choice.order != 0 || !localFlux) {
+        throw std::runtime_error(source + ": " + toString(choice.method)
+            + " requires IBM.nearWallFlux: LowOrder or FluidLinear and has a fixed reconstruction order.");
+    }
+}
+
 inline const char* toString(IBMMethod method) {
     return method == IBMMethod::Ghost ? "ghost" : "variationalForcing";
 }
@@ -231,12 +283,14 @@ inline const char* toString(IBMSolidModel model) {
 /// @brief Convert an IBM boundary closure mode to the canonical config/log token.
 /// @param scheme Strongly typed IBM boundary scheme.
 /// @return Stable string used in logs and dispatch bridges.
-inline const char* toString(IBMBoundaryScheme scheme) {
+inline const char* toString(IBMNearWallFlux scheme) {
     switch (scheme) {
-        case IBMBoundaryScheme::LowOrder: return "Downgrade";
-        case IBMBoundaryScheme::ILW: return "ILW";
+        case IBMNearWallFlux::None: return "none";
+        case IBMNearWallFlux::LowOrder: return "LowOrder";
+        case IBMNearWallFlux::FluidLinear: return "FluidLinear";
+        case IBMNearWallFlux::ClosedStencil: return "ClosedStencil";
     }
-    return "Downgrade";
+    return "unknown IBM face strategy";
 }
 inline void validateIBMForcingAlgorithm(const IBMForcingConfig& config) {
     const bool body = config.constraintSupport == IBMConstraintSupport::Body;

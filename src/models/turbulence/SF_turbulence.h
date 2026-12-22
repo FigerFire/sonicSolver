@@ -12,6 +12,9 @@
 /// 1. Solver Algorithm 只依赖一个小接口 `ITransportModel`
 /// 2. RAS / LES / DNS 具体公式留在各自子目录
 /// 3. 湍流标量状态独立于 `SF::Field`，避免污染主守恒变量存储
+///
+/// @par 接口约定
+/// 区分输运的未知量、模型闭合出的涡黏度和向已有方程提供的系数。模型选中一种闭合关系以后，仍需相应的状态和执行位置。
 
 #include "SF_field.h"
 #include "SF_config.h"
@@ -208,6 +211,7 @@ public:
 class Manager final : public FDM::ITransportModel {
 public:
     /// @brief 从强类型配置构造管理器。
+    /// @param[in] wall 可选的浸入壁面湍流边界端口，由调用者持有。
     /// @param config 湍流配置值对象。
     explicit Manager(FDM::TurbulenceConfig config,const FDM::IImmersedTurbulenceBoundary* wall=nullptr);
 

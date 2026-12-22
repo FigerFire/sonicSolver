@@ -2,6 +2,9 @@
 
 /// @file SF_executionRuntime.h
 /// @brief 求解算法可见的确定性执行契约；不暴露 MPI、rank 或通信计划。
+///
+/// @par 接口约定
+/// 调用者应按对象语义选择通信。共享状态和同一物理面的数值通量从 owner 复制；同一自由度的残差贡献要求和。串行接口保留相同的调用边界。
 
 #include "SF_stateBundle.h"
 
@@ -67,22 +70,27 @@ struct OperatorContract {
     }
 };
 
+/// @brief 声明本地 owner 读取。该声明不要求更新 halo。
 inline FieldAccess readOwned(std::string field) {
     return {std::move(field), AccessMode::ReadOwned, 0};
 }
 
+/// @brief 声明读取指定深度的邻域，运行时在 prepare 阶段满足该需求。
 inline FieldAccess readHalo(std::string field, int depth) {
     return {std::move(field), AccessMode::ReadHalo, depth};
 }
 
+/// @brief 声明修改 owner 状态，供 finalize 使其旧 halo 失效。
 inline FieldAccess writeOwned(std::string field) {
     return {std::move(field), AccessMode::WriteOwned, 0};
 }
 
+/// @brief 声明同一自由度有多个残差贡献，需按所有权求和。
 inline FieldAccess accumulateGlobalDof(std::string field) {
     return {std::move(field), AccessMode::AccumulateGlobalDof, 0};
 }
 
+/// @brief 声明有向面通量由唯一 owner 写入，供相邻方取得同一值。
 inline FieldAccess writeCanonicalFace(std::string field) {
     return {std::move(field), AccessMode::WriteCanonicalFace, 0};
 }
@@ -109,12 +117,16 @@ class IExecutionRuntime {
 public:
     virtual ~IExecutionRuntime() = default;
     virtual void attachState(State::StateBundle& state) = 0;
+    /// @brief 按本次操作的读取契约使输入就绪，在数值核读取邻域之前调用。
     virtual void prepare(const Execution::OperatorContract& contract) = 0;
+    /// @brief 处理本次数值操作已完成的写入，更新后续消费者所见的版本状态。
     virtual void finalize(const Execution::OperatorContract& contract) = 0;
+    /// @brief 将共享面 owner 的通量供相邻 patch 复用；fluxes 和 residuals 与 fields 按 patch 对应。
     virtual void synchronizeCanonicalFaceFluxes(
         const std::vector<Field*>& fields,
         const std::vector<FluxField*>& fluxes,
         const std::vector<Residual*>& residuals) = 0;
+    /// @brief 汇总同一数学自由度的局部贡献，供后续状态更新读取组装后的残差。
     virtual void accumulateGlobalDofResiduals(
         const std::vector<Field*>& fields,
         const std::vector<Residual*>& residuals) = 0;

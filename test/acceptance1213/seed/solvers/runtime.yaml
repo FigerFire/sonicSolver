@@ -1,0 +1,19 @@
+SonicFile:
+  object: solver
+  type: runtime
+startTime: 0
+endTime: 0.01
+endStep: 0
+CFL: 0.29999999999999999
+maxDeltaT: 0.001
+writeControl: timeStep
+writeInterval: 1
+writeInitial: true
+createMesh: false
+output:
+  jobName: seed
+  outputDir: result
+parallel:
+  enabled: false
+  nProcs: 1
+  split: [1, 1, 1]

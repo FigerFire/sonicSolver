@@ -1,4 +1,12 @@
+/// @file
+/// @brief 声明状态读取版本、写入影响、数值能力及调用位置约束。
+///
+/// @par 接口约定
+/// 状态符号、读取版本和目标视图分别描述“读什么”和“读哪份”。声明依赖或绑定输入时不刷新数据，实际可读性由发布过程决定。
+
 #pragma once
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 namespace SF::System {
@@ -14,6 +22,10 @@ struct StateUse {
     std::string snapshot;
     bool perIteration=false;
     TargetKind kind=TargetKind::Physical;
+    bool operator==(const StateUse& other) const {
+        return symbol==other.symbol && version==other.version && kind==other.kind
+            && halo==other.halo && snapshot==other.snapshot && perIteration==other.perIteration;
+    }
 };
 struct StateEffect {
     std::string symbol;
@@ -44,6 +56,8 @@ struct PlacementRequirement {
     std::string occurrence;
     std::vector<std::string> after;
     std::vector<std::string> before;
+    /// Tie-break only independent, ready contributions within this scope.
+    std::optional<std::int16_t> priority;
 };
 inline const char* toString(StateVersion version) {
     switch(version) {

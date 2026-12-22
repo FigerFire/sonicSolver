@@ -1,4 +1,8 @@
+/// @file
+/// @brief 把原生方程表达式、执行树、残差和离散选择解码为编译声明。
+
 #include "SF_declarations.h"
+#include "core/system/SF_how.h"
 #include "core/config/types/SF_timeRecipe.h"
 #include <cmath>
 #include <sstream>
@@ -35,18 +39,43 @@ ExecutionProgram execution(const P& parameters,int formatVersion,Provenance orig
     Model::Schema{{{"root","any",true},{"placement","array"}},false}.validate(parameters,origin.source);
     const auto parse=[&](const auto& self,const P& value)->ExecutionScope {
         if(value.is_array()) {
-            ExecutionScope sequence;
-            for(const auto& child:value)sequence.children.push_back(self(self,child));
-            return sequence;
+            std::vector<ExecutionScope> children;
+            for(const auto& child:value)children.push_back(self(self,child));
+            return How::scope(ExecutionKind::Sequence,"",std::move(children));
         }
         if(value.is_string()) {
             const auto text=value.get<std::string>();
-            const auto trim=[](std::string s){auto first=s.find_first_not_of(" \t\r\n");return first==std::string::npos?std::string():s.substr(first,s.find_last_not_of(" \t\r\n")-first+1);};
-            const bool block=text.find("=>")!=std::string::npos;const std::string arrow=block?"=>":"->";const auto pos=text.find(arrow);
-            if(pos==std::string::npos || text.find(arrow,pos+2)!=std::string::npos)throw std::runtime_error("HOW binding requires one equation -> target or [equations] => [unknowns]");
-            if(!block)return self(self,P{{"kind","EquationCall"},{"equation",trim(text.substr(0,pos))},{"target",trim(text.substr(pos+2))}});
-            const auto list=[&](std::string part){part=trim(part);if(part.size()<2 || part.front()!='[' || part.back()!=']')throw std::runtime_error("Implicit block binding requires two explicit lists");auto body=trim(part.substr(1,part.size()-2));if(body.empty() || body.front()==',' || body.back()==',')throw std::runtime_error("Empty implicit block member");std::vector<std::string> out;std::istringstream input(body);std::string id;while(std::getline(input,id,',')){id=trim(id);if(id.empty())throw std::runtime_error("Empty implicit block member");out.push_back(id);}if(out.empty())throw std::runtime_error("Empty implicit block binding");return out;};
-            return self(self,P{{"kind","BlockSolve"},{"equations",list(text.substr(0,pos))},{"unknowns",list(text.substr(pos+2))}});
+            const auto trim=[](const std::string& token) {
+                const auto first=token.find_first_not_of(" \t\r\n");
+                if(first==std::string::npos)return std::string{};
+                return token.substr(first,token.find_last_not_of(" \t\r\n")-first+1);
+            };
+            const bool block=text.find("=>")!=std::string::npos;
+            const std::string arrow=block?"=>":"->";
+            const auto pos=text.find(arrow);
+            if(pos==std::string::npos || text.find(arrow,pos+2)!=std::string::npos)
+                throw std::runtime_error("HOW binding requires one equation -> target or [equations] => [unknowns]");
+            const auto left=trim(text.substr(0,pos)),right=trim(text.substr(pos+2));
+            if(!block)return How::call({left,targetFromSyntax(right)},0,origin);
+            const auto list=[&](const std::string& part) {
+                if(part.size()<2 || part.front()!='[' || part.back()!=']')
+                    throw std::runtime_error("Implicit block binding requires two explicit lists");
+                const auto body=trim(part.substr(1,part.size()-2));
+                if(body.empty() || body.front()==',' || body.back()==',')
+                    throw std::runtime_error("Empty implicit block member");
+                std::vector<std::string> result;
+                std::istringstream input(body);
+                for(std::string token;std::getline(input,token,',');) {
+                    auto id=trim(token);
+                    if(id.empty())throw std::runtime_error("Empty implicit block member");
+                    result.push_back(std::move(id));
+                }
+                return result;
+            };
+            auto node=How::scope(ExecutionKind::BlockSolve,"",{},0,origin);
+            node.equations=list(left);
+            node.unknowns=list(right);
+            return node;
         }
         Model::Schema{{{"kind","string"},{"id","string"},{"order","integer"},
             {"equation","string"},{"target","string"},{"targetKind","string"},{"occurrence","string"},
@@ -54,21 +83,21 @@ ExecutionProgram execution(const P& parameters,int formatVersion,Provenance orig
             {"terminationSignal","string"},{"equations","array"},{"unknowns","array"},
             {"residuals","array"},{"residualAll","boolean"},{"failOnMaximum","boolean"},
             {"sources","array"},{"targets","array"},{"frequency","string"},{"condition","string"}},false}.validate(value,"HOW node");
-        ExecutionScope node;
-        const auto kind=value.value("kind",std::string(value.contains("equations")?"BlockSolve":value.contains("equation")?"EquationCall":"Sequence"));
-        if (kind=="Push") node.kind=ExecutionKind::Push;
-        else if (kind=="While") node.kind=ExecutionKind::While;
-        else if (kind=="Sequence") node.kind=ExecutionKind::Sequence;
-        else if (kind=="Loop") node.kind=ExecutionKind::Loop;
-        else if (kind=="StageLoop") {
+        ExecutionKind kind;
+        const auto name=value.value("kind",std::string(value.contains("equations")?"BlockSolve":value.contains("equation")?"EquationCall":"Sequence"));
+        if (name=="Push") kind=ExecutionKind::Push;
+        else if (name=="While") kind=ExecutionKind::While;
+        else if (name=="Sequence") kind=ExecutionKind::Sequence;
+        else if (name=="Loop") kind=ExecutionKind::Loop;
+        else if (name=="StageLoop") {
             if(formatVersion>=2)throw std::runtime_error("Public HOW StageLoop is retired in formatVersion: 2; use an ordered body and select the time recipe in WHICH/numerics.");
-            node.kind=ExecutionKind::StageLoop;
+            kind=ExecutionKind::StageLoop;
         }
-        else if (kind=="Commit") node.kind=ExecutionKind::Commit;
-        else if (kind=="EquationCall") node.kind=ExecutionKind::EquationCall;
-        else if (kind=="BlockSolve") node.kind=ExecutionKind::BlockSolve;
-        else throw std::runtime_error("Unknown HOW node kind: "+kind);
-        node.id=value.value("id",std::string());node.order=value.value("order",0);
+        else if (name=="Commit") kind=ExecutionKind::Commit;
+        else if (name=="EquationCall") kind=ExecutionKind::EquationCall;
+        else if (name=="BlockSolve") kind=ExecutionKind::BlockSolve;
+        else throw std::runtime_error("Unknown HOW node kind: "+name);
+        auto node=How::scope(kind,value.value("id",std::string()),{},value.value("order",0),origin);
         if(value.contains("frequency")) {
             if(formatVersion<2)throw std::runtime_error("HOW frequency requires formatVersion: 2; historical version 1 declares StageLoop explicitly");
             const auto frequency=value.at("frequency").get<std::string>();
@@ -78,7 +107,6 @@ ExecutionProgram execution(const P& parameters,int formatVersion,Provenance orig
             else if(frequency=="Stage")node.frequency=ExecutionFrequency::Stage;
             else throw std::runtime_error("Unknown HOW frequency: "+frequency+"; select Step or Stage");
         }
-        node.origin=origin;
         node.repetitions=value.value("repetitions",1);node.minimumIterations=value.value("minimumIterations",node.kind==ExecutionKind::While?0:1);
         if(value.contains("terminationSignal"))throw std::runtime_error("Native HOW terminationSignal is an internal provider contract; use typed residuals for convergence.");
         if(value.contains("residuals") || value.contains("residualAll"))
@@ -134,9 +162,15 @@ ExecutionProgram execution(const P& parameters,int formatVersion,Provenance orig
     ExecutionProgram program;program.root=parse(parse,parameters.at("root"));
     program.recipeScopes=formatVersion>=2;
     if(parameters.contains("placement"))for(const auto& value:parameters.at("placement")) {
-        Model::Schema{{{"scope","string"},{"occurrence","string",true},{"after","array"},{"before","array"}},false}.validate(value,origin.source+"/placement");
+        Model::Schema{{{"scope","string"},{"occurrence","string",true},{"after","array"},{"before","array"},{"priority","any"}},false}.validate(value,origin.source+"/placement");
         PlacementRequirement requirement;requirement.scope=value.value("scope",std::string());
         requirement.occurrence=value.at("occurrence").get<std::string>();
+        if(value.contains("priority")) {
+            const auto& p=value.at("priority");
+            if(!p.is_number_integer() || p.get<double>() < -32768 || p.get<double>() > 32767)
+                throw std::runtime_error(origin.source+": placement priority must be a signed 16-bit integer: "+requirement.occurrence);
+            requirement.priority=p.get<std::int16_t>();
+        }
         requirement.after=value.value("after",std::vector<std::string>{});requirement.before=value.value("before",std::vector<std::string>{});
         if(requirement.occurrence.empty() || (requirement.after.empty() && requirement.before.empty()))
             throw std::runtime_error(origin.source+": default placement must name its occurrence and explicit relative position");

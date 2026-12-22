@@ -1,5 +1,5 @@
 /// @file SF_saturationProperties.cpp
-/// @brief 相变模型、饱和性质与守恒传递实现。
+/// @brief 从饱和性质及当前相状态计算质量传递贡献。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

@@ -1,5 +1,5 @@
 /// @file SF_vtkPartitionWriter.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 为分区结果写出相应的 VTK 数据或索引。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/

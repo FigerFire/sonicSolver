@@ -6,4 +6,6 @@ IBM:
   enabled: true
   type: ghost
   wallClosure: stationaryNoSlipAdiabatic
+  boundaryReconstruction: {method: ConstrainedPolynomial}
+  nearWallFlux: LowOrder
   geometryFiles: [mesh/geometry/cylinder.STL]

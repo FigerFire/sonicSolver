@@ -334,30 +334,21 @@ void ViewerToolbar::setVtkAvailable(bool available)
     }
 }
 
-void ViewerToolbar::setNavigationControls(QWidget* moduleSelector,
-                                          QWidget* viewModeSwitch)
-{
-    if (!firstRowLayout_) return;
-    if (moduleSelector) {
-        moduleSelector->setParent(this);
-        firstRowLayout_->insertWidget(0, moduleSelector);
-    }
-    if (viewModeSwitch) {
-        viewModeSwitch->setParent(this);
-        const int index = moduleSelector ? 1 : 0;
-        firstRowLayout_->insertWidget(index, viewModeSwitch);
-    }
-}
-
 void ViewerToolbar::setWorkspaceMode(ViewerWorkspaceMode mode)
 {
-    const bool meshMode = mode == ViewerWorkspaceMode::Mesh;
+    const bool geometryMode = mode == ViewerWorkspaceMode::Geometry;
     for (QWidget* control : std::as_const(meshControls_)) {
-        if (control) control->setVisible(meshMode);
+        if (control) control->setVisible(!geometryMode);
     }
     for (QWidget* control : std::as_const(geometryControls_)) {
-        if (control) control->setVisible(!meshMode);
+        if (control) control->setVisible(geometryMode);
     }
+    const bool results = mode == ViewerWorkspaceMode::PostProcessing;
+    QWidget* const resultControls[] = {
+        scalarSelector_, sliceButton_, playButton_, previousTimeButton_, nextTimeButton_,
+        firstTimeButton_, lastTimeButton_, playbackRateSlider_, playbackRateLabel_, timeLabel_
+    };
+    for (QWidget* control : resultControls) control->setVisible(results);
 }
 
 void ViewerToolbar::setScalarChoices(const QStringList& scalars,

@@ -9,6 +9,9 @@
 ///       -> RHS and closure contribution
 ///
 /// 调用者是 execution composition；本文件不拥有 timestep loop 或 runner selection。
+///
+/// @par 接口约定
+/// 使用当前相状态和模型设置提供所需的物性或源项。每相数据、混合量与共享压力量具有不同归属；上层按方程请求相应结果。
 
 #include "core/interfaces/SF_equationCoupling.h"
 #include "core/interfaces/SF_executionRuntime.h"

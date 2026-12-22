@@ -1,6 +1,14 @@
+/// @file SF_cellBinding.h
+/// @brief 按一次 cell 方程调用绑定输入、边界、阶段工作区及输出发布。
+///
+/// @par 接口约定
+/// 一次方程调用持有自己的瞬态工作区，读取指定版本后形成候选状态及响应。校验发布与写回物理量有各自入口。
+
 #pragma once
-#include "SF_scalarBinding.h"
+#include "solver/algorithm/SF_equationBinding.h"
 #include "solver/system/SF_cell.h"
+#include "solver/boundary/SF_planeWall.h"
+#include "solver/boundary/SF_immersedLinks.h"
 namespace SF::SolverAlgorithm {
 /// @brief 单次 HOW occurrence 的 cell 数值数组；借用物理 STATE/边界，不拥有 clock 或循环。
 class CellEquationExecution {
@@ -17,8 +25,15 @@ class CellEquationExecution {
         std::vector<unsigned char> boundary;
         std::array<bool,6> sides{};
         unsigned long long prepared=~0ULL;double time=0;
+        std::vector<std::size_t> ordinary; ///< 按实际写入顺序引用普通条件，排除相容算法拥有的速度开口。
+        std::vector<unsigned char> projectedHalo; ///< 定压开口第一层域外 p，通用存储填充不得覆盖。
     };
     std::vector<FieldPort> fields_;
+    std::vector<Boundary::PlaneWall> walls_;
+    std::array<bool,6> prescribedVelocity_{}; ///< 只有给定速度的相容面直接规定法向体积通量。
+    std::optional<Boundary::ImmersedLinks> links_;
+    const State::DistributedFieldView* wallVelocity_=nullptr;
+    unsigned long long wallRevision_=~0ULL;
     using ViewReader=std::function<State::DistributedFieldView&()>;
     struct SpatialTerm {
         const System::CompiledSpatialBinding* compiled;
@@ -34,8 +49,11 @@ class CellEquationExecution {
     std::array<std::vector<double>,4> increments_;
     State::DistributedFieldView oldView_,stageView_;
     int nextStage_=-1;double evaluationTime_=0;
+    // 当前阶段的响应区间 βᵢ Δt。候选量冻结至约束迭代结束，不重新推进显式项。
+    double projectionDt_=0.;
+    bool stageCandidateReady_=false;
+    void assembleProjection();
     void evaluate(State::DistributedFieldView&);
-    ViewReader bindInputView(const System::StateUse&);
     const std::vector<double>* base_=nullptr;
     std::vector<double> previousIterate_;
     int frozenStep_=-1,fixedIteration_=0;
@@ -46,29 +64,44 @@ class CellEquationExecution {
     int preparedStep_=-1,updated_=-1;
     unsigned long long generation_=0;
     double preparedTime_=0;
-    void prepareField(FieldPort&,State::DistributedFieldView&);
+    void prepareField(FieldPort&,State::DistributedFieldView&,const State::DistributedFieldView* velocity=nullptr);
+    std::vector<std::function<double()>> stressBounds_;
+    std::vector<double> advectiveFlux(const State::DistributedFieldView&,const std::array<bool,3>& active) const;
+    double transportLimit(const std::vector<double>& flux,
+        const std::vector<Discretization::CellEquation::Contribution>& published,double stressBound=0) const;
 public:
     CellEquationExecution(const System::CompiledEquationCall&,const System::CompiledNumericalSystem&,
-        State::StateBundle&,const FDM::SolverServices&,System::StateRealization&,bool responseRequired);
+        State::StateBundle&,const FDM::SolverServices&,System::StateRealization&,bool responseRequired,
+        const std::vector<System::BoundaryClosureContract>&);
     void snapshot();
     void prepareStage(const Run::ExecutionContext&);
     void evaluateStage(const Run::ExecutionContext&);
     void advanceStage(const Run::ExecutionContext&);
     void validatePublish();
     void publish();
-    void bindInputs();
+    void bindInputs(const FluxReaders&);
     void begin();
     double stepSize();
     void assemble();
     void advance();
     void accept() const;
     void prepareOutput(State::DistributedFieldView&,bool force=false);
-    void prepareInput(std::string_view);
+    /// @brief 读响应前按版本准备两场。就地更新时，发布代次尚未前进，显式标记哪个内点场已变。
+    enum class BoundaryUpdate { Read, VelocityChanged, PotentialChanged, PairChanged };
+    /// @param[in,out] velocity 当前预测或校正使用的速度。Read 或 PairChanged 时准备其端点及外层。
+    /// @details 就地更新该响应绑定的物理势场端点和外层，不写压力修正量。
+    void prepareResponseBoundary(State::DistributedFieldView& velocity,BoundaryUpdate update);
     std::shared_ptr<const FDM::ScalarEquationData> inputData(std::string_view) const;
     void copyToPhysical();
     void invalidateWorking() {ready_=false;}
     void freezeBase();
     void beginFixedIteration();
+    /// @brief 借用同一物理步的旧值，将本阶段的有效时间系数和当前壁面版本绑定到速度响应。
+    void beginProjectionStage(const Run::ExecutionContext&);
+    /// @brief 在速度、压力、面通量校正后，保留下一阶段需要的投影增量。物理时钟保持不变。
+    void endProjectionStage(const Run::ExecutionContext&);
+    /// @return 当前预测的压力响应时间尺度 [s]。普通 Step 取整个物理区间。
+    double responseInterval() const { return numerical_.projectedStages()?projectionDt_:state_.dt; }
     bool hasFrozenBase() const {return frozenStep_==state_.step;}
     const std::vector<double>& previousIterate() const {return previousIterate_;}
     void requireResponse() const;
@@ -78,6 +111,10 @@ public:
     const std::vector<double>& response() const {return response_;}
     std::vector<double>& response() {return response_;}
     unsigned long long generation() const {return generation_;}
+    /// @return 固定网格上的截断连接和本次实际速度压力版本的样本。面和压力操作借用至响应解除绑定。
+    const Boundary::ImmersedLinks* links() const {return links_ ? &*links_ : nullptr;}
+    /// @return 当前响应是否必须在同一版本上联合准备 U、p 的外边界或浸入样本。
+    bool hasCoupledBoundary() const {return links_.has_value() || !walls_.empty();}
     const std::vector<int>& cells() const {return cells_;}
     const std::vector<int>& candidates() const {return candidates_;}
     const std::vector<unsigned char>& boundary() const {return fields_.front().boundary;}
@@ -86,7 +123,4 @@ public:
     State::DistributedFieldView& output() {return call_.target.kind==System::TargetKind::Working?workingView_:*physical_;}
     State::DistributedFieldView& working() {return workingView_;}
 };
-/// @brief 接线一次 cell 调用，将确切实例供所声明的面响应借用。
-BoundEquation bindCell(const EquationBindingInput&,bool responseRequired,bool fixedBaseRequired,
-    std::shared_ptr<CellEquationExecution>&);
 }

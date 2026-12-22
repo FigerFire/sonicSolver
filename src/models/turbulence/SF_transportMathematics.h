@@ -1,3 +1,9 @@
+/// @file
+/// @brief 构造单流体 RAS 输运方程、涡黏度和应力的数学关系。
+///
+/// @par 接口约定
+/// 区分输运的未知量、模型闭合出的涡黏度和向已有方程提供的系数。模型选中一种闭合关系以后，仍需相应的状态和执行位置。
+
 #pragma once
 
 /// @brief Single-fluid RAS mathematical contributions.
@@ -59,6 +65,12 @@ inline System::Equation stageKDestructionMathematics() {
         E::multiply(E::multiply(mathematicalSymbol("kOmegaSST.betaStar"),mathematicalSymbol("rho")),mathematicalSymbol("omega")),
         {System::OriginKind::Model,"kOmegaSST.stageConservative"}};
 }
+/// @brief Shared operands for the SST diffusion formulas and their step-entry bounds.
+struct StageDiffusionOperands { const char *target,*first,*second; };
+inline constexpr StageDiffusionOperands stageDiffusions[]={
+    {"SST.nu.k","kOmegaSST.sigmaK1","kOmegaSST.sigmaK2"},
+    {"SST.nu.omega","kOmegaSST.sigmaW1","kOmegaSST.sigmaW2"}
+};
 /// @brief 原 stage 闭合的局部关系；非局部 F1/mu_t 由既有 prepare 发布。
 inline std::vector<System::Equation> stageLocalMathematics(
         const System::FormulaExpr& viscosity=mathematicalSymbol("mu_t")) {
@@ -68,14 +80,14 @@ inline std::vector<System::Equation> stageLocalMathematics(
         return E::add(E::multiply(s("SST.F1"),s(first)),
             E::multiply(E::subtract(E::constantValue(1),s("SST.F1")),s(second)));
     };
-    const auto diffusion=[&](const char* target,const char* first,const char* second) {
+    const auto diffusion=[&](StageDiffusionOperands operands) {
+        const auto [target,first,second]=operands;
         return System::Equation{target,s(target),E::divide(E::add(s("kOmegaSST.laminarMu"),
             E::multiply(blend(first,second),viscosity)),s("rho")),
             {System::OriginKind::Model,"kOmegaSST.stageConservative"}};
     };
     return {stageKDestructionMathematics(),
-        diffusion("SST.nu.k","kOmegaSST.sigmaK1","kOmegaSST.sigmaK2"),
-        diffusion("SST.nu.omega","kOmegaSST.sigmaW1","kOmegaSST.sigmaW2"),
+        diffusion(stageDiffusions[0]),diffusion(stageDiffusions[1]),
         {"SST.sink.omega",s("SST.sink.omega"),
             E::multiply(E::multiply(blend("kOmegaSST.beta1","kOmegaSST.beta2"),s("rho")),s("omega")),
             {System::OriginKind::Model,"kOmegaSST.stageConservative"}}};
@@ -100,6 +112,26 @@ inline void declareClosureOperators(System::FormulaSymbols& symbols) {
 /// @brief 可复用独立黏度公式；输入顺序为 rho/U/k/omega/mu/betaStar/a1。
 inline System::Equation sstViscosity(std::string id,System::FormulaExpr output,std::vector<System::FormulaExpr> inputs) {
     return {std::move(id),std::move(output),System::FormulaExpr::op(sstRules()[1],std::move(inputs)),{System::OriginKind::Model,"SST eddy dynamic viscosity"}};
+}
+/// @brief 被显式声明的专用闭合数值输出；单流体和逐相闭合传入各自的实际符号。
+inline System::Equation eddyViscosityRelation(const std::string& model,const std::string& phase={}) {
+    const auto suffix=phase.empty()?std::string{}:"."+phase;
+    const auto output="mu_t"+suffix;
+    return {output,mathematicalSymbol(output),mathematicalSymbol(model+".eddyDynamicViscosity"+suffix),
+        {System::OriginKind::Model,model}};
+}
+/// @brief 有效黏度使用同一已发布的湍流黏度，消费者经 STATE 读取结果。
+inline System::Equation effectiveViscosity(System::FormulaExpr output,System::FormulaExpr laminar,
+        System::FormulaExpr eddy) {
+    return {output.name(),output,std::move(laminar)+std::move(eddy),
+        {System::OriginKind::Model,"SST effective dynamic viscosity"}};
+}
+/// @brief 动力黏度偏应力除以密度，保留连续方程中的算子位置标记。
+inline System::FormulaExpr specificStress(System::FormulaExpr viscosity,System::FormulaExpr velocity,
+        System::FormulaExpr density,std::string occurrence) {
+    using E=System::FormulaExpr;
+    const auto strain=E::op(Math::Op::DevSymmGrad,{std::move(velocity)});
+    return E::op(Math::Op::Div,{std::move(viscosity)*strain},std::move(occurrence))/std::move(density);
 }
 /// @brief 原非局部 SST 数学组；梯度、壁距、配置与 regularization 属于明确所选实现。
 inline std::vector<System::Equation> stageClosureMathematics(const std::string& density="rho",const std::string& velocity="",

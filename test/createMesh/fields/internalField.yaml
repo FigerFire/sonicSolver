@@ -1,4 +1,6 @@
-# Initial field values.
-SonicFile:
-  object: fields
-  type: internalField
+{
+  "SonicFile": {
+    "object": "fields",
+    "type": "internalField"
+  }
+}

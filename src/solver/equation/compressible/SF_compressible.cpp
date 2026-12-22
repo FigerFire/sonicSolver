@@ -20,8 +20,7 @@ void System::convection(
         Field& field, FluxField& fluxField, Residual& residual,
         const AssemblyContext& context) const {
     if (!context.convection) return;
-    if (!context.convection
-        || context.convection->role() != FDM::TermRole::Convection) {
+    if (context.convection->role() != FDM::TermRole::Convection) {
         throw std::runtime_error(
             "Compressible convection has no compiled convection TermRecipe.");
     }
@@ -36,12 +35,12 @@ void System::convection(
             "generic FluidStateModel thermodynamics are not supported by the "
             "current characteristic reconstruction implementation.");
     }
+    if (!context.facePlan)
+        throw std::runtime_error("Reconstructed convection requires bound face operations.");
     divDispatch(field, fluxField, residual,
-                context.convection->convection(),
-                context.convection->flux(),
+                *context.convection,
                 context.timeStep,
-                context.ibmBoundary,
-                context.ilwOrder,
+                *context.facePlan,
                 *equationGamma,
                 *context.thermodynamics);
 }
@@ -61,7 +60,7 @@ void System::diffusionAndSources(
             context.prandtl,
             context.idealGasGamma,
             context.idealGasConstant,
-            context.transport);
+            context.transport,context.facePlan);
     }
     if (context.sources && !context.sources->empty()) {
         SourceTerm::Sp(field,residual,*context.sources);

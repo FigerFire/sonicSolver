@@ -2,6 +2,9 @@
 
 /// @file SF_equationCoupling.h
 /// @brief 附加方程、界面跳跃与主 Navier–Stokes 方程的耦合接口。
+///
+/// @par 接口约定
+/// 分开调用步准备、RHS 装配和压力校正准备。重初始化使用自己的伪时间阶段，物理时间继续由宿主提交。
 
 #include "core/field/SF_field.h"
 #include "core/residual/SF_residual.h"
@@ -32,10 +35,14 @@ class ILevelSetOperations {
 public:
     virtual ~ILevelSetOperations()=default;
     virtual void validateAdvection(int order,double epsilon,double power,bool csf,bool ghostFluid,double sigma,double width) const=0;
+    /// @brief 开始一次界面重初始化，保存本轮伪时间计算需要的参考状态。
     virtual void beginReinitialization(int order,double pseudoDt,double epsilon,
                                      double power,double signFactor)=0;
+    /// @brief 返回供重初始化使用的参考字段视图，不转移其物理存储。
     virtual State::DistributedFieldView referenceView()=0;
+    /// @brief 执行一个已安排的重初始化阶段；不提交新的物理时间。
     virtual void reinitializeStage()=0;
+    /// @brief 将当前界面几何提供给下游曲率或压力跳跃等消费者。
     virtual void publishGeometry(double physicalDt)=0;
 };
 
@@ -81,12 +88,15 @@ public:
         for (Field* field : fields) if (field) commitStep(*field, dt);
     }
 
+    /// @brief 借用此 patch 的附加输运变量登记表；空指针表示没有该端口。
     virtual State::VariableRegistry* variables(Field&) { return nullptr; }
 
+    /// @brief 借用可选的输运系数及边界端口，以当前 patch 为作用域。
     virtual const ITransportModel* transportModel(const Field&) const {
         return nullptr;
     }
 
+    /// @brief 取得供压力操作读取的界面跳跃条件；没有该模型时可为空。
     virtual const IInterfaceJumpCondition* interfaceJumpCondition(
             const Field&) const {
         return nullptr;

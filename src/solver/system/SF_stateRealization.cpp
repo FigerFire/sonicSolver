@@ -60,15 +60,35 @@ int requiredPackedComponents(const StateRegistry& state,const CompiledExecutionP
 }
 
 void resolveCallInputs(const StateRegistry& state,const std::vector<EquationCall*>& steps) {
-    std::set<std::string> configured;
+    std::map<std::string_view,EquationCall*> byStep;
+    std::map<std::string_view,std::vector<EquationCall*>> byEquation;
+    for(auto* step:steps) {
+        byStep.emplace(step->occurrence,step);
+        byEquation[step->equation].push_back(step);
+    }
+    std::set<std::string_view> configured;
     for(const auto& binding:state.callInputs()) {
-        std::vector<EquationCall*> matches;
-        for(auto* step:steps)if((binding.reference==ReferenceKind::Step?step->occurrence:step->equation)==binding.call)matches.push_back(step);
-        if(matches.size()!=1)throw std::runtime_error("STATE call input binding is missing or ambiguous: "+binding.call+"; use one occurrence ID.");
-        auto* step=matches.front();
+        EquationCall* step=nullptr;
+        if(binding.reference==ReferenceKind::Step) {
+            const auto at=byStep.find(binding.call);
+            if(at!=byStep.end())step=at->second;
+        } else {
+            const auto at=byEquation.find(binding.call);
+            if(at!=byEquation.end() && at->second.size()==1)step=at->second.front();
+        }
+        if(!step)throw std::runtime_error("STATE call input binding is missing or ambiguous: "+binding.call+
+            " from "+binding.origin.source+"; use one HOW occurrence ID.");
         if(!configured.insert(step->occurrence).second || !step->inputs.empty())
             throw std::runtime_error("Duplicate STATE input binding for occurrence: "+step->occurrence);
         step->inputs=binding.reads;
+    }
+    for(const auto* step:steps) {
+        std::set<std::string_view> symbols;
+        for(const auto& read:step->inputs) {
+            const auto context=step->occurrence+" / "+step->equation+" / "+read.symbol;
+            if(!state.contains(read.symbol))throw std::runtime_error("Unknown STATE input: "+context);
+            if(!symbols.insert(read.symbol).second)throw std::runtime_error("Duplicate STATE input: "+context);
+        }
     }
 }
 
@@ -260,9 +280,9 @@ CompiledStateView realizeTarget(const StateRegistry& state,CompiledTarget& targe
 std::vector<FieldPublication> fieldPublications(const StateRegistry& state,const CompiledExecutionProgram& program) {
     std::vector<FieldPublication> publications;
     for(const auto& call:program.steps) {
-        // Legacy whole-model operations publish their own storage. They do not
+        // Whole-model operations publish their own storage. They do not
         // transfer authority for the arrays to independent numerical calls.
-        if(call.legacyProvider)continue;
+        if(call.modelPublishesFields)continue;
         for(const auto& effect:call.stateEffects) {
             if(!effect.publish || !state.contains(effect.symbol))continue;
             const auto& symbol=state.at(effect.symbol);
@@ -345,7 +365,9 @@ void realizeTemporalViews(const StateRegistry& state,CompiledExecutionProgram& p
             for(int stage=0;stage<stages;++stage)
                 if(std::none_of(program.stateViews.begin(),program.stateViews.end(),[&](const auto& v){return v.symbol==read.symbol && v.kind==StateViewKind::Stage && v.stage==stage;}))
                     throw std::runtime_error("Missing Stage publisher: step="+call.source.occurrence+" equation="+call.source.equation+" target="+call.target.symbol+" input="+read.symbol+" stage="+std::to_string(stage));
-    for(const auto& call:program.steps)for(const auto& read:call.stateUses)if(read.version==StateVersion::Frozen) {
+    for(const auto& call:program.steps)for(const auto& read:call.stateUses)if(read.version==StateVersion::Frozen && read.snapshot.empty()) {
+        // Named snapshots (e.g. pressure face response) belong to the
+        // producing operation and are validated by HOW workspace dataflow.
         const auto& symbol=state.at(read.symbol);
         const bool published=std::any_of(program.steps.begin(),program.steps.end(),[&](const auto& producer) {
             return producer.source.stepScoped && (std::find(producer.coefficientStates.begin(),producer.coefficientStates.end(),read.symbol)!=producer.coefficientStates.end()

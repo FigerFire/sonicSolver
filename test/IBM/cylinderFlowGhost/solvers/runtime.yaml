@@ -3,9 +3,9 @@ SonicFile:
   object: solver
   type: runtime
 startTime: 0
-endTime: 1.0
+endTime: 20.0
 CFL: 0.3
-maxDeltaT: 0.01
+maxDeltaT: 0.1
 writeControl: runTime
 writeInterval: 0.1
 writeInitial: true

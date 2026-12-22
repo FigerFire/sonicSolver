@@ -2,6 +2,9 @@
 
 /// @file SF_hypre.h
 /// @brief HYPRE IJ/ParCSR 后端入口。
+///
+/// @par 接口约定
+/// 区分求解器会话的结构、当前矩阵系数和每次右端项。重用后端对象时保持其使用的布局有效，结构变更须显式处理。
 
 #include "solver/linearAlgebra/SF_linearAlgebra.h"
 

@@ -1,0 +1,376 @@
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u cases.py validatedOpen ductMean ductReverse ductY ductZ ductEuler ductSSP ductStatic ductThree ductSeven ductNine badNormal badTangent badEdge badTime badPair badExit badConflict badDirection badMethod badLaw badSource original_subsonicCascade original_transonicCascade subsonicCascade transonicCascade meanILW_subsonicCascade meanILW_transonicCascade static outgoing meanPulse outgoingILW meanPulseILW limit biasFree bias biasILW > validatedOpen.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u immersed.py validatedWalls sheetOccluded sheetEdge sphereOccluded sphereDuct sheet sphere sphereFine sphereSparse sheetClosed sheetOrder sheetThin sheetCentral sheetVariable > validatedWalls.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u local.py validatedKernels open walls stencil jets bound translated > validatedKernels.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u review.py validatedOpen validatedWalls > validatedReview.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u convergence.py validatedKernels validatedKernels > validatedRates.log
+/Applications/Xcode.app/Contents/Developer/usr/bin/python3 -B -u orient.py validatedOpen validatedOpen > validatedMirror.log
+29 completed, 20 rejected for the intended reason. Local criteria passed.
+sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+validatedOpen/ductMean 0
+validatedOpen/ductReverse 0
+validatedOpen/ductY 0
+validatedOpen/ductZ 0
+validatedOpen/ductEuler 0
+validatedOpen/ductSSP 0
+validatedOpen/ductStatic 0
+validatedOpen/ductThree 0
+validatedOpen/ductSeven 0
+validatedOpen/ductNine 0
+validatedOpen/badNormal 1
+validatedOpen/badTangent 1
+validatedOpen/badEdge 1
+validatedOpen/badTime 255
+validatedOpen/badPair 1
+validatedOpen/badExit 255
+validatedOpen/badConflict 1
+validatedOpen/badDirection 1
+validatedOpen/badMethod 255
+validatedOpen/badLaw 1
+validatedOpen/badSource 255
+validatedOpen/original_subsonicCascade 0
+validatedOpen/original_transonicCascade 0
+validatedOpen/subsonicCascade 0
+validatedOpen/transonicCascade 0
+validatedOpen/meanILW_subsonicCascade 0
+validatedOpen/meanILW_transonicCascade 0
+validatedOpen/static 0
+validatedOpen/outgoing 0
+validatedOpen/meanPulse 0
+validatedOpen/outgoingILW 0
+validatedOpen/meanPulseILW 0
+validatedOpen/limit 0
+validatedOpen/biasFree 0
+validatedOpen/bias 0
+validatedOpen/biasILW 0
+sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+validatedWalls/sheetOccluded 1 seconds 0.06701520799999999
+[SF] Fatal: Left: wall cuts characteristic normal from node 7598 to 7608
+validatedWalls/sheetEdge 1 seconds 0.058887542000000015
+[SF] Fatal: Left: wall cuts characteristic tangent from node 7633 to 7668
+validatedWalls/sphereOccluded 1 seconds 0.9628561250000001
+[SF] Fatal: Left: immersed wall obstructs characteristic support
+validatedWalls/sphereDuct 0 seconds 95.681309
+validatedWalls/sheet 0 seconds 45.88494866699999
+validatedWalls/sphere 0 seconds 88.19481687499999
+validatedWalls/sphereFine 0 seconds 84.93965975
+validatedWalls/sphereSparse 1 seconds 0.14466929200000322
+[SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+validatedWalls/sheetClosed 1 seconds 0.13276166599996486
+[SF] Fatal: 3D STL topology does not match sheet/closed selection
+validatedWalls/sheetOrder 1 seconds 0.10608645800004979
+[SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+validatedWalls/sheetThin 1 seconds 1.259941165999976
+[SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+validatedWalls/sheetCentral 255 seconds 0.10537374999995563
+[SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+validatedWalls/sheetVariable 255 seconds 0.10624108399997567
+[SF] Fatal workflow compatibility: ViscousCompatibility requires a serial single-patch PerfectGas hConst flow with constant transport, no turbulence closure and no active sources.
+validatedOpen sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+validatedOpen/badConflict rejected already supplies the coupled state
+validatedOpen/badDirection rejected direction must point inward
+validatedOpen/badEdge rejected incompatible characteristic/symmetry edge
+validatedOpen/badExit rejected reference outlet must be subsonic
+validatedOpen/badLaw rejected unknown parameter meanPressure
+validatedOpen/badMethod rejected Linear or ILW
+validatedOpen/badNormal rejected insufficient real interior nodes
+validatedOpen/badPair rejected requires meanPressure and relaxationTime together
+validatedOpen/badSource rejected no unbound source terms
+validatedOpen/badTangent rejected Insufficient independent tangential nodes
+validatedOpen/badTime rejected finite positive meanPressure
+validatedOpen/bias steps 160 dt 4.772129e-06 4.781683e-06 first stage times 0.0 2.3908414216054946e-06 2.3908414216054946e-06 4.781682843210989e-06
+  frames 21 final 0.0007638785959395 rho,p,T min/max 1.1619672714858682 1.1702660508946046 100005.4884342992 101006.80049382227 299.15316179166166 300.00581022195934
+  inlet p0,T0,direction and exit defect 7.275957614183426e-11 5.684341886080802e-14 0.0 0.0 pMean 101000.00000000001 100005.4884342992 J- change 4.910285109440446
+validatedOpen/biasFree steps 160 dt 4.781683e-06 4.781683e-06 first stage times 0.0 2.3908414216054946e-06 2.3908414216054946e-06 4.781682843210989e-06
+  frames 21 final 0.0007650692549138 rho,p,T min/max 1.1702099237807093 1.1702099237807104 100999.99999999993 101000.00000000003 299.9999999999998 300.0000000000001
+  inlet p0,T0,direction and exit defect 7.275957614183426e-11 5.684341886080802e-14 0.0 9.237055564881302e-14 pMean 101000.00000000001 101000.00000000001 J- change 9.237055564881302e-14
+validatedOpen/biasILW steps 160 dt 4.772136e-06 4.781683e-06 first stage times 0.0 2.3908414216054946e-06 2.3908414216054946e-06 4.781682843210989e-06
+  frames 21 final 0.0007638853853689 rho,p,T min/max 1.161969950988817 1.170264554466874 100005.87195926672 101006.63452399809 299.15361920586247 300.00570088540417
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 0.0 0.0 pMean 101000.00000000001 100005.87195926672 J- change 4.9079855640534
+validatedOpen/ductEuler steps 6 dt 2.972573e-06 2.972797e-06 first stage times 0.0
+  frames 7 final 1.783606221669e-05 rho,p,T min/max 1.1577915469647142 1.1663894952447973 99919.93242385621 100662.13983243948 299.861038892676 300.1129863293219
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.965017534417029e-13 pMean 100296.20029226656 100261.56452665366 J- change 0.1655876318044404
+  first-step stages 1 max abs J- error 6.499661919789901e-13 naive rate gap 875.0716170638443 canonical faces exact, local owners only
+validatedOpen/ductMean steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734703 1.166393796002582 99921.24906493051 100662.30163703073 299.861059316069 300.11245381585906
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.609191055024667e-13 pMean 100296.20029226656 100261.95590878135 J- change 0.16403573151492648
+  first-step stages 4 max abs J- error 9.074112988782801e-13 naive rate gap 875.0716170638443 canonical faces exact, local owners only
+validatedOpen/ductNine steps 6 dt 2.972589e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610452726e-05 rho,p,T min/max 1.1578054851197317 1.1663523800996678 99921.46902227678 100658.93609119389 299.86079016239665 300.11241396567567
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.916167721333522e-13 pMean 100296.20029226656 100262.094947839 J- change 0.16401897400225435
+validatedOpen/ductReverse steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734725 1.1663937960025819 99921.24906493066 100662.30163703073 299.8610593160695 300.1124538158591
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.826517212095041e-13 pMean 100296.20029226656 100261.95590878135 J- change 0.16403573151496537
+validatedOpen/ductSSP steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 2.972797197335174e-06 1.486398598667587e-06
+  frames 7 final 1.783610167761e-05 rho,p,T min/max 1.1578030210515011 1.1663937670174174 99921.24929397862 100662.29897288507 299.8610597948999 300.1124537667097
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.940176294241041e-13 pMean 100296.20029226656 100261.95551683064 J- change 0.1640357278807605
+  first-step stages 3 max abs J- error 8.898645709187747e-13 naive rate gap 875.0716170638443 canonical faces exact, local owners only
+validatedOpen/ductSeven steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610309707e-05 rho,p,T min/max 1.1578029917607293 1.1663740067176545 99921.25325532569 100660.68817101228 299.8609203867426 300.112426373238
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 8.006928453596629e-13 pMean 100296.20029226656 100262.02817983653 J- change 0.16403000569052398
+validatedOpen/ductStatic steps 6 dt 2.972483e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783571997652e-05 rho,p,T min/max 1.1581254239077234 1.1661560021628163 99959.87294957759 100630.42684025453 299.28440243941657 300.1125331697757
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 1.1368683772161603e-13 0.0 2.9103830456733704e-11 pMean 100000.0 100000.0 J- change 0.0
+validatedOpen/ductThree steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610134227e-05 rho,p,T min/max 1.1578047497296031 1.1664137087893187 99921.38929001286 100663.94431479218 299.8611909909984 300.11247947247995
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 6.55737588071507e-13 pMean 100296.20029226656 100261.8747630961 J- change 0.16403822383303213
+validatedOpen/ductY steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734714 1.1663937960025845 99921.24906493055 100662.3016370309 299.8610593160694 300.11245381585906
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.555692183025542e-13 pMean 100296.20029226656 100261.95590878138 J- change 0.16403573151495562
+validatedOpen/ductZ steps 6 dt 2.972588e-06 2.972797e-06 first stage times 0.0 1.486398598667587e-06 1.486398598667587e-06 2.972797197335174e-06
+  frames 7 final 1.783610162058e-05 rho,p,T min/max 1.1578030190734705 1.1663937960025839 99921.24906493048 100662.30163703085 299.86105931606915 300.11245381585917
+  inlet p0,T0,direction and exit defect 1.6007106751203537e-10 5.684341886080802e-14 0.0 7.693151671261944e-13 pMean 100296.20029226656 100261.95590878138 J- change 0.1640357315148971
+validatedOpen/limit steps 3 dt 1e-06 1e-06 first stage times 0.0 5e-07 5e-07 1e-06
+  frames 4 final 3e-06 rho,p,T min/max 1.162506153208606 1.1702120569238341 100061.27958018193 101000.34343884735 299.18130328419477 300.00047325286914
+  inlet p0,T0,direction and exit defect 5.820766091346741e-11 0.0 0.0 0.0 pMean 101000.00000000001 100061.27958018193 J- change 4.745738669890381
+validatedOpen/meanILW_subsonicCascade steps 3 dt 5e-08 5e-08 first stage times 0.0 2.5e-08 2.5e-08 5e-08
+  frames 4 final 1.5e-07 rho,p,T min/max 1.1733724623771546 1.218715141823745 96945.69030401619 103028.57907314284 287.1813769244353 294.9907400892077
+  inlet p0,T0,direction and exit defect 4.3655745685100555e-11 5.684341886080802e-14 2.220446049250313e-16 0.0 pMean 99999.99999999999 99999.99999999999 J- change -1.4210854715202004e-14
+validatedOpen/meanILW_transonicCascade steps 3 dt 1.254275e-07 1.256371e-07 first stage times 0.0 6.281856449546807e-08 6.281856449546807e-08 1.2563712899093613e-07
+  frames 4 final 3.766020540272e-07 rho,p,T min/max 1.143119526346345 1.283190135354405 93931.3668520621 111071.45015259214 285.51472066661194 300.93779777672506
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 2.220446049250313e-16 2.516328173051318e-13 pMean 100000.00000000001 100000.0 J- change -6.100598642931232e-14
+validatedOpen/meanPulse steps 560 dt 4.779399e-06 4.78161e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  frames 15 final 0.002677130340743 rho,p,T min/max 1.15856177175933 1.1586452763995154 99992.51948764527 100002.60896403607 299.993589680831 300.00223672962545
+  inlet p0,T0,direction and exit defect 1.1641532182693481e-10 0.0 0.0 0.0 pMean 100000.00000000001 99996.96702493387 J- change 0.015028643076848558
+  peak Pa 7.521561056302744 frames in window 4
+validatedOpen/meanPulseILW steps 560 dt 4.77942e-06 4.781644e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  frames 15 final 0.002677143625378 rho,p,T min/max 1.1585909643304837 1.1586241566664142 99996.04637335049 100000.0567934015 299.99661181362217 300.0000487475549
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 0.0 0.0 pMean 100000.00000000001 99996.95714039593 J- change 0.015109764016492774
+  peak Pa 3.9573276324226754 frames in window 4
+validatedOpen/original_subsonicCascade steps 3 dt 5e-08 5e-08 first stage times 0.0 2.5e-08 2.5e-08 5e-08
+  reference cache/original_subsonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 1.5e-07 rho,p,T min/max 1.1733724623771546 1.218715141823745 96945.69030401619 103028.57907314284 287.1813769244353 294.9907400892077
+validatedOpen/original_transonicCascade steps 3 dt 1.255868e-07 1.256371e-07 first stage times 0.0 6.281856449546807e-08 6.281856449546807e-08 1.2563712899093613e-07
+  reference cache/original_transonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 3.76837341102e-07 rho,p,T min/max 1.1430861455140107 1.2832342223239432 93928.1132742562 111077.43925475173 285.5130575668518 300.9431744092001
+validatedOpen/outgoing steps 560 dt 4.779407e-06 4.781646e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  reference ../characteristic/outgoing
+  identical SHA256 16 files and every dt/time
+  frames 15 final 0.002677141849765 rho,p,T min/max 1.1585929112847888 1.1586532325543926 99996.28158410917 100003.5703227531 299.99681333615183 300.0030606989182
+  inlet p0,T0,direction and exit defect 1.1641532182693481e-10 5.684341886080802e-14 0.0 4.908159992257806e-13 pMean 100000.00000000001 99999.99398277901 J- change 3.868565590212005e-13
+  peak Pa 3.767014610901242 frames in window 4
+validatedOpen/outgoingILW steps 560 dt 4.779424e-06 4.78168e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  frames 15 final 0.002677155024159 rho,p,T min/max 1.1586220942815932 1.158625552110401 99999.80738150896 100000.22533746569 299.99983452064356 300.0001930600731
+  inlet p0,T0,direction and exit defect 1.0186340659856796e-10 5.684341886080802e-14 0.0 6.889871050992323e-13 pMean 100000.00000000001 99999.99980251807 J- change -1.2079429319373011e-13
+  peak Pa 0.24240348978491966 frames in window 4
+validatedOpen/static steps 560 dt 4.778561e-06 4.780761e-06 first stage times 0.0 2.3897170644032832e-06 2.3897170644032832e-06 4.7794341288065664e-06
+  reference ../characteristic/static
+  identical SHA256 16 files and every dt/time
+  frames 15 final 0.002676856366727 rho,p,T min/max 1.1578351719288813 1.1586237108584019 99904.73715849067 100000.00123874881 299.9183244200517 300.0000122535327
+  inlet p0,T0,direction and exit defect 1.3096723705530167e-10 5.684341886080802e-14 0.0 1.4551915228366852e-11 pMean 100000.00000000001 100000.0 J- change 0.0
+  peak Pa 96.05549185878772 frames in window 4
+validatedOpen/subsonicCascade steps 3 dt 5e-08 5e-08 first stage times 0.0 2.5e-08 2.5e-08 5e-08
+  reference ../characteristic/subsonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 1.5e-07 rho,p,T min/max 1.1733724623771546 1.218715141823745 96945.69030401619 103028.57907314284 287.1813769244353 294.9907400892077
+  inlet p0,T0,direction and exit defect 5.820766091346741e-11 5.684341886080802e-14 2.220446049250313e-16 2.1316282072803006e-13 pMean 99999.99999999983 99999.99999999983 J- change 2.1316282072803006e-13
+validatedOpen/transonicCascade steps 3 dt 1.254408e-07 1.256371e-07 first stage times 0.0 6.281856449546807e-08 6.281856449546807e-08 1.2563712899093613e-07
+  reference ../characteristic/transonicCascade
+  identical SHA256 5 files and every dt/time
+  frames 4 final 3.766203153254e-07 rho,p,T min/max 1.14311693527969 1.2831935574184294 93931.114289241 111071.91507263275 285.5145914943045 300.9382153836734
+  inlet p0,T0,direction and exit defect 1.1641532182693481e-10 1.1368683772161603e-13 2.220446049250313e-16 1.4551915228366852e-11 pMean 100000.00000000001 100000.00000000001 J- change 0.0
+validatedOpen/ductReverse max Q differences in aligned frame 7.105427357601002e-15 3.0269120543380268e-12 1.513789094076401e-13 1.208477762304483e-13 1.2223608791828156e-09 p 5.093170329928398e-10
+validatedOpen/ductY max Q differences in aligned frame 1.021405182655144e-14 2.7924329515371937e-12 1.2401191185062999e-13 1.2141676553056868e-13 1.57160684466362e-09 p 6.548361852765083e-10
+validatedOpen/ductZ max Q differences in aligned frame 6.661338147750939e-15 2.7711166694643907e-12 1.2012613126444194e-13 1.1390888232654106e-13 1.0477378964424133e-09 p 4.511093720793724e-10
+validatedWalls sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+validatedWalls/sheet steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.2249999999742787 1.2250000000359071 101324.99999746268 101325.00000393711 288.1528852590165 288.15288526418897
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=1380 minDonors=1680 maxGain=358.834 maxConstraint=5.86197e-16 maxReproduction=1.55902e-13 single=1380 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0
+validatedWalls/sheetCentral rejected boundary requires active CENTRAL6 viscous diffusion
+validatedWalls/sheetClosed rejected topology does not match
+validatedWalls/sheetEdge rejected wall cuts characteristic tangent
+validatedWalls/sheetOccluded rejected wall cuts characteristic normal
+validatedWalls/sheetOrder rejected explicit integer order in 1..5
+validatedWalls/sheetThin rejected Visible donor matrix: numerical rank
+validatedWalls/sheetVariable rejected constant transport
+validatedWalls/sphere steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.2249997986292014 1.225000201335088 101324.97833943041 101325.02230723356 288.1528710298536 288.1529013403613
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=2294 minDonors=1257 maxGain=135.878 maxConstraint=3.19852e-15 maxReproduction=1.72414e-14 single=2294 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.00315899
+validatedWalls/sphereDuct steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.1642737145933262 1.1647475805340513 100245.82234632087 100307.57409936454 299.95329631372533 300.0159603667472
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=2294 minDonors=1484 maxGain=127.816 maxConstraint=2.21193e-15 maxReproduction=8.96453e-15 single=2294 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.00315899
+  inlet p0,T0,direction and exit defect 7.275957614183426e-11 5.684341886080802e-14 0.0 1.0145495554780837e-12 pMean 100299.99999999999 100245.82863203809 J- change 0.26909090247258405
+validatedWalls/sphereFine steps 3 dt 1e-05 1e-05 first stage times 0.0 5e-06 5e-06 1e-05
+  frames 4 final 3e-05 rho,p,T min/max 1.2249997986294048 1.2250001854373385 101324.97833939771 101325.0206532102 288.15287102971274 288.15290037614835
+  [SF] IBM ViscousCompatibility: order=5 degree=6 slots=2292 minDonors=1257 maxGain=129.083 maxConstraint=2.40882e-15 maxReproduction=1.78371e-14 single=2292 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=3.00038e-05
+validatedWalls/sphereOccluded rejected immersed wall obstructs characteristic support
+validatedWalls/sphereSparse rejected needs 28 independent samples
+open SHA256 b5ad7dccd37a0fa86c6562f57a0b6acca019145f30cf00e76c7c82f6e57887a0
+open passed
+walls SHA256 fa210a5d8f1f9fe6aeef9a2e6762940574a8bd777ebb43b91cb2f17cbecd0afa
+walls passed
+stencil SHA256 429a9732d1f5051b42977f3afbbb190a3e1e4f63ffa0ea049d45fd9940439be9
+stencil passed
+jets SHA256 30c595f11dc016cbee1434cb7a475e140181414e1fc199d5a4d32636cbf1eefc
+jets passed
+bound SHA256 8ec9f80906f16227b97dcd1b897c67a684fbc31eaeb13d39260d37032ad587d8
+bound passed
+translated SHA256 c97087790b182036e8856c4d513159db68cf72396ac70abe576b3a5642b7c7db
+translated passed
+open: law viscous r last_h trace_err extension_err final_rate
+0 0 3 0.005 1.5025726996e-08 8.04570096991e-07 3.1338236172733738
+0 0 5 0.005 1.73095426881e-11 3.98421962089e-10 5.648976954324534
+0 0 7 0.005 2.0872192863e-14 1.51967327611e-12 7.725919478512673
+0 0 9 0.005 1.6644019496e-11 4.74011851992e-09 10.611596349722047
+0 1 3 0.005 1.5025726996e-08 5.83813567046e-07 3.2025117149055027
+0 1 5 0.005 1.73095426881e-11 4.36350650057e-10 4.989834624231425
+0 1 7 0.005 2.0872192863e-14 1.00208730203e-12 7.900488230543402
+0 1 9 0.005 1.6644019496e-11 3.52393314529e-09 10.753895028295934
+1 0 3 0.005 5.93834320606e-09 8.45291770135e-07 3.183807795678876
+1 0 5 0.005 6.84080569968e-12 4.50486314918e-10 5.676152467267591
+1 0 7 0.005 8.71525074331e-15 1.63047353396e-12 7.706106430906696
+1 0 9 0.005 6.57857102127e-12 4.83464379641e-09 10.610999471005105
+1 1 3 0.005 5.93834453833e-09 7.77135562791e-07 3.20373617476386
+1 1 5 0.005 6.84080569968e-12 3.84899279116e-10 5.689975837829021
+1 1 7 0.005 8.93729534823e-15 1.50945922428e-12 7.716493334242763
+1 1 9 0.005 6.57857102127e-12 4.57562721046e-09 10.651928643711175
+2 0 3 0.005 1.06706983805e-08 8.39615282855e-07 3.1772813776318305
+2 0 5 0.005 1.22931109736e-11 4.43387548898e-10 5.67288749094049
+2 0 7 0.005 1.62647673108e-14 1.62270197279e-12 7.702841791448252
+2 0 9 0.005 1.18201559651e-11 4.82300444027e-09 10.61107687402218
+2 1 3 0.005 1.06707074843e-08 7.26114719685e-07 3.2117868213111667
+2 1 5 0.005 1.22931109736e-11 6.18092910187e-10 5.015972855263545
+2 1 7 0.005 1.62647673108e-14 1.48298040514e-12 7.659260687766287
+2 1 9 0.005 1.18201559651e-11 4.39164926647e-09 10.681377118978563
+wall: sphere r analytic_ghost_rate analytic_rhs_rate stl_last_h stl_ghost_err stl_ghost_rate stl_rhs_err stl_rhs_rate uncut_rhs_err
+0 1 3.4896241243346844 0.8728158589389241 0.000625 4.5619324051671e-07 3.1910096617949018 0.0091819018472545 0.9788705653132401 1.422160167408e-10
+0 2 4.2816394794192245 1.9346360033910504 0.000625 2.4748789684281e-09 4.255241899581625 1.2719259139704e-05 1.985965168448195 1.422160167408e-10
+0 3 4.848765511724163 2.725266895401076 0.000625 9.3107743737164e-12 5.2088581191951535 5.3811309630447e-08 2.9598511887047128 1.422160167408e-10
+0 4 6.293259200800036 3.823062481958346 0.0025 1.0296119512532e-10 6.388869695474929 1.2376740965436e-08 4.379237909561436 4.3770542745847e-12
+0 5 7.544303895218575 5.092024967128759 0.0025 1.3192558157016e-11 6.998460302351909 1.4777373769093e-09 5.07531115806779 4.3770542745847e-12
+1 1 3.5323106388783727 0.8713851137065152 0.000625 2.7540389169189e-07 3.2249447750352456 0.0061639075422353 0.9795713951633502 1.213189548821e-10
+1 2 4.270558322552365 1.948237027951979 0.000625 1.3367627005323e-09 4.312108258964131 8.6724272891914e-06 1.9875894385126611 1.213189548821e-10
+1 3 6.077910828034062 2.824020432757634 0.000625 4.4639847374128e-12 5.281783844933887 1.8855596195522e-08 2.980460190263938 1.213189548821e-10
+1 4 5.837999550706558 3.903419278156849 0.0025 6.1483262925321e-11 6.952607993442888 1.1449265535646e-08 3.974412244435808 1.2299272711402e-11
+1 5 8.583351450812998 4.898073254447894 0.0025 1.4359624600502e-11 7.106660002210906 1.6954911918887e-09 4.909726652625063 1.2299272711402e-11
+translated sphere r=5, last h, ghost error/rate, residual error/rate 0.0025 4.6064485559327e-11 5.425014717543548 1.743029054424e-09 4.873858121566423
+scaled geometry coefficient errors, last grid jet h 0.0025 r 5 count 93 max 2.117582368e-21 2.222977301e-18 1.694600712e-17 8.260271195e-16 1.806144899e-14 2.483321446e-13 1.14903143e-12
+all rate criteria passed
+Q 0 [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+Q 1 [2.22044605e-16 1.42108547e-14 2.44249065e-15 1.22124533e-15
+ 5.82076609e-11] (3, 6, 30, 4)
+Q physical [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+Q 2 [2.22044605e-16 1.42108547e-14 2.44249065e-15 1.22124533e-15
+ 5.82076609e-11] (3, 6, 30, 4)
+Q physical [0. 0. 0. 0. 0.] (0, 0, 0, 0)
+F0 [3.29597460e-17 6.03961325e-14 4.16333634e-17 1.00089208e-14
+ 8.18545232e-12] (7, 6, 9, 4)
+F1 [5.49690501e-17 7.88917542e-14 1.13686838e-13 7.33495843e-14
+ 1.68114411e-11] (10, 7, 9, 4)
+F2 [2.27376466e-17 5.82084429e-15 2.27453757e-17 1.03028697e-13
+ 7.94748989e-12] (7, 6, 20, 4)
+R [1.24440527e-11 2.50474841e-09 3.33966454e-09 3.23416316e-09
+ 2.95415521e-06] (3, 8, 1, 4)
+Q 10 [8.43769499e-15 9.66338121e-13 7.38564765e-12 6.32346953e-12
+ 2.32830644e-09] (1, 10, 0, 4)
+Q physical [2.22044605e-15 7.03437308e-13 2.45636844e-14 1.41553436e-14
+ 4.65661287e-10] (8, 2, 24, 4)
+F0 [1.38777878e-16 6.39488462e-14 7.97140132e-14 4.33333924e-14
+ 4.27462510e-11] (10, 7, 0, 4)
+F1 [7.27579067e-17 7.91467586e-14 1.13686838e-13 7.33525551e-14
+ 1.67830194e-11] (7, 5, 7, 4)
+F2 [6.80472389e-17 3.46810254e-14 7.06032455e-16 1.03028697e-13
+ 1.39099843e-11] (2, 6, 24, 4)
+R [3.41415785e-11 9.16014642e-09 1.87046680e-08 1.26148905e-08
+ 1.11879781e-05] (8, 7, 0, 4)
+Q 18 [3.04201109e-14 2.41584530e-12 7.65187913e-12 5.79350456e-12
+ 3.25962901e-09] (9, 2, 30, 4)
+Q physical [5.55111512e-15 1.63424829e-12 4.57966998e-14 2.47484325e-14
+ 1.01863407e-09] (4, 3, 24, 4)
+F0 [3.69496100e-16 9.23705556e-14 7.07975345e-14 4.09811074e-14
+ 1.06410880e-10] (0, 10, 0, 4)
+F1 [1.09992310e-16 7.94364574e-14 1.35003120e-13 7.33525410e-14
+ 1.67261760e-11] (9, 4, 3, 4)
+F2 [8.29143611e-17 6.57284557e-14 1.40425865e-15 1.03028697e-13
+ 1.77493575e-11] (4, 3, 24, 4)
+R [6.09077233e-11 1.90120772e-08 1.69602572e-08 1.21299308e-08
+ 1.96397305e-05] (0, 10, 0, 4)
+Q 26 [2.84217094e-14 2.93454150e-12 9.95759031e-12 7.60469465e-12
+ 4.97675501e-09] (13, 10, 0, 4)
+Q physical [4.21884749e-15 1.63424829e-12 6.61692923e-14 5.24580379e-14
+ 7.85803422e-10] (2, 2, 24, 4)
+F0 [3.46944695e-16 9.94759830e-14 9.09411435e-14 5.35960165e-14
+ 1.07775122e-10] (0, 1, 0, 4)
+F1 [9.07206168e-17 7.91797183e-14 1.49213975e-13 7.33554925e-14
+ 1.92130756e-11] (9, 11, 7, 4)
+F2 [9.11678502e-17 7.12954001e-14 3.91180144e-15 1.10134124e-13
+ 1.99307237e-11] (5, 1, 24, 4)
+R [7.28839211e-11 1.96450856e-08 1.83063094e-08 1.24200596e-08
+ 2.11577863e-05] (6, 3, 0, 4)
+final sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+validated sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+validatedOpen/badConflict same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badDirection same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badEdge same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badExit same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badLaw same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badMethod same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badNormal same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badPair same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badSource same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badTangent same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/badTime same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedOpen/bias same inputs, time and dt for 160 steps, identical VTS/PVD 22 stage CSV 0
+validatedOpen/biasFree same inputs, time and dt for 160 steps, identical VTS/PVD 22 stage CSV 0
+validatedOpen/biasILW same inputs, time and dt for 160 steps, identical VTS/PVD 22 stage CSV 0
+validatedOpen/ductEuler same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 10
+validatedOpen/ductMean same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 34
+validatedOpen/ductNine same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 0
+validatedOpen/ductReverse same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 34
+validatedOpen/ductSSP same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 26
+validatedOpen/ductSeven same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 0
+validatedOpen/ductStatic same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 0
+validatedOpen/ductThree same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 0
+validatedOpen/ductY same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 0
+validatedOpen/ductZ same inputs, time and dt for 6 steps, identical VTS/PVD 8 stage CSV 0
+validatedOpen/limit same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedOpen/meanILW_subsonicCascade same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedOpen/meanILW_transonicCascade same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedOpen/meanPulse same inputs, time and dt for 560 steps, identical VTS/PVD 16 stage CSV 0
+validatedOpen/meanPulseILW same inputs, time and dt for 560 steps, identical VTS/PVD 16 stage CSV 0
+validatedOpen/original_subsonicCascade same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedOpen/original_transonicCascade same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedOpen/outgoing same inputs, time and dt for 560 steps, identical VTS/PVD 16 stage CSV 0
+validatedOpen/outgoingILW same inputs, time and dt for 560 steps, identical VTS/PVD 16 stage CSV 0
+validatedOpen/static same inputs, time and dt for 560 steps, identical VTS/PVD 16 stage CSV 0
+validatedOpen/subsonicCascade same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedOpen/transonicCascade same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedWalls/sheet same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedWalls/sheetCentral same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedWalls/sheetClosed same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedWalls/sheetOrder same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedWalls/sheetThin same inputs, time and dt for 0 steps, identical VTS/PVD 2 stage CSV 0
+validatedWalls/sheetVariable same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedWalls/sphere same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedWalls/sphereDuct same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedWalls/sphereFine same inputs, time and dt for 3 steps, identical VTS/PVD 5 stage CSV 0
+validatedWalls/sphereOccluded same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+validatedWalls/sphereSparse same inputs, time and dt for 0 steps, identical VTS/PVD 0 stage CSV 0
+unchanged cases 47 identical VTS/PVD 283 identical stage CSV 104
+sheetOccluded identical inputs
+visibilityBefore/sheetOccluded sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+  [SF] IBM solid cells (including exact wall nodes): 0
+  [SF] IBM disconnected faces: 9
+  [SF] Step time: time=1.000000e-05, dt=1.000000e-05
+  [SF] Step time: time=2.000000e-05, dt=1.000000e-05
+  [SF] Step time: time=3.000000e-05, dt=1.000000e-05
+validatedWalls/sheetOccluded sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+  [SF] IBM solid cells (including exact wall nodes): 0
+  [SF] Fatal: Left: wall cuts characteristic normal from node 7598 to 7608
+sheetEdge identical inputs
+edgeBefore/sheetEdge sonicSolver SHA256 a88bc411ce4d63ed15d3164a9fdf73d89d182efebb4da1c6f5233992da684657
+  [SF] IBM solid cells (including exact wall nodes): 0
+  [SF] IBM disconnected faces: 6
+  [SF] Step time: time=1.000000e-05, dt=1.000000e-05
+  [SF] Step time: time=2.000000e-05, dt=1.000000e-05
+  [SF] Step time: time=3.000000e-05, dt=1.000000e-05
+validatedWalls/sheetEdge sonicSolver SHA256 ac196fb081cfa25946b93befc439e5d157ddbef1fb7a03c0b9c7778234839240
+  [SF] IBM solid cells (including exact wall nodes): 0
+  [SF] Fatal: Left: wall cuts characteristic tangent from node 7633 to 7668
+open identical numerical rows 108
+walls identical numerical rows 50
+stencil identical numerical rows 50
+jets identical numerical rows 25
+bound identical numerical rows 62
+translated identical numerical rows 5

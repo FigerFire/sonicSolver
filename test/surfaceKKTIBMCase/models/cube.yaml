@@ -1,5 +1,0 @@
-# cube model module.
-SonicFile:
-  object: models
-  type: cube
-file: mesh/geometry/cube.stl

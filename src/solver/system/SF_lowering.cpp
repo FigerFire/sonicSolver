@@ -7,7 +7,9 @@
 #include "SF_numericalCompiler.h"
 #include "SF_solvePlan.h"
 #include "SF_providerResolver.h"
+#include "SF_pressureCoupling.h"
 #include "core/system/SF_operationIds.h"
+#include "core/system/SF_how.h"
 #include <algorithm>
 #include <map>
 #include <cmath>
@@ -32,9 +34,8 @@ ExecutionScope processRoot(const ExecutionProgram& program) {
                 throw std::runtime_error("Push requires a nonempty body and the configured unique time recipe/dt");
             node.kind=ExecutionKind::Sequence;
             for(auto& child:node.children)self(self,child,true);
-            ExecutionScope accept;accept.kind=ExecutionKind::Commit;accept.id=node.id+".accept";accept.order=1000000000;
-            accept.origin={OriginKind::Generated,"Push successful exit: physical publication and unique clock"};
-            node.children.push_back(std::move(accept));
+            node.children.push_back(How::scope(ExecutionKind::Commit,node.id+".accept",{},1000000000,
+                {OriginKind::Generated,"Push successful exit: physical publication and unique clock"}));
             return;
         }
         if(inside && node.kind==ExecutionKind::Commit && node.commitSources.empty())
@@ -407,7 +408,7 @@ SolvePlanNode lowerTree(const CompiledExecutionProgram& program) {
 // Resolve cross-call references while the authored tree is stable. No addresses
 // from this pass survive the subsequent recipe expansion.
 void compileCalls(const ExecutableEquationSystem& system,const StateRegistry& state,
-        const std::vector<NumericalBinding>& bindings,const ProviderRegistry& registry,
+        const std::vector<NumericalBinding>& bindings,
         const CompiledTimeRecipe* time,CompiledExecutionProgram& result) {
     std::vector<ExecutionScope*> calls;
     const auto collect=[&](const auto& self,ExecutionScope& node,bool stage=false,bool step=false)->void {
@@ -474,15 +475,14 @@ void compileCalls(const ExecutableEquationSystem& system,const StateRegistry& st
     for (const auto& binding:bindings) {
         if (binding.equation.empty() || (binding.method.empty() && binding.occurrence.empty() && binding.operators.empty()))
             throw std::runtime_error("Numerical binding requires equation and provider.");
-        if (std::none_of(steps.begin(),steps.end(),
-            [&](const EquationCall* call) {
-                return (binding.equation=="*" || call->equation==binding.equation)
-                    && (binding.occurrence.empty() || call->occurrence==binding.occurrence);
+        if (std::none_of(calls.begin(),calls.end(),
+            [&](const ExecutionScope* call) {
+                return appliesToCall(binding,call->step,call->kind==ExecutionKind::BlockSolve);
             }))
-            throw std::runtime_error("Numerical binding addresses no execution occurrence: "+binding.equation);
+            throw std::runtime_error("Numerical binding addresses no execution occurrence: "+binding.equation+" / "+binding.occurrence);
     }
     for(const auto* site:calls) {
-        auto compiled=NumericalCompiler::compileCall(system,state,*site,bindings,registry,time);
+        auto compiled=NumericalCompiler::compileCall(system,state,*site,bindings,time);
         auto stateView=realizeTarget(state,compiled.target);
         const auto existing=std::find_if(result.stateViews.begin(),result.stateViews.end(),
             [&](const auto& view) { return view.symbol==stateView.symbol && view.kind==stateView.kind; });
@@ -499,14 +499,13 @@ CompiledExecutionProgram compileProgram(
         const ExecutableEquationSystem& system,const StateRegistry& state,
         const ExecutionProgram& program,
         const std::vector<NumericalBinding>& bindings,
-        const ProviderRegistry& registry,
         const CompiledTimeRecipe* time,
-        const ITemporalMethod* temporalMethod) {
+        bool standaloneStages) {
     CompiledExecutionProgram result;
     ExecutionScope root=processRoot(program);
     if (!program.explicitOrder) {
         orderExecution(root);
-        composeDefaultPlacement(program,root);
+        placeDefaultScopes(program,root);
     }
     const auto address=[&](const auto& self,ExecutionScope& scope)->void {
         for (std::size_t i=0;i<scope.children.size();++i) {
@@ -517,7 +516,7 @@ CompiledExecutionProgram compileProgram(
         }
     };
     address(address,root);
-    validatePlacement(program,root);
+    if(program.explicitOrder)validatePlacement(program,root);
     const auto explicitFrequency=[&](const auto& self,const ExecutionScope& scope)->bool {
         return scope.frequency!=ExecutionFrequency::Inherit
             || std::any_of(scope.children.begin(),scope.children.end(),[&](const auto& child){return self(self,child);});
@@ -529,7 +528,11 @@ CompiledExecutionProgram compileProgram(
         if(residual.id.empty() || !declaredResiduals.insert(residual.id).second)throw std::runtime_error("Duplicate/empty residual definition: "+residual.id);
         if(residual.members.empty())result.residuals.push_back(residual);
     }
-    compileCalls(system,state,bindings,registry,time,result);
+    compileCalls(system,state,bindings,time,result);
+    if(!program.explicitOrder) {
+        orderDefaultCalls(program,state,result);
+        validatePlacement(program,result.root);
+    }
 
     if(recipeScope)expandRecipeScope(result.root,result.steps);
     std::vector<const ExecutionScope*> parents;
@@ -710,6 +713,17 @@ CompiledExecutionProgram compileProgram(
         local(local,call.fragment);
         if(call.backendOperation==OpIds::TimeCommit)throw std::runtime_error("A numerical equation call cannot be the physical clock: "+call.source.occurrence);
     }
+    // The serial packed residual body can use the same barriers even with
+    // one owner. Leave programs with other calls to their existing lowering.
+    if (standaloneStages && time && time->id()==FDM::TimeRecipeId::ClassicalRK4
+        && !result.steps.empty() && !result.steps.front().temporalOwner.empty()
+        && std::all_of(result.steps.begin(),result.steps.end(),[&](const auto& call) {
+            return call.temporalResidual && call.temporalOwner==result.steps.front().temporalOwner
+                && !call.temporalStagePrepare.empty() && !call.temporalRhs.empty()
+                && !call.temporalAdvance.empty() && !call.temporalPublish.empty();
+        })) {
+        for (auto& call:result.steps) call.synchronousStages=true;
+    }
     bool needsCommit=false;for(const auto& call:result.steps)needsCommit=needsCommit || call.temporalResidual || !call.physicalPublication.operation.empty();
     const auto hasCommit=[&](const auto& self,const ExecutionScope& scope)->bool {
         if(scope.kind==ExecutionKind::Commit && scope.commitSources.empty())return true;
@@ -728,8 +742,6 @@ CompiledExecutionProgram compileProgram(
     const bool stageBody=stages!=nullptr;
     if(stageLocal && transient.empty())throw std::runtime_error("Stage algebraic evaluation requires an implemented temporal group");
     if (!transient.empty() && time) {
-        if (!temporalMethod || temporalMethod->id()!=time->id())
-            throw std::runtime_error("Explicit calls require a selected temporal recipe.");
         const auto compatible=[&](const auto& self,const ExecutionScope& node)->bool {
             if (node.kind==ExecutionKind::StageLoop) return stageBody;
             if (node.kind==ExecutionKind::Loop) {
@@ -876,17 +888,10 @@ CompiledExecutionProgram compileProgram(
         if(stageBody || transient.size()!=result.steps.size()) {
             auto placement=stepPlacement(result);prefix=std::move(placement.first);suffix=std::move(placement.second);
         }
-        result.temporalRoot=temporalMethod->compileFragment(*time,firstResidual,residualCalls,result.temporalParticipants,prefix);
-        if(stageBody) {
-            auto at=std::find_if(result.temporalRoot.children.begin(),result.temporalRoot.children.end(),[](const auto& n){return n.kind==PlanNodeKind::StageLoop;});
-            if(at==result.temporalRoot.children.end())throw std::runtime_error("Selected recipe omitted its StageLoop");
-            auto first=std::find_if(at->children.begin(),at->children.end(),[&](const auto& n){return n.operation==result.temporalParticipants.front().rhs;});
-            auto last=std::find_if(first,at->children.end(),[](const auto& n){return n.operation==TemporalOps::RhsReady;});
-            if(first==at->children.end() || last==at->children.end())throw std::runtime_error("Selected recipe omitted its RHS barriers");
-            // Preparation/coefficient publication stays before this interval, unchanged.
-            first=at->children.erase(first,last);auto evaluations=stageEvaluations(result);
-            at->children.insert(first,evaluations.begin(),evaluations.end());
-        }
+        // HOW determines the evaluation order. The recipe surrounds it with stage barriers once.
+        const auto evaluations=stageBody ? stageEvaluations(result) : std::vector<SolvePlanNode>{};
+        result.temporalRoot=compileTemporalFragment(firstResidual,*time,residualCalls,
+            result.temporalParticipants,prefix,evaluations);
         result.temporalRoot.children.insert(result.temporalRoot.children.end(),suffix.begin(),suffix.end());
         if (phased) {
             SolvePlanNode barrier;barrier.id=barrier.operation=TemporalOps::PublishReady;
@@ -997,14 +1002,11 @@ std::string validateTemporalPlan(const CompiledSolvePlan& plan,int stages) {
 }
 
 void compileSystem(ResolvedSimulationSystem& result,const ExecutionProgram& executionProgram,
-        NumericalSelection& selected,
-        bool additionalContributions) {
+        NumericalSelection& selected,bool standaloneStages) {
     result.realization=compileStateRealization(result.executableSystem.state,result.executableSystem.constraints);
-    const auto temporalMethods=builtinTemporalMethods();
-    const auto& temporalMethod=temporalMethods.at(selected.recipes.time.id());
-    const auto compiledTime=temporalMethod.compile(selected.recipes.time);
+    const auto compiledTime=compileTimeRecipe(selected.recipes.time);
     auto compiledExecution=compileProgram(result.executableSystem,result.executableSystem.state,executionProgram,
-        selected.bindings,builtinProviders(),&compiledTime,&temporalMethod);
+        selected.bindings,&compiledTime,standaloneStages);
     const auto diffusion=[](const auto& self,const FormulaExpr& expression)->bool {
         if(expression.kind()==FormulaExpr::Kind::Operator && expression.operation()==Math::Op::Diffusion)return true;
         return std::any_of(expression.arguments().begin(),expression.arguments().end(),[&](const auto& child){return self(self,child);});
@@ -1034,6 +1036,10 @@ void compileSystem(ResolvedSimulationSystem& result,const ExecutionProgram& exec
     result.numericalSystem.phaseTransport=selected.phaseTransport;
     result.numericalSystem.pressureOperator=selected.pressureOperator;
     result.numericalSystem.phaseOperator=selected.phaseOperator;
+    if(result.numericalSystem.projectedStages()) {
+        compileProjectionStages(compiledExecution,result.numericalSystem);
+        validateClockCommit(compiledExecution.temporalRoot);
+    }
     result.executableSystem.operations.insert(result.executableSystem.operations.end(),
         compiledExecution.operations.begin(),compiledExecution.operations.end());
     // Compiled operation/resource declarations originate in selected providers or explicit HOW.
@@ -1045,25 +1051,11 @@ void compileSystem(ResolvedSimulationSystem& result,const ExecutionProgram& exec
         }
     }
     for (auto& step:compiledExecution.steps) {
-        for (const auto& call:step.calls) {
-            for (const auto& term:result.numericalSystem.operators) {
-                if(!term.callOccurrence.empty() && term.callOccurrence!=step.source.occurrence)continue;
-                if ((term.formulaId!=call.equation
-                        && std::find(step.sourceMathInputs.begin(),
-                            step.sourceMathInputs.end(),term.formulaId)
-                           ==step.sourceMathInputs.end())
-                    || term.provider.empty()) continue;
-                if (std::find(step.operatorBindings.begin(),
-                        step.operatorBindings.end(),term.provider)
-                    ==step.operatorBindings.end())
-                    step.operatorBindings.push_back(term.provider);
-            }
-        }
         if (step.temporalResidual && step.spatialTerms) {
             if (step.operatorBindings.empty())
                 throw std::runtime_error("ConservativeResidual has no bound spatial provider.");
             step.requirements.push_back("halo depth="
-                +std::to_string(result.numericalSystem.requiredHaloWidth));
+                +std::to_string(step.requiredHaloWidth));
             step.requirements.push_back("canonical face COPY before residual assembly");
         }
     }
@@ -1089,7 +1081,7 @@ void compileSystem(ResolvedSimulationSystem& result,const ExecutionProgram& exec
     }
     validateDirectProgram(result.executableSystem,result.numericalSystem,result.solvePlan);
     result.runtime.operationBindings=compileOperationBindings(result.executableSystem,
-        result.numericalSystem,result.solvePlan,additionalContributions);
+        result.numericalSystem,result.solvePlan);
     result.runtime.report=reportOperationBindings(result.solvePlan,result.runtime.operationBindings);
     validateMathematicalCoverage(result.executableSystem,result.solvePlan,result.runtime.report.status==RuntimeStatus::Runnable);
 }

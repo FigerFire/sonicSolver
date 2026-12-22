@@ -6,6 +6,9 @@
 #include <string>
 
 namespace SF::Application {
+/// @brief 仅使用已准备的网格声明生成网格，不读取求解设置。
+int createMesh(const std::string& generation, const std::string& output);
+
 
 /// @brief 已解析的命令行运行请求。
 ///
@@ -13,12 +16,12 @@ namespace SF::Application {
 /// `argc` / `argv` 仅作为非拥有透传参数，供 MPI 初始化（MPI_Init）使用，
 /// 其生命周期必须覆盖整个 run() 调用。
 struct RunRequest {
-    std::string casePath{"."};
-    bool initialOutputOnly{false};
-    int stepLimit{0};
+    std::string casePath{"."};// 运行的 case 路径，默认当前目录。
+    bool initialOutputOnly{false};// 仅输出初始状态，跳过求解器迭代。
+    int stepLimit{0};// 迭代步数限制，0 表示不限制。等效int stepLimit = 0
 
-    int argc{0};
-    char** argv{nullptr};
+    int argc{0};// 原始参数数量
+    char** argv{nullptr};// 未绑定参数地址
 };
 
 /// @brief 运行一个由 native SonicFile case 驱动的任务。

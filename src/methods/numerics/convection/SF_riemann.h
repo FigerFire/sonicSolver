@@ -1,5 +1,5 @@
 /// @file SF_riemann.h
-/// @brief WENO/TENO/对流重建数值格式实现。
+/// @brief 为特征重构和通量分裂提供 Euler 特征矩阵与五分量代数运算。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -15,6 +15,10 @@ namespace Riemann {
 void splitStegerWarming(const double* Q, const double* n,
                         double gamma, double* f_pos, double* f_neg);
 
+/// SW arithmetic for an Euler node already closed by the active EOS.
+void splitStegerWarming(double density, const double* velocity, double soundSpeed,
+                        const double* n, double gamma, double* f_pos, double* f_neg);
+
 /// Lax-Friedrichs 正负通量分裂 (物理空间)
 /// f^± = 0.5 * (F_phys(Q)·n̂ ± λ_max * Q)
 /// λ_max = |u·n̂| + a
@@ -28,6 +32,10 @@ void splitLaxFriedrichs(const double* Q, const double* n,
 /// R[25]: 右特征矩阵 (行优先)
 void buildCharacteristicMatrix(const double* Q_avg, const double* n,
                                double gamma, double* L, double* R);
+
+/// Euler characteristic basis from thermodynamic data of the reference state.
+void buildCharacteristicMatrix(const double* velocity, double soundSpeed, double enthalpy,
+                               const double* n, double gamma, double* L, double* R);
 
 /// 5×5 矩阵 × 5×1 矢量
 inline void gemv5(const double* M, const double* V, double* R) {

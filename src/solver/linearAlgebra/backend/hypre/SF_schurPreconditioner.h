@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_schurPreconditioner.h
 /// @brief HYPRE FGMRES 的串行 Schur 回调适配；MPI/HYPRE 对象只存在于后端。
+///
+/// @par 接口约定
+/// 区分求解器会话的结构、当前矩阵系数和每次右端项。重用后端对象时保持其使用的布局有效，结构变更须显式处理。
 #include "SF_hypreControls.h"
 #include "solver/linearAlgebra/SF_blockSchur.h"
 #include <HYPRE.h>

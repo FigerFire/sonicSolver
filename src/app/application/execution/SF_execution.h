@@ -82,7 +82,7 @@ int withSingleFieldResources(
     const CaseConfig&, bool ibmEnabled, bool initialOutputOnly,
     int localBlockId,
     const std::function<int(State::StateBundle&,FDM::SolverServices,
-        const Time::DriverCallbacks&)>& consume);
+        const Time::DriverCallbacks&,const std::function<bool()>&)>& consume);
 
 /// @brief 按冻结 phase 契约提供物理资源；数值绑定与公共驱动在独立函数中完成。
 int withPhaseResources(

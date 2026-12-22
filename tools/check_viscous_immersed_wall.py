@@ -57,12 +57,13 @@ def main():
         print('Default/authored: identical dt, 16 stages, 4 RAS updates and five complete fields')
         slip = clone('cylinderFlowSSTGhost', 'slip')
         ibm = slip/'models/IBM.yaml'
-        ibm.write_text(ibm.read_text().replace('stationaryNoSlipAdiabatic', 'eulerSlip'))
+        ibm.write_text(ibm.read_text().replace('stationaryNoSlipAdiabatic', 'eulerSlip')
+                       .replace('ConstrainedPolynomial', 'SlipReflection'))
         run(slip, 'turbulence.boundary.immersed')
         ilw = clone('cylinderFlowSSTGhost', 'ilw')
-        path = ilw/'solvers/ILW.yaml'
-        path.write_text(path.read_text().replace('enabled: false', 'enabled: true').replace('value: 0', 'value: 5'))
-        run(ilw, 'ILW')
+        path = ilw/'models/IBM.yaml'
+        path.write_text(path.read_text().replace('{method: ConstrainedPolynomial}', '{method: EulerILW, order: 5}'))
+        run(ilw, 'incompatible with IBM.wallClosure')
         parallel = clone('cylinderFlowSSTGhost', 'parallel')
         path = parallel/'solvers/runtime.yaml'
         path.write_text(path.read_text().replace('enabled: false', 'enabled: true'))

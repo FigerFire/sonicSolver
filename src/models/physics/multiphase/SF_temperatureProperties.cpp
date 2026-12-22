@@ -1,5 +1,5 @@
 /// @file SF_temperatureProperties.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 查询相热容、焓温转换、导热系数及相对属性。
 
 #include "SF_phaseProperties.h"
 

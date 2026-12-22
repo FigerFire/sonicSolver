@@ -86,6 +86,7 @@ struct LazyMeshBlock {
 class LazyMeshLoader {
 public:
     /// @brief 构造时指定工作目录。
+    /// @param[in] config 网格加载与生成所需的运行配置。
     /// @param caseDir 算例目录,用于解析相对路径。
     explicit LazyMeshLoader(
             const std::string& caseDir = ".",

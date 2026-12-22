@@ -94,24 +94,6 @@ void SystemCompositionBuilder::requestTransformation(
     transformations_.push_back(std::move(descriptor));
 }
 
-void SystemCompositionBuilder::applyModification(SystemModification modification) {
-    modification.origin = origin_;
-    if (modification.kind == ModificationKind::Add) {
-        throw std::runtime_error(
-            "SystemModification::Add must use a typed add operation.");
-    }
-    if (modification.kind == ModificationKind::Extend) {
-        throw std::runtime_error(
-            "SystemModification::Extend must provide a typed equation term.");
-    }
-    // Replace/disable 需要完整 payload 或类型化 target API。拒绝不完整请求，
-    // 避免重新引入同名后写覆盖前写的隐式规则。
-    throw std::runtime_error(
-        "System modification '"+std::string(toString(modification.kind))
-        +"' for "+modification.targetKind+" '"+modification.targetId
-        +"' is registered but lowering is not implemented.");
-}
-
 void SystemCompositionBuilder::applyContribution(SystemContribution contribution) {
     const auto parentOrigin=origin_;
     if (!contribution.records.empty()) {
@@ -135,8 +117,8 @@ void SystemCompositionBuilder::applyContribution(SystemContribution contribution
     for(auto& inputs:contribution.callInputs)bindInputs(std::move(inputs));
     for (auto& id:contribution.requiredStates) requireState(std::move(id));
     for (auto& formula:contribution.registeredEquations) addEquation(std::move(formula));
-    for (auto& extension:contribution.mathematicalExtensions)
-        extensions_.push_back({std::move(extension),origin_});
+    for (auto& term:contribution.terms)
+        terms_.push_back({std::move(term),origin_});
     for (auto& constraint : contribution.constraints) addConstraint(std::move(constraint));
     for (auto& closure : contribution.boundaryClosures) {
         if (closure.id.empty() || closure.provider.empty() || closure.reads.empty()
@@ -158,44 +140,42 @@ void SystemCompositionBuilder::applyContribution(SystemContribution contribution
 }
 
 void SystemCompositionBuilder::finalizeMathematics() {
-    for (const auto& pending:extensions_) {
-        const auto& extension=pending.first;
-        bool matched=false;
-        auto entries=system_.registry.entries();
-        for (auto equation:entries) {
-            const bool applies=std::any_of(extension.families.begin(),extension.families.end(),
-                [&](const std::string& family) {
-                    return equation.id==family || (!extension.exactEquation && equation.id.rfind(family+".",0)==0);
-                });
-            if (!applies) continue;
-            const auto identity=canonicalFormula(Equation{{},FormulaExpr::constantValue(0),extension.rhs,{}});
-            system_.modifications.push_back({extension.replaceOccurrence.empty()?ModificationKind::Extend:ModificationKind::Replace,"equation",equation.id,identity,pending.second});
-            if(extension.replaceOccurrence.empty())equation.rhs=FormulaExpr::add(std::move(equation.rhs),extension.rhs);
-            else {
-                int count=0;
-                const auto replace=[&](const auto& self,const FormulaExpr& expression)->FormulaExpr {
-                    if(expression.occurrence()==extension.replaceOccurrence) {
-                        ++count;
-                        if(extension.replacedOperator && expression.operation()!=*extension.replacedOperator)
-                            throw std::runtime_error("Mathematical replacement expects "+std::string(Math::name(*extension.replacedOperator))+
-                                " at "+equation.id+" / "+extension.replaceOccurrence);
-                        Math::requireCompatible(expression.signature(),extension.rhs.signature(),
-                            "model occurrence replacement "+equation.id+" / "+extension.replaceOccurrence);
-                        return extension.rhs;
-                    }
-                    auto children=expression.arguments();for(auto& child:children)child=self(self,child);
-                    return children.empty()?expression:expression.withArguments(std::move(children));
-                };
-                equation.rhs=replace(replace,equation.rhs);
-                if(count!=1)throw std::runtime_error("Mathematical replacement requires exactly one occurrence: "+equation.id+" / "+extension.replaceOccurrence);
-            }
-            system_.registry.replace(std::move(equation));
-            matched=true;
+    for (const auto& pending:terms_) {
+        const auto& term=pending.first;
+        const auto& origin=pending.second;
+        if(!system_.registry.contains(term.equation)) {
+            if(!term.replaceOccurrence.empty())
+                throw std::runtime_error("Missing equation for mathematical replacement: "+term.equation+" / "+term.replaceOccurrence);
+            throw std::runtime_error("Source contribution has no registered target equation: "+term.equation+" from "+origin.source);
         }
-        if(!matched && !extension.replaceOccurrence.empty())
-            throw std::runtime_error("Missing equation for mathematical replacement: "+extension.families.at(0)+" / "+extension.replaceOccurrence);
-        if (!matched) throw std::runtime_error("Source contribution has no registered target equation: "+pending.second.source);
+        auto equation=system_.registry.at(term.equation);
+        const auto identity=canonicalFormula(Equation{{},FormulaExpr::constantValue(0),term.expression,{}});
+        const bool replacement=!term.replaceOccurrence.empty();
+        if(!replacement) {
+            equation.rhs=FormulaExpr::add(std::move(equation.rhs),term.expression);
+        } else {
+            int count=0;
+            const auto replace=[&](const auto& self,const FormulaExpr& expression)->FormulaExpr {
+                if(expression.occurrence()==term.replaceOccurrence) {
+                    ++count;
+                    if(term.replacedOperator && expression.operation()!=*term.replacedOperator)
+                        throw std::runtime_error("Mathematical replacement expects "+std::string(Math::name(*term.replacedOperator))+
+                            " at "+equation.id+" / "+term.replaceOccurrence);
+                    Math::requireCompatible(expression.signature(),term.expression.signature(),
+                        "model occurrence replacement "+equation.id+" / "+term.replaceOccurrence);
+                    return term.expression;
+                }
+                auto children=expression.arguments();
+                for(auto& child:children)child=self(self,child);
+                return children.empty()?expression:expression.withArguments(std::move(children));
+            };
+            equation.rhs=replace(replace,equation.rhs);
+            if(count!=1)throw std::runtime_error("Mathematical replacement requires exactly one occurrence: "+equation.id+" / "+term.replaceOccurrence);
+        }
+        system_.registry.replace(std::move(equation));
+        system_.modifications.push_back({replacement?ModificationKind::Replace:ModificationKind::Extend,
+            "equation",term.equation,identity,origin});
     }
-    extensions_.clear();
+    terms_.clear();
 }
 } // namespace SF::System

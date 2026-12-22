@@ -1,5 +1,5 @@
 /// @file SF_hjWeno.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 计算 Hamilton–Jacobi 水平集所需的单侧 WENO 导数、逆变速度和物理梯度。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

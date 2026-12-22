@@ -19,6 +19,7 @@ namespace Backend { class CommunicationBackend; }
 class GlobalDofResidualAssembler {
 public:
     /// @brief 执行 `contributors -> owner sum -> owner broadcast`。
+    /// @param[in,out] residuals 与 blocks 对应的残差工作区，用于装配共享自由度贡献。
     /// @param plan 预计算的 GlobalDof ownership 与对偶体积片段。
     /// @param blocks 全局 patch 容器；每个 rank 只读取自己拥有的 patch。
     /// @param backend 可为空；为空时执行确定性的单 rank 装配。

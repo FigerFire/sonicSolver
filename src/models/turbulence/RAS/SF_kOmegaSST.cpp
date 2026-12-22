@@ -1,6 +1,6 @@
 #include "models/turbulence/SF_transportMathematics.h"
 /// @file SF_kOmegaSST.cpp
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief 由 k、ω 及近壁信息计算 SST 闭合。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -41,6 +41,8 @@ Vector3 scalarPhysicalGradient(const Field& flow,
     return CENTRAL2::gradSampled(
         flow,
         [&](int ii, int jj, int kk) {
+            if(flow.periodic.axis>=0 && flow.isCommunicationHalo(ii,jj,kk))
+                return state.slot(slot,ii,jj,kk);
             return state.clamped(slot, ii, jj, kk);
         },
         i, j, k);
@@ -53,15 +55,6 @@ double vorticityMagnitude(const Field& flow, int i, int j, int k) {
 
 double laminarKinematicViscosity(double rho, double laminarMu) {
     return std::max(laminarMu, 0.0) / std::max(rho, 1.0e-12);
-}
-
-double wallDistance(const Field& flow, int i, int j, int k,bool strict) {
-    const double d = flow.wallDistance(i, j, k);
-    if (std::isfinite(d) && d > 1.0e-14) return d;
-    if (strict) throw std::runtime_error("SST stationary immersed wall requires positive physical wall distance at ("
-        +std::to_string(i)+","+std::to_string(j)+","+std::to_string(k)+"), d="+std::to_string(d)
-        +", flag="+std::to_string(flow.CellFlag(i,j,k))+"; no far-field fallback.");
-    return 1.0e20;
 }
 
 double crossDiffusionCD(const Field& flow,
@@ -86,8 +79,8 @@ double blendingF1(const Field& flow,
                   double kVal,
                   double omega,
                   double laminarMu,
-                  const SSTConstants& c,bool strict) {
-    const double d = wallDistance(flow, i, j, k,strict);
+                  const SSTConstants& c) {
+    const double d = flow.requireWallDistance(i,j,k);
     const double nu = laminarKinematicViscosity(rho, laminarMu);
     const double sqrtK = std::sqrt(std::max(kVal, 0.0));
     const double cd = crossDiffusionCD(flow, state, i, j, k, rho, omega, c);
@@ -105,8 +98,8 @@ double blendingF2(const Field& flow,
                   double kVal,
                   double omega,
                   double laminarMu,
-                  const SSTConstants& c,bool strict) {
-    const double d = wallDistance(flow, i, j, k,strict);
+                  const SSTConstants& c) {
+    const double d = flow.requireWallDistance(i,j,k);
     const double nu = laminarKinematicViscosity(rho, laminarMu);
     const double sqrtK = std::sqrt(std::max(kVal, 0.0));
     const double term1 = 2.0 * sqrtK / std::max(c.betaStar * omega * d, 1.0e-30);
@@ -159,7 +152,7 @@ FDM::TransportCellClosure KOmegaSSTModel::onceStepClosure(const Field& flow,cons
     double muT  = eddyDynamicViscosity(flow, state, config, i, j, k);
     double f1 = blendingF1(
         flow, state, i, j, k, rho, kVal, wVal,
-        config.laminarDynamicViscosity, c,wall_!=nullptr);
+        flow.molecularViscosity(i,j,k,config.laminarDynamicViscosity), c);
     double sigmaK = f1 * c.sigmaK1 + (1.0 - f1) * c.sigmaK2;
     double sigmaW = f1 * c.sigmaW1 + (1.0 - f1) * c.sigmaW2;
     double beta = f1 * c.beta1 + (1.0 - f1) * c.beta2;
@@ -195,7 +188,7 @@ double KOmegaSSTModel::eddyDynamicViscosity(const Field& flow,
     double omegaVal = clampPositive(state.clamped(ScalarSlot::Omega, i, j, k), config.coefficients.omegaFloor);
     double f2 = blendingF2(
         flow, i, j, k, rho, kVal, omegaVal,
-        config.laminarDynamicViscosity, c,wall_!=nullptr);
+        flow.molecularViscosity(i,j,k,config.laminarDynamicViscosity), c);
     double omegaMag = vorticityMagnitude(flow, i, j, k);
     return rho * c.a1 * kVal
          / std::max(c.a1 * omegaVal, omegaMag * f2);

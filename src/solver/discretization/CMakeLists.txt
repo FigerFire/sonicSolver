@@ -12,6 +12,7 @@ target_sources(SF_discretization INTERFACE
     source/SF_source.h
     source/SF_sourceTerm.h
     structured/SF_structured.h
+    structured/SF_boundarySupport.h
     eulerian/SF_eulerian.h
 )
 target_include_directories(SF_discretization INTERFACE

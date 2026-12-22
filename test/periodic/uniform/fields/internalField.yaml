@@ -1,0 +1,5 @@
+SonicFile: {object: fields, type: internalField}
+U: {uniform: [0, 160, 0]}
+p: {uniform: 100000}
+rho:
+  uniform: 1.2

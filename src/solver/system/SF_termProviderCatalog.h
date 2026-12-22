@@ -3,6 +3,9 @@
 
 /// @file SF_termProviderCatalog.h
 /// @brief Deterministic numerical-provider selection for compiled equation terms.
+///
+/// @par 接口约定
+/// 目录保存能绑定到实际数学或项的实现。编译期的能力检查不会替用户更换方法，资源绑定与执行是后续步骤。
 
 #include "SF_runtimeRequirements.h"
 #include "core/system/SF_sourceProvider.h"
@@ -24,7 +27,7 @@ struct TermProviderDescriptor {
     std::string id;
     std::function<bool(const TermMatchContext&)> match;
     std::optional<FDM::TermRecipe> sourceRecipe;
-    std::function<PrimitiveMomentumSource()> compilePrimitiveSource;
+    std::function<CompiledAcceleration()> compilePrimitiveSource;
     PrimitiveMomentumSpatialTerm primitiveSpatial = nullptr;
     std::string owner = "solver.discretization";
     std::function<ConservativeSourceKernel()> compileConservativeSource;
@@ -40,7 +43,7 @@ struct ResolvedTermProvider {
     BindingStatus status = BindingStatus::Unsupported;
     std::string reason;
     std::optional<FDM::TermRecipe> recipe;
-    PrimitiveMomentumSource primitiveSource;
+    CompiledAcceleration primitiveSource;
     ConservativeSourceKernel conservativeSource;
     StageConservativeSource stageSource;
     PrimitiveMomentumSpatialTerm primitiveSpatial = nullptr;

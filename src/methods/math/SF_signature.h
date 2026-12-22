@@ -2,6 +2,9 @@
 
 /// @file SF_signature.h
 /// @brief 与存储和离散解耦的数学类型、算子身份及构造期规则。
+///
+/// @par 接口约定
+/// 用物理量的量纲与张量形状推导算子结果。类型相容只说明数学表达式合法，不保证存在执行该项的数值实现。
 #include <array>
 #include <cmath>
 #include <stdexcept>

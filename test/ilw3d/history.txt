@@ -1,0 +1,341 @@
+pilot sonicSolver SHA256 f2c8fd8ff6f6652036a6b291bc993a666c3fb7099fe9d81f6ef93d150a70a5b3
+  pilot/bias steps 160 t 7.638785959395e-04 frames 21 inputs vs finalOpen/bias identical
+  pilot/biasFree steps 160 t 7.650692549138e-04 frames 21 inputs vs finalOpen/biasFree identical
+  pilot/limit steps 3 t 3.000000000000e-06 frames 4 inputs vs finalOpen/limit identical
+  pilot/meanPulse steps 560 t 2.677130340743e-03 frames 15 inputs vs finalOpen/meanPulse identical
+openPilot sonicSolver SHA256 f14805711f479f06ea089aa11dc58cbf603ff5e3198ada9ca1ca3b238c2ec73b
+  openPilot/meanILW_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/meanILW_subsonicCascade identical
+  openPilot/meanILW_transonicCascade steps 3 t 3.766020540272e-07 frames 4 inputs vs finalOpen/meanILW_transonicCascade identical
+  openPilot/meanPulseILW steps 560 t 2.677143625378e-03 frames 15 inputs vs finalOpen/meanPulseILW identical
+ductPilot sonicSolver SHA256 f14805711f479f06ea089aa11dc58cbf603ff5e3198ada9ca1ca3b238c2ec73b
+  ductPilot/badConflict steps 0 t 0 frames 0 inputs vs finalOpen/badConflict fields/internalField.yaml
+     [SF] Fatal: fields/boundaries.yaml p.Left already supplies the coupled state including U
+  ductPilot/badDirection steps 0 t 0 frames 0 inputs vs finalOpen/badDirection fields/internalField.yaml
+     [SF] Fatal: Left: total inlet direction must point inward
+  ductPilot/badEdge steps 0 t 0 frames 0 inputs vs finalOpen/badEdge fields/internalField.yaml
+     [SF] Fatal: Left: incompatible characteristic/symmetry edge
+  ductPilot/badExit steps 0 t 0 frames 0 inputs vs finalOpen/badExit fields/internalField.yaml
+     [SF] Fatal workflow compatibility: Right: reference outlet must be subsonic and outward
+  ductPilot/badNormal steps 0 t 0 frames 0 inputs vs finalOpen/badNormal fields/internalField.yaml
+     [SF] Fatal: Left: insufficient real interior nodes for characteristic ILW
+  ductPilot/badPair steps 0 t 0 frames 0 inputs vs finalOpen/badPair fields/internalField.yaml
+     [SF] Fatal: fields/boundaries.yaml p.Right requires meanPressure and relaxationTime together
+  ductPilot/badTime steps 0 t 0 frames 0 inputs vs finalOpen/badTime fields/internalField.yaml
+     [SF] Fatal workflow compatibility: Right: nonReflectingOutlet requires finite positive meanPressure and relaxationTime
+  ductPilot/ductMean steps 6 t 1.783671727191e-05 frames 7 inputs vs finalOpen/ductMean fields/internalField.yaml
+  ductPilot/ductReverse steps 6 t 1.783671734445e-05 frames 7 inputs vs finalOpen/ductReverse fields/internalField.yaml
+  ductPilot/ductSeven steps 6 t 1.783671845079e-05 frames 7 inputs vs finalOpen/ductSeven fields/internalField.yaml
+  ductPilot/ductStatic steps 6 t 1.783655517137e-05 frames 7 inputs vs finalOpen/ductStatic fields/internalField.yaml
+ibNegative sonicSolver SHA256 8eabdb2480d8e02f1ec8fca4c6717457c18dc1072932118e698396dc41a23569
+  ibNegative/sheetClosed steps 0 t 0 frames 0 inputs vs finalWalls/sheetClosed identical
+     [SF] Fatal: 3D STL topology does not match sheet/closed selection
+  ibNegative/sheetOrder steps 0 t 0 frames 0 inputs vs finalWalls/sheetOrder identical
+     [SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+  ibNegative/sheetThin steps 0 t 0 frames 1 inputs vs finalWalls/sheetThin identical
+     [SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+  ibNegative/sphereSparse steps 0 t 0 frames 0 inputs vs finalWalls/sphereSparse identical
+     [SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+ibPilot sonicSolver SHA256 8eabdb2480d8e02f1ec8fca4c6717457c18dc1072932118e698396dc41a23569
+  ibPilot/sphere steps 0 t 0 frames 1 inputs vs finalWalls/sphere identical
+     [SF] Fatal: Unresolved finite patch query after 40 subdivisions face=308 from=0.801966,-1.000000,-0.594101 to=-5.000000,-5.000000,1.000000
+sheetPilot sonicSolver SHA256 8eabdb2480d8e02f1ec8fca4c6717457c18dc1072932118e698396dc41a23569
+  sheetPilot/sheet steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sheet identical
+anchorPilot sonicSolver SHA256 18416748c9b1ec739e568b7471237d99a46b4147b760db1b187b247737b0dad5
+  anchorPilot/sphere steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphere identical
+channel sonicSolver SHA256 d23ea0b5fdca15e33db4f75848e5753937a24814105f62bad5e98c6775331721
+  channel/badConflict steps 0 t 0 frames 0 inputs vs finalOpen/badConflict identical
+     [SF] Fatal: fields/boundaries.yaml p.Left already supplies the coupled state including U
+  channel/badDirection steps 0 t 0 frames 0 inputs vs finalOpen/badDirection identical
+     [SF] Fatal: Left: total inlet direction must point inward
+  channel/badEdge steps 0 t 0 frames 0 inputs vs finalOpen/badEdge identical
+     [SF] Fatal: Left: incompatible characteristic/symmetry edge
+  channel/badExit steps 0 t 0 frames 0 inputs vs finalOpen/badExit identical
+     [SF] Fatal workflow compatibility: Right: reference outlet must be subsonic and outward
+  channel/badLaw steps 0 t 0 frames 0 inputs vs finalOpen/badLaw identical
+     [SF] Fatal: fields/boundaries.yaml p.Right: unknown parameter meanPressure
+  channel/badMethod steps 0 t 0 frames 0 inputs vs finalOpen/badMethod identical
+     [SF] Fatal workflow compatibility: Left: characteristics require serial perfectGas+hConst and Linear or ILW
+  channel/badNormal steps 0 t 0 frames 0 inputs vs finalOpen/badNormal identical
+     [SF] Fatal: Left: insufficient real interior nodes for characteristic ILW
+  channel/badPair steps 0 t 0 frames 0 inputs vs finalOpen/badPair identical
+     [SF] Fatal: fields/boundaries.yaml p.Right requires meanPressure and relaxationTime together
+  channel/badTangent steps 0 t 0 frames 0 inputs vs finalOpen/badTangent identical
+     [SF] Fatal: Insufficient independent tangential nodes for characteristic ILW
+  channel/badTime steps 0 t 0 frames 0 inputs vs finalOpen/badTime identical
+     [SF] Fatal workflow compatibility: Right: nonReflectingOutlet requires finite positive meanPressure and relaxationTime
+  channel/ductEuler steps 6 t 1.783606221669e-05 frames 7 inputs vs finalOpen/ductEuler identical
+  channel/ductMean steps 6 t 1.783610213042e-05 frames 7 inputs vs finalOpen/ductMean identical
+  channel/ductNine steps 6 t 1.783610441841e-05 frames 7 inputs vs finalOpen/ductNine identical
+  channel/ductReverse steps 6 t 1.783610556116e-05 frames 7 inputs vs finalOpen/ductReverse identical
+  channel/ductSSP steps 6 t 1.783610167761e-05 frames 7 inputs vs finalOpen/ductSSP identical
+  channel/ductSeven steps 6 t 1.783610720607e-05 frames 7 inputs vs finalOpen/ductSeven identical
+  channel/ductStatic steps 6 t 1.783572389361e-05 frames 7 inputs vs finalOpen/ductStatic identical
+  channel/ductThree steps 6 t 1.783610185208e-05 frames 7 inputs vs finalOpen/ductThree identical
+reflect sonicSolver SHA256 d23ea0b5fdca15e33db4f75848e5753937a24814105f62bad5e98c6775331721
+  reflect/ductReverse steps 6 t 1.783610556116e-05 frames 7 inputs vs finalOpen/ductReverse identical
+traceOff sonicSolver SHA256 d23ea0b5fdca15e33db4f75848e5753937a24814105f62bad5e98c6775331721
+  traceOff/ductMean steps 6 t 1.783610213042e-05 frames 7 inputs vs finalOpen/ductMean identical
+  traceOff/ductReverse steps 6 t 1.783610556116e-05 frames 7 inputs vs finalOpen/ductReverse identical
+cache sonicSolver SHA256 321cdd691b47fdb76560d9158b8dae68812aae1a93bb56e1aed24f64f15d9bfe
+  cache/ductMean steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductMean identical
+  cache/ductReverse steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductReverse identical
+  cache/original_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/original_subsonicCascade identical
+  cache/original_transonicCascade steps 3 t 3.768373411020e-07 frames 4 inputs vs finalOpen/original_transonicCascade identical
+cascade sonicSolver SHA256 d23ea0b5fdca15e33db4f75848e5753937a24814105f62bad5e98c6775331721
+  cascade/meanILW_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/meanILW_subsonicCascade identical
+  cascade/meanILW_transonicCascade steps 3 t 3.766020540272e-07 frames 4 inputs vs finalOpen/meanILW_transonicCascade identical
+  cascade/original_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/original_subsonicCascade identical
+  cascade/original_transonicCascade steps 3 t 3.768289220337e-07 frames 4 inputs vs finalOpen/original_transonicCascade identical
+  cascade/subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/subsonicCascade identical
+  cascade/transonicCascade steps 3 t 3.766203153254e-07 frames 4 inputs vs finalOpen/transonicCascade identical
+acoustic sonicSolver SHA256 d23ea0b5fdca15e33db4f75848e5753937a24814105f62bad5e98c6775331721
+  acoustic/bias steps 160 t 7.638785959395e-04 frames 21 inputs vs finalOpen/bias identical
+  acoustic/biasFree steps 160 t 7.650692549138e-04 frames 21 inputs vs finalOpen/biasFree identical
+  acoustic/biasILW steps 160 t 7.638853853689e-04 frames 21 inputs vs finalOpen/biasILW identical
+  acoustic/limit steps 3 t 3.000000000000e-06 frames 4 inputs vs finalOpen/limit identical
+  acoustic/meanPulse steps 560 t 2.677130340743e-03 frames 15 inputs vs finalOpen/meanPulse identical
+  acoustic/meanPulseILW steps 560 t 2.677143625378e-03 frames 15 inputs vs finalOpen/meanPulseILW identical
+  acoustic/outgoing steps 560 t 2.677141849765e-03 frames 15 inputs vs finalOpen/outgoing identical
+  acoustic/outgoingILW steps 560 t 2.677155024159e-03 frames 15 inputs vs finalOpen/outgoingILW identical
+  acoustic/static steps 560 t 2.676856366727e-03 frames 15 inputs vs finalOpen/static identical
+immersed sonicSolver SHA256 d23ea0b5fdca15e33db4f75848e5753937a24814105f62bad5e98c6775331721
+  immersed/sheet steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sheet identical
+  immersed/sheetClosed steps 0 t 0 frames 0 inputs vs finalWalls/sheetClosed identical
+     [SF] Fatal: 3D STL topology does not match sheet/closed selection
+  immersed/sheetOrder steps 0 t 0 frames 0 inputs vs finalWalls/sheetOrder identical
+     [SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+  immersed/sheetThin steps 0 t 0 frames 1 inputs vs finalWalls/sheetThin identical
+     [SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+  immersed/sphere steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphere identical
+  immersed/sphereFine steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphereFine identical
+  immersed/sphereSparse steps 0 t 0 frames 0 inputs vs finalWalls/sphereSparse identical
+     [SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+ducts sonicSolver SHA256 f9ea6ad067bcb47ff2aecd9036d6c14700beb2534d0b00e53f907ed4b4f764de
+  ducts/badConflict steps 0 t 0 frames 0 inputs vs finalOpen/badConflict identical
+     [SF] Fatal: fields/boundaries.yaml p.Left already supplies the coupled state including U
+  ducts/badDirection steps 0 t 0 frames 0 inputs vs finalOpen/badDirection identical
+     [SF] Fatal: Left: total inlet direction must point inward
+  ducts/badEdge steps 0 t 0 frames 0 inputs vs finalOpen/badEdge identical
+     [SF] Fatal: Left: incompatible characteristic/symmetry edge
+  ducts/badExit steps 0 t 0 frames 0 inputs vs finalOpen/badExit identical
+     [SF] Fatal workflow compatibility: Right: reference outlet must be subsonic and outward
+  ducts/badLaw steps 0 t 0 frames 0 inputs vs finalOpen/badLaw identical
+     [SF] Fatal: fields/boundaries.yaml p.Right: unknown parameter meanPressure
+  ducts/badMethod steps 0 t 0 frames 0 inputs vs finalOpen/badMethod identical
+     [SF] Fatal workflow compatibility: Left: characteristics require serial perfectGas+hConst and Linear or ILW
+  ducts/badNormal steps 0 t 0 frames 0 inputs vs finalOpen/badNormal identical
+     [SF] Fatal: Left: insufficient real interior nodes for characteristic ILW
+  ducts/badPair steps 0 t 0 frames 0 inputs vs finalOpen/badPair identical
+     [SF] Fatal: fields/boundaries.yaml p.Right requires meanPressure and relaxationTime together
+  ducts/badSource steps 0 t 0 frames 0 inputs vs finalOpen/badSource identical
+     [SF] Fatal workflow compatibility: Left: characteristic ILW needs convection and no unbound source terms
+  ducts/badTangent steps 0 t 0 frames 0 inputs vs finalOpen/badTangent identical
+     [SF] Fatal: Insufficient independent tangential nodes for characteristic ILW
+  ducts/badTime steps 0 t 0 frames 0 inputs vs finalOpen/badTime identical
+     [SF] Fatal workflow compatibility: Right: nonReflectingOutlet requires finite positive meanPressure and relaxationTime
+  ducts/ductEuler steps 6 t 1.783606221669e-05 frames 7 inputs vs finalOpen/ductEuler identical
+  ducts/ductMean steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductMean identical
+  ducts/ductNine steps 6 t 1.783610452726e-05 frames 7 inputs vs finalOpen/ductNine identical
+  ducts/ductReverse steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductReverse identical
+  ducts/ductSSP steps 6 t 1.783610167761e-05 frames 7 inputs vs finalOpen/ductSSP identical
+  ducts/ductSeven steps 6 t 1.783610309707e-05 frames 7 inputs vs finalOpen/ductSeven identical
+  ducts/ductStatic steps 6 t 1.783571997652e-05 frames 7 inputs vs finalOpen/ductStatic identical
+  ducts/ductThree steps 6 t 1.783610134227e-05 frames 7 inputs vs finalOpen/ductThree identical
+  ducts/ductY steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductY identical
+  ducts/ductZ steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductZ identical
+passages sonicSolver SHA256 f9ea6ad067bcb47ff2aecd9036d6c14700beb2534d0b00e53f907ed4b4f764de
+  passages/meanILW_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/meanILW_subsonicCascade identical
+  passages/meanILW_transonicCascade steps 3 t 3.766020540272e-07 frames 4 inputs vs finalOpen/meanILW_transonicCascade identical
+  passages/original_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/original_subsonicCascade identical
+  passages/original_transonicCascade steps 3 t 3.768373411020e-07 frames 4 inputs vs finalOpen/original_transonicCascade identical
+  passages/subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/subsonicCascade identical
+  passages/transonicCascade steps 3 t 3.766203153254e-07 frames 4 inputs vs finalOpen/transonicCascade identical
+waves sonicSolver SHA256 f9ea6ad067bcb47ff2aecd9036d6c14700beb2534d0b00e53f907ed4b4f764de
+  waves/bias steps 160 t 7.638785959395e-04 frames 21 inputs vs finalOpen/bias identical
+  waves/biasFree steps 160 t 7.650692549138e-04 frames 21 inputs vs finalOpen/biasFree identical
+  waves/biasILW steps 160 t 7.638853853689e-04 frames 21 inputs vs finalOpen/biasILW identical
+  waves/limit steps 3 t 3.000000000000e-06 frames 4 inputs vs finalOpen/limit identical
+  waves/meanPulse steps 560 t 2.677130340743e-03 frames 15 inputs vs finalOpen/meanPulse identical
+  waves/meanPulseILW steps 560 t 2.677143625378e-03 frames 15 inputs vs finalOpen/meanPulseILW identical
+  waves/outgoing steps 560 t 2.677141849765e-03 frames 15 inputs vs finalOpen/outgoing identical
+  waves/outgoingILW steps 560 t 2.677155024159e-03 frames 15 inputs vs finalOpen/outgoingILW identical
+  waves/static steps 560 t 2.676856366727e-03 frames 15 inputs vs finalOpen/static identical
+solid sonicSolver SHA256 f9ea6ad067bcb47ff2aecd9036d6c14700beb2534d0b00e53f907ed4b4f764de
+  solid/sheet steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sheet identical
+  solid/sheetCentral steps 0 t 0 frames 0 inputs vs finalWalls/sheetCentral identical
+     [SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+  solid/sheetClosed steps 0 t 0 frames 0 inputs vs finalWalls/sheetClosed identical
+     [SF] Fatal: 3D STL topology does not match sheet/closed selection
+  solid/sheetOrder steps 0 t 0 frames 0 inputs vs finalWalls/sheetOrder identical
+     [SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+  solid/sheetThin steps 0 t 0 frames 1 inputs vs finalWalls/sheetThin identical
+     [SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+  solid/sphere steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphere identical
+  solid/sphereFine steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphereFine identical
+  solid/sphereSparse steps 0 t 0 frames 0 inputs vs finalWalls/sphereSparse identical
+     [SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+invalidWall sonicSolver SHA256 f9ea6ad067bcb47ff2aecd9036d6c14700beb2534d0b00e53f907ed4b4f764de
+  invalidWall/sheetCentral steps 0 t 0 frames 0 inputs vs finalWalls/sheetCentral identical
+     [SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+  invalidWall/sheetVariable steps 0 t 0 frames 0 inputs vs finalWalls/sheetVariable identical
+     [SF] Fatal workflow compatibility: ViscousCompatibility requires a serial single-patch PerfectGas hConst flow with constant transport, no turbulence closure and no active sources.
+offsetWall sonicSolver SHA256 a6e54e65c58e1ac6b5adabc0bd7a7c33384cc726e0386c66a106a5b26cc7c170
+  offsetWall/sheet steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sheet identical
+  offsetWall/sheetCentral steps 0 t 0 frames 0 inputs vs finalWalls/sheetCentral identical
+     [SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+  offsetWall/sheetClosed steps 0 t 0 frames 0 inputs vs finalWalls/sheetClosed identical
+     [SF] Fatal: 3D STL topology does not match sheet/closed selection
+  offsetWall/sheetOrder steps 0 t 0 frames 0 inputs vs finalWalls/sheetOrder identical
+     [SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+  offsetWall/sheetThin steps 0 t 0 frames 1 inputs vs finalWalls/sheetThin identical
+     [SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+  offsetWall/sheetVariable steps 0 t 0 frames 0 inputs vs finalWalls/sheetVariable identical
+     [SF] Fatal workflow compatibility: ViscousCompatibility requires a serial single-patch PerfectGas hConst flow with constant transport, no turbulence closure and no active sources.
+  offsetWall/sphere steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphere identical
+  offsetWall/sphereFine steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphereFine identical
+  offsetWall/sphereSparse steps 0 t 0 frames 0 inputs vs finalWalls/sphereSparse identical
+     [SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+channel3d sonicSolver SHA256 cb087c12288370d09c4a792583223ecb67b8edeed91153da8bcba81fdf4414ec
+  channel3d/badConflict steps 0 t 0 frames 0 inputs vs finalOpen/badConflict identical
+     [SF] Fatal: fields/boundaries.yaml p.Left already supplies the coupled state including U
+  channel3d/badDirection steps 0 t 0 frames 0 inputs vs finalOpen/badDirection identical
+     [SF] Fatal: Left: total inlet direction must point inward
+  channel3d/badEdge steps 0 t 0 frames 0 inputs vs finalOpen/badEdge identical
+     [SF] Fatal: Left: incompatible characteristic/symmetry edge
+  channel3d/badExit steps 0 t 0 frames 0 inputs vs finalOpen/badExit identical
+     [SF] Fatal workflow compatibility: Right: reference outlet must be subsonic and outward
+  channel3d/badLaw steps 0 t 0 frames 0 inputs vs finalOpen/badLaw identical
+     [SF] Fatal: fields/boundaries.yaml p.Right: unknown parameter meanPressure
+  channel3d/badMethod steps 0 t 0 frames 0 inputs vs finalOpen/badMethod identical
+     [SF] Fatal workflow compatibility: Left: characteristics require serial perfectGas+hConst and Linear or ILW
+  channel3d/badNormal steps 0 t 0 frames 0 inputs vs finalOpen/badNormal identical
+     [SF] Fatal: Left: insufficient real interior nodes for characteristic ILW
+  channel3d/badPair steps 0 t 0 frames 0 inputs vs finalOpen/badPair identical
+     [SF] Fatal: fields/boundaries.yaml p.Right requires meanPressure and relaxationTime together
+  channel3d/badSource steps 0 t 0 frames 0 inputs vs finalOpen/badSource identical
+     [SF] Fatal workflow compatibility: Left: characteristic ILW needs convection and no unbound source terms
+  channel3d/badTangent steps 0 t 0 frames 0 inputs vs finalOpen/badTangent identical
+     [SF] Fatal: Insufficient independent tangential nodes for characteristic ILW
+  channel3d/badTime steps 0 t 0 frames 0 inputs vs finalOpen/badTime identical
+     [SF] Fatal workflow compatibility: Right: nonReflectingOutlet requires finite positive meanPressure and relaxationTime
+  channel3d/ductEuler steps 6 t 1.783606221669e-05 frames 7 inputs vs finalOpen/ductEuler identical
+   identical output hashes 8 and dt/time
+  channel3d/ductMean steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductMean identical
+   identical output hashes 8 and dt/time
+  channel3d/ductNine steps 6 t 1.783610452726e-05 frames 7 inputs vs finalOpen/ductNine identical
+   identical output hashes 8 and dt/time
+  channel3d/ductReverse steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductReverse identical
+   identical output hashes 8 and dt/time
+  channel3d/ductSSP steps 6 t 1.783610167761e-05 frames 7 inputs vs finalOpen/ductSSP identical
+   identical output hashes 8 and dt/time
+  channel3d/ductSeven steps 6 t 1.783610309707e-05 frames 7 inputs vs finalOpen/ductSeven identical
+   identical output hashes 8 and dt/time
+  channel3d/ductStatic steps 6 t 1.783571997652e-05 frames 7 inputs vs finalOpen/ductStatic identical
+   identical output hashes 8 and dt/time
+  channel3d/ductThree steps 6 t 1.783610134227e-05 frames 7 inputs vs finalOpen/ductThree identical
+   identical output hashes 8 and dt/time
+  channel3d/ductY steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductY identical
+   identical output hashes 8 and dt/time
+  channel3d/ductZ steps 6 t 1.783610162058e-05 frames 7 inputs vs finalOpen/ductZ identical
+   identical output hashes 8 and dt/time
+cascade3d sonicSolver SHA256 cb087c12288370d09c4a792583223ecb67b8edeed91153da8bcba81fdf4414ec
+  cascade3d/meanILW_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/meanILW_subsonicCascade identical
+   identical output hashes 5 and dt/time
+  cascade3d/meanILW_transonicCascade steps 3 t 3.766020540272e-07 frames 4 inputs vs finalOpen/meanILW_transonicCascade identical
+   identical output hashes 5 and dt/time
+  cascade3d/original_subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/original_subsonicCascade identical
+   identical output hashes 5 and dt/time
+  cascade3d/original_transonicCascade steps 3 t 3.768373411020e-07 frames 4 inputs vs finalOpen/original_transonicCascade identical
+   identical output hashes 5 and dt/time
+  cascade3d/subsonicCascade steps 3 t 1.500000000000e-07 frames 4 inputs vs finalOpen/subsonicCascade identical
+   identical output hashes 5 and dt/time
+  cascade3d/transonicCascade steps 3 t 3.766203153254e-07 frames 4 inputs vs finalOpen/transonicCascade identical
+   identical output hashes 5 and dt/time
+acoustic3d sonicSolver SHA256 cb087c12288370d09c4a792583223ecb67b8edeed91153da8bcba81fdf4414ec
+  acoustic3d/bias steps 160 t 7.638785959395e-04 frames 21 inputs vs finalOpen/bias identical
+   identical output hashes 22 and dt/time
+  acoustic3d/biasFree steps 160 t 7.650692549138e-04 frames 21 inputs vs finalOpen/biasFree identical
+   identical output hashes 22 and dt/time
+  acoustic3d/biasILW steps 160 t 7.638853853689e-04 frames 21 inputs vs finalOpen/biasILW identical
+   identical output hashes 22 and dt/time
+  acoustic3d/limit steps 3 t 3.000000000000e-06 frames 4 inputs vs finalOpen/limit identical
+   identical output hashes 5 and dt/time
+  acoustic3d/meanPulse steps 560 t 2.677130340743e-03 frames 15 inputs vs finalOpen/meanPulse identical
+   identical output hashes 16 and dt/time
+  acoustic3d/meanPulseILW steps 560 t 2.677143625378e-03 frames 15 inputs vs finalOpen/meanPulseILW identical
+   identical output hashes 16 and dt/time
+  acoustic3d/outgoing steps 560 t 2.677141849765e-03 frames 15 inputs vs finalOpen/outgoing identical
+   identical output hashes 16 and dt/time
+  acoustic3d/outgoingILW steps 560 t 2.677155024159e-03 frames 15 inputs vs finalOpen/outgoingILW identical
+   identical output hashes 16 and dt/time
+  acoustic3d/static steps 560 t 2.676856366727e-03 frames 15 inputs vs finalOpen/static identical
+   identical output hashes 16 and dt/time
+walls3d sonicSolver SHA256 cb087c12288370d09c4a792583223ecb67b8edeed91153da8bcba81fdf4414ec
+  walls3d/sheet steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sheet identical
+   identical output hashes 5 and dt/time
+  walls3d/sheetCentral steps 0 t 0 frames 0 inputs vs finalWalls/sheetCentral identical
+     [SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+  walls3d/sheetClosed steps 0 t 0 frames 0 inputs vs finalWalls/sheetClosed identical
+     [SF] Fatal: 3D STL topology does not match sheet/closed selection
+  walls3d/sheetOrder steps 0 t 0 frames 0 inputs vs finalWalls/sheetOrder identical
+     [SF] Fatal: models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+  walls3d/sheetThin steps 0 t 0 frames 1 inputs vs finalWalls/sheetThin identical
+     [SF] Fatal: ViscousCompatibility order=5 target=(9,8,9) donors=1125: Visible donor matrix: numerical rank 205 of 207
+   identical output hashes 2 and dt/time
+  walls3d/sheetVariable steps 0 t 0 frames 0 inputs vs finalWalls/sheetVariable identical
+     [SF] Fatal workflow compatibility: ViscousCompatibility requires a serial single-patch PerfectGas hConst flow with constant transport, no turbulence closure and no active sources.
+  walls3d/sphere steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphere identical
+   identical output hashes 5 and dt/time
+  walls3d/sphereFine steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphereFine identical
+   identical output hashes 5 and dt/time
+  walls3d/sphereSparse steps 0 t 0 frames 0 inputs vs finalWalls/sphereSparse identical
+     [SF] Fatal: Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 6. Refine the STL or explicitly request a lower degree.
+joint3d sonicSolver SHA256 cb087c12288370d09c4a792583223ecb67b8edeed91153da8bcba81fdf4414ec
+  joint3d/sphereDuct steps 3 t 3.000000000000e-05 frames 4 inputs vs finalWalls/sphereDuct identical
+   identical output hashes 5 and dt/time
+  joint3d/sphereOccluded steps 0 t 0 frames 0 inputs vs finalWalls/sphereOccluded identical
+     [SF] Fatal: Left: immersed wall obstructs characteristic support
+Local variants: executable, final measured row count and run status
+mmsPilot/open 55af03c91e2b165fe73aa3e1d142295cbc7c21f08b0abc24cf4251114c95a49c 120 failed
+mmsWave/open ceaabb83299c70277320e97addcd7510415cd495f315896da468f945c16441e1 120 finished
+wallBase/walls 43a3ac2e37b7ab9c8c4c0940f4dfbd3466456fecc6f3c13aebf7f5403182c836 50 finished
+wallQR/walls 5b9ee3ccfde93fd9e586bd336e8dab25504a51e33bd44bb5d46cda1dd54a92c1 50 finished
+stencilPilot/stencil d2d447c1557e0117412863bc7f521abad85a6634cceb1c96e5d6c153bc7fdc21 50 failed
+refinement/stencil a48190aec8032969ebc78c1b6ffdb963ef61fedf4845067e24865327caf4387a 70 failed
+defect/stencil d963f936380e0a58a4921608f91a08922a1aebf75245eb8f23fd1d20b3aa9807 50 finished
+kernels/open cbc49b2052ad7911cae891a1745a0fc2bb01f44136f4afab0fa390789423611d 108 finished
+kernels/walls 8d7ed2a4a62afe7c15413323c677c201d438005a3a9ed78c91b38a3495ea6d00 50 finished
+kernels/stencil 19ef44d9323337801c5a17b552df5ca1734aca14dc104b8cd1b3e47c43e109c7 50 finished
+math/open da243a34c8e9ccb7adbcdce772404b1fb74f0b7d156c07a8e400003b1289f0bd 108 finished
+math/walls 54a40614f670b4e49c0a382335aaf48dde8f97ab805a808ed88b9d5568ba1f21 50 finished
+math/stencil 3c2dbb87b2abcd7426f57e22d9f02827a3c1f45c7caa7c50e657f65b0293a550 50 finished
+stlMMS/bound e6d874cb081045e2684d87db5d5acbec67bbbc00a9562c5e4f8d5c2afaa4ee33 2 failed
+libc++abi: terminating due to uncaught exception of type std::runtime_error: ViscousCompatibility order=3 target=(9,6,9) donors=507: Visible donor matrix: numerical rank 75 of 77
+
+stlFull/bound 6ccb8f101b5f5cf5b6470fb2489303abe2a01906178a9240882f9bfb0716ee94 28 failed
+libc++abi: terminating due to uncaught exception of type std::runtime_error: Region 0, face 55, degree 5: Geometry height fit (22 samples, 21 coefficients; refine the STL, enlarge the neighborhood or explicitly lower the degree): numerical rank 20 of 21
+
+graded/bound 8acbdb5162bce3c0fa11095dab330ec04b178a859653a2e939149ac1091de8b2 50 finished
+beforeJets/jets 19ac790482a1c1801326b104eb1121ec00a22cf07fb68801d52cc324aae3d405 25 finished
+projected/jets 75ff35aecfce5343082f1dce675f74864f92464d83593ff3a55cd15543097c65 2 failed
+libc++abi: terminating due to uncaught exception of type std::runtime_error: Region 0, face 9, degree 4: Normal projection onto local height graph did not converge
+
+offset/jets dffd09de753a36ee43e170fa5916fe20e1882b4d940407f3e65eb27727bd2d87 25 finished
+offset/bound efc7a6370dfe6e2664b0dd5eaa113d6808978bca89f8b04c9c6d1a9b83b1de6e 50 finished
+refined/translated 87c5e7ab430a9b9ddd4887eb11ddd431489c58c3e455a95bf7268ac5250f1c73 5 finished
+refined/bound 7d52e435303b56efcbd4152d86a4a46c7f0d9a42e563d4a39b1f612f050b811d 62 finished
+relative/translated a047c4f90b184e41ddc2a8543e6b076dae3f1f65b2bc3605bfa14d1908a31aa1 5 finished
+relative/jets 8a1313333ee936b3f10dbde3ad15342dfbf277f4ffb1983b096af1ba5634bdca 25 finished
+relative/bound 1f0eb4c5f45397e3c7424d277d89c946b76b7dfcedcd4d85b81d015c7b857d78 62 finished
+analytic/open 0b683e580f5ca1bdcb3ae9ee939c65da68a0dbf9279f9cabffe893985ab743cc 108 finished
+analytic/walls 907d375243b3974eeefe67bc50a1c6cd8ceb975b3726f7a403ce6060901a4ab9 50 finished
+analytic/stencil ad42d4b081421077aa75f25bf9f40e604e27cc44698f71b489e3fbd022e9f816 50 finished
+before r5 median(s) 0.5313368540000001
+compressed r5 median(s) 0.0306912915
+max abs change in metric U 2.373100001218043e-15
+max abs change in metric p 9.060000267916736e-14
+max abs change in metric T 8.800011636273322e-16
+max abs change in metric max 9.060000267916736e-14
+max abs change in metric gain 1.0000462680181954e-09
+max abs change in metric C 0.0
+max abs change in metric repro 2.7827610524010002e-14

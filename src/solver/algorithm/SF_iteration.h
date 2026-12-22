@@ -2,6 +2,9 @@
 
 /// @file SF_iteration.h
 /// @brief Physical-time transient base and solution-relaxation arithmetic.
+///
+/// @par 接口约定
+/// 旧物理时间层与上一轮迭代值分别使用。固定时间求解中只能从同一步基值构造候选值；松弛使用上一迭代值。
 
 #include "core/state/SF_distributedField.h"
 #include <vector>
@@ -16,11 +19,13 @@ inline void snapshotValues(const State::DistributedFieldView& view,std::vector<d
 }
 
 
+/// @brief 将本轮算出的时间增量加到同一个物理步基值上，避免把每轮迭代当成新时间步。
 inline double fixedTimeCandidate(double physicalPrevious,
                                  double temporalIncrementAtIterate) {
     return physicalPrevious+temporalIncrementAtIterate;
 }
 
+/// @brief 在上一迭代值和候选值之间作线性松弛，factor 为一时返回候选值。
 inline double relaxSolution(double previousIterate,double candidate,
                             double factor) {
     if (factor==1.0) return candidate;

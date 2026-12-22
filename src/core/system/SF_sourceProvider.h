@@ -30,7 +30,7 @@ struct SourceTermProviderDescriptor {
     std::string id;
     std::function<bool(const TermMatchContext&)> match;
     std::optional<FDM::TermRecipe> sourceRecipe;
-    std::function<PrimitiveMomentumSource()> compilePrimitiveSource;
+    std::function<CompiledAcceleration()> compilePrimitiveSource;
     std::string owner;
     std::function<ConservativeSourceKernel()> compileConservativeSource;
 };

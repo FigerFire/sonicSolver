@@ -16,26 +16,27 @@ namespace SF::System { struct CompiledNumericalSystem; }
 
 namespace SF::SolverAlgorithm::ConservativeRHS {
 
+/// @brief 步长估计和面通量借用同一 patch 的输运模型，服务对象持有其生命周期。
+const FDM::ITransportModel* transportFor(const Field&,const FDM::SolverServices&);
+
+/// @brief 检查已选择对流内核的几何支持范围。
+/// @brief 检查依赖均匀 Cartesian 网格的 FDWENO 或分侧边界支撑所用的坐标、Jacobian 和面余因子。
+void validateConvectionGeometry(const State::StateBundle& state,
+                                const System::CompiledNumericalSystem& numericalSystem);
+
 void validateTimestepState(
     const State::StateBundle& state,
     const System::CompiledNumericalSystem& numericalSystem);
 
-void prepareBoundaryState(
-    const std::vector<Field*>& fields,
-    int conservativeHaloDepth,
-    Boundary::Applicator& boundaryApplicator,
-    FDM::SolverServices& services,
-    double time,
-    double dt);
-
+/// @brief 装配已准备好边界和 halo 的守恒状态。
 void assembleAllPatches(
     const std::vector<Field*>& fields,
     std::vector<PatchWorkspace>& workspaces,
     const System::CompiledNumericalSystem& numericalSystem,
-    SF::Equation::Compressible::System& equations,
+    const std::vector<System::ConservativeSourceKernel>& boundSources,
+        SF::Equation::Compressible::System& equations,
     State::StateBundle& state,
     FDM::SolverServices& services,
-    Boundary::Applicator& boundaryApplicator,
     double stageTime);
 
 void publishIntegratedState(

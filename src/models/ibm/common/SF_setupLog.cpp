@@ -25,8 +25,8 @@ void logGhostSetup(const IBMRuntimeConfig& config,
     broadcast("IBM ghost cells: ", counts.ghost);
     broadcast("IBM solid cells: ", counts.solid);
     const auto& stats = weights.ilwStats();
-    if (stats.candidates > 0 || config.ilwEnabled) {
-        if (config.ilwEnabled) {
+    if (stats.candidates > 0 || config.usesEulerILW()) {
+        if (config.usesEulerILW()) {
             broadcast("IBM ILW configuration: ",
                       formatILWConfiguration(config));
         }

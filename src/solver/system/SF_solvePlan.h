@@ -2,6 +2,9 @@
 
 /// @file SF_solvePlan.h
 /// @brief 已编译 method/temporal 控制流到唯一 structured plan。
+///
+/// @par 接口约定
+/// 从解析结果中查询同一份程序、所需操作和运行资源。枚举操作集合不包含实际执行或推进时钟的副作用。
 
 #include "core/system/SF_solveProgram.h"
 #include "SF_compiledTimeRecipe.h"

@@ -1,5 +1,5 @@
 /// @file SF_riemann.cpp
-/// @brief WENO/TENO/对流重建数值格式实现。
+/// @brief 为特征重构和通量分裂提供 Euler 特征矩阵与五分量代数运算。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -21,10 +21,15 @@ void splitStegerWarming(const double* Q, const double* n,
     double u    = Q[1] * invR;
     double v    = Q[2] * invR;
     double w    = Q[3] * invR;
-    double e    = Q[4];
+    const double velocity[] = {u,v,w};
+    const double a = std::sqrt(gamma * p * invR);
+    splitStegerWarming(r,velocity,a,n,gamma,f_pos,f_neg);
+}
 
-    double q2 = u*u + v*v + w*w;
-    double a  = std::sqrt(gamma * p * invR);
+void splitStegerWarming(double r,const double* velocity,double a,const double* n,
+                        double gamma,double* f_pos,double* f_neg) {
+    const double u=velocity[0], v=velocity[1], w=velocity[2];
+    const double q2=u*u+v*v+w*w;
     double un = u * n[0] + v * n[1] + w * n[2];
 
     double lam[5] = {un, un, un, un + a, un - a};
@@ -78,9 +83,16 @@ void buildCharacteristicMatrix(const double* Q_avg, const double* n,
     double w    = Q_avg[3] * invR;
     double e    = Q_avg[4];
 
-    double q2 = u*u + v*v + w*w;
-    double c  = std::sqrt(gamma * p * invR);
-    double H  = (e + p) * invR;
+    const double velocity[] = {u,v,w};
+    const double c=std::sqrt(gamma * p * invR);
+    const double H=(e+p)*invR;
+    buildCharacteristicMatrix(velocity,c,H,n,gamma,L,R);
+}
+
+void buildCharacteristicMatrix(const double* velocity,double c,double H,
+                               const double* n,double gamma,double* L,double* R) {
+    const double u=velocity[0], v=velocity[1], w=velocity[2];
+    const double q2=u*u+v*v+w*w;
 
     double n1 = n[0], n2 = n[1], n3 = n[2];
     double l1, l2, l3, m1, m2, m3;

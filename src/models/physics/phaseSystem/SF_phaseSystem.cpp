@@ -1,5 +1,5 @@
 /// @file SF_phaseSystem.cpp
-/// @brief PhaseSystem 状态、边界、源项与双欧拉物理实现。
+/// @brief 向分相装配提供相列表、共享压力、源项和几何入口。
 
 #include "SF_phaseSystem.h"
 

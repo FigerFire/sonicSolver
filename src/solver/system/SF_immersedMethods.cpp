@@ -1,3 +1,6 @@
+/// @file
+/// @brief 登记浸入边界数值方法并核对所选数学和状态绑定。
+
 #include "models/ibm/SF_immersedMathematics.h"
 /// @brief IBM provider validates supported AST, binds original storage and numerical operation.
 #include "SF_immersedMethods.h"
@@ -195,17 +198,8 @@ public:
         result.capabilities={"velocity.immersed"};
         result.stateUses={{"rho"},{"rhoU"},{"rhoE"},{"U"}};
         result.stateEffects={{"rhoU",false,true},{"rhoE",false,true}};
-        result.reads={"rho","rhoU","rhoE","U","geometry","targetTime","dt","U_b"};
-        if (selection.enforcement==FDM::IBMEnforcement::BrinkmanPenalty) {
-            result.reads.push_back("ibm.mask");result.reads.push_back("ibm.penaltyCoefficient");
-        }
-        if (selection.solid!=FDM::IBMSolidModel::Prescribed) {
-            result.reads.insert(result.reads.end(),{"U_s","omega_s","U_deform","solid.externalForce","solid.externalTorque"});
-        }
-        if (selection.enforcement==FDM::IBMEnforcement::ExplicitIBM) {
-            result.reads.push_back("ibm.laggedForceDensity");
+        if (selection.enforcement==FDM::IBMEnforcement::ExplicitIBM)
             result.stateUses.push_back({"ibm.laggedForceDensity",StateVersion::Lagged});
-        }
         // One fused numerical call writes the complete mathematical block.
         result.writes={"ibm.forceDensity"};
         for (const auto& member:members) result.writes.push_back(member.target);
@@ -245,24 +239,10 @@ void addImmersedMethods(ProviderRegistry& registry) {
     for (const auto& method:linearMethods) registry.add(method);
 }
 void validateImmersedComposition(const RawEquationSystem& raw) {
-    const bool ghost=std::any_of(raw.boundaryClosures.begin(),raw.boundaryClosures.end(),
-        [](const auto& closure) {return closure.provider=="ibm.boundary";});
-    const bool correction=raw.registry.contains("ibm.momentum");
-    if (!ghost && !correction) return;
-    if (!raw.state.contains("rhoU") && !ghost)
+    if (raw.registry.contains("ibm.momentum") && !raw.state.contains("rhoU"))
         throw std::runtime_error("Unsupported immersed fluid port: participating STATE has no implemented conservative momentum target rhoU; phase-wise fluid-port assembly is unavailable.");
-    for (const auto& closure:raw.boundaryClosures) {
-        if (closure.provider!="ibm.boundary") continue;
-        if (closure.reads!=std::vector<std::string>{"conservative","geometry","classification"}
-            || closure.writes!=std::vector<std::string>{"conservative.ghost"}
-            || !closure.atEverySpatialEvaluation
-            || closure.order!=std::vector<std::string>{"physical boundary","halo COPY","ghost/ILW reconstruction","ghost publication","halo COPY","spatial operator"})
-            throw std::runtime_error("Unsupported: selected Ghost implementation cannot realize changed boundary contract.");
-        if (!raw.state.contains("rhoU") || raw.state.at("rhoU").storageBinding!=StorageBinding::PackedDistributed)
-            throw std::runtime_error("Unsupported: Ghost boundary requires its implemented conservative ghost-state view.");
-    }
 }
-void validateImmersedBindings(const CompiledSolvePlan& plan,const FDM::IImmersedSystem* system,bool boundaryPresent) {
+void validateImmersedBindings(const CompiledSolvePlan& plan,const FDM::IImmersedSystem* system) {
     for (const auto& call:plan.compiledProgram.steps) {
         const auto* contract=std::any_cast<std::shared_ptr<const CompiledImmersedContract>>(&call.providerContract);
         if (!contract) {
@@ -305,7 +285,6 @@ void validateImmersedBindings(const CompiledSolvePlan& plan,const FDM::IImmersed
                 :call.backendOperation!=OpIds::IbmConstraintProject))
             throw std::runtime_error("Bound IBM implementation differs from frozen WHAT/STATE/HOW/WHICH contract.");
     }
-    if (boundaryPresent && system && system->methodSelection().enforcement!=FDM::IBMEnforcement::GhostCell)
-        throw std::runtime_error("Compiled immersed ghost boundary has no matching bound Ghost system.");
+
 }
 } // namespace SF::System

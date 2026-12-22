@@ -1,3 +1,6 @@
+/// @file
+/// @brief 读写 SonicFile 文档、YAML 参数映射及保留的文本注释。
+
 #include "SF_serialization.h"
 #include <yaml-cpp/yaml.h>
 #include <fstream>
@@ -117,9 +120,8 @@ void emitMapping(std::ostream& out,const Model::Parameters& value,int indent,boo
     }
 }
 }
-Document readDocument(const std::string& path) {
+Document parseDocument(const std::string& text, const std::string& path) {
     Document document;
-    const auto text=readText(path);
     {
         std::istringstream input(text);
         std::string line;
@@ -140,6 +142,9 @@ Document readDocument(const std::string& path) {
     }
     try { document.value=convert(YAML::Load(normalizeSonicSyntax(text)),path); return document; }
     catch(const YAML::Exception& e) { throw std::runtime_error(path+":"+std::to_string(e.mark.line+1)+": "+e.msg); }
+}
+Document readDocument(const std::string& path) {
+    return parseDocument(readText(path), path);
 }
 Model::Parameters read(const std::string& path) { return readDocument(path).value; }
 void write(const Model::Parameters& value,const std::string& path) {

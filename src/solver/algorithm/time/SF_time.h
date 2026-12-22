@@ -2,6 +2,9 @@
 
 /// @file SF_time.h
 /// @brief 所有方程系统共享的 runTime/timeStep/endTime 驱动器。
+///
+/// @par 接口约定
+/// 物理步控制使用 run control 和传入的推进回调。调用方须将返回的步长、时间和终止判据对应到同一次推进。
 
 #include "core/config/SF_runControl.h"
 

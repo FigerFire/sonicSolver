@@ -1,0 +1,14 @@
+{
+  "SonicFile": {
+    "object": "models",
+    "type": "turbulence"
+  },
+  "simulationType": "RAS",
+  "RAS": {
+    "model": "kOmegaSST"
+  },
+  "transportMethod": "fixedVolume",
+  "sharedVolumeFlux": "phi",
+  "coupleMomentum": true,
+  "coupleEnergy": false
+}

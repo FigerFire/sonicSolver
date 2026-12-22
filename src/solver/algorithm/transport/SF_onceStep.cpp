@@ -1,3 +1,6 @@
+/// @file
+/// @brief 对已选输运场应用边界、扩散系数和单次更新。
+
 #include "SF_transportBinding.h"
 #include "solver/boundary/SF_scalarBoundary.h"
 #include "methods/numerics/structured/SF_structured.h"
@@ -94,7 +97,7 @@ double molecularDiffusion(const Field& flow,
     double Jcell = 1.0 / std::max(std::abs(flow.Jac(i, j, k)), 1.0e-30);
 
     auto gammaAt = [&](int ii, int jj, int kk) -> double {
-        return std::max(laminarMu, 0.0)
+        return flow.molecularViscosity(ii,jj,kk,laminarMu)
              + sigma * std::max(viscosity[flow.getIdx(ii, jj, kk)], 0.0);
     };
 
@@ -143,6 +146,8 @@ void applyTransportBoundary(const Field& field,FDM::ITransportModel& model) {
             Boundary::applyTransportScalarBoundary(field,*data.boundary[n],*data.variables[n]);
         }
     }
+    if(data.variables[0] && field.periodic.axis>=0)
+        for(auto* value:data.variables) field.copyPeriodicScalar(*value);
     model.applyBoundary(field);
 }
 void initializeTransport(const Field& field,FDM::ITransportModel& model) {
@@ -159,6 +164,7 @@ void updateOnceStepTransport(const Field& field,FDM::ITransportModel& model,doub
     // The legacy sweep reads live neighbours updated earlier in this exact k/j/i order.
     // mu_t is frozen through the sweep; publishing a snapshot RHS would change the method.
     for(int k=ng;k<ng+field.NZ();++k)for(int j=ng;j<ng+field.NY();++j)for(int i=ng;i<ng+field.NX();++i) {
+        if(field.periodic.axis>=0 && PeriodicAxis::Index{i,j,k}[field.periodic.axis]==field.periodic.last) continue;
         if(field.CellFlag(i,j,k)!=FLUID_CELL)continue;
         auto cell=data.cellClosure(field,i,j,k);
         double diffusion[2];
@@ -171,6 +177,13 @@ void updateOnceStepTransport(const Field& field,FDM::ITransportModel& model,doub
         const int index=field.getIdx(i,j,k);
         (*data.variables[0])[index]=std::max(cell.values[0]+dt*cell.source[0],data.floors[0]);
         (*data.variables[1])[index]=std::max(cell.values[1]+dt*cell.source[1],data.floors[1]);
+        // The last unique node reads the already updated first node in this live sweep.
+        auto x=PeriodicAxis::Index{i,j,k};
+        if(field.periodic.axis>=0 && x[field.periodic.axis]==field.periodic.first) {
+            x[field.periodic.axis]=field.periodic.last;
+            for(auto* variable:data.variables)
+                (*variable)[field.getIdx(x[0],x[1],x[2])]=(*variable)[index];
+        }
     }
     applyTransportBoundary(field,model);model.refreshClosure(field);
 }

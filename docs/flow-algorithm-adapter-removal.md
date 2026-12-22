@@ -165,7 +165,7 @@ CompressibleAlgorithm::stepPressure
 | SSPRK3 explicit stage mathematics | pass | targeted CTest；Implemented |
 | Velocity Forcing serial | pass | final SHA-256 `d63bc3a5601d8356d4f0f10e4e02b961c224c4724b4b7e2c2fc3d86b68465ab8`；Implemented |
 | fractional DFM serial | pass | final SHA-256 `3724cb99fe5c067fcfdc70cff77e62be5a091b7d80773496089c42bf6d75c6d8`；Implemented |
-| Velocity Forcing MPI-2 | pass | closure `max|Ju-Us| = 1.9613e-12`；Implemented |
+| Velocity Forcing MPI-2 | pass | closure `max\|Ju-Us\| = 1.9613e-12`；Implemented |
 | surface KKT serial | pass | 72 iterations，relative residual `8.04775e-10`；Implemented |
 | `numericalFluxContract` | known failure | 迁移前 Rusanov constant-stencil mismatch；Legacy |
 

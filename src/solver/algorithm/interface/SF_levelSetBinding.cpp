@@ -1,3 +1,6 @@
+/// @file
+/// @brief 把界面输运阶段与已实现的状态视图、状态发布操作接线。
+
 #include "SF_levelSetBinding.h"
 #include "core/system/SF_operationIds.h"
 #include <map>

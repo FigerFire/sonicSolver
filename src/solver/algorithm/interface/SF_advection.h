@@ -1,5 +1,5 @@
 /// @file SF_advection.h
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 用速度场与选定的水平集空间导数推进界面输运。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

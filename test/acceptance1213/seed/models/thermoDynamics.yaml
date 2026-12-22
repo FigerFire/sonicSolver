@@ -1,0 +1,14 @@
+SonicFile:
+  object: models
+  type: thermoDynamics
+thermoDynamics:
+  equationOfState: perfectGas
+  thermo: hConst
+  transport: const
+properties:
+  equationOfState:
+    gamma: 1.3999999999999999
+    R: 287.05000000000001
+  transport:
+    mu: 0
+    Pr: 0.71999999999999997

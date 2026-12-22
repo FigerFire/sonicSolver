@@ -2,6 +2,9 @@
 
 /// @file SF_formulaCompiler.h
 /// @brief Typed structural extraction and numerical value-provider binding.
+///
+/// @par 接口约定
+/// 绑定发生在公式中具体的算子位置。解析后返回实现或编译结果，调用者需提供该实现要求的操作数。
 
 #include "core/system/SF_formula.h"
 #include "core/system/SF_solveProgram.h"
@@ -42,6 +45,8 @@ struct FormulaOperatorProvider {
         compileLinear;
     std::string extensionName;
     Math::Signature (*extensionRule)(const std::vector<Math::Signature>&)=nullptr;
+    /// @brief 两个实现兼容同一数学时，由方法给出默认项，显式 WHICH 仍可替换。
+    bool defaultSelection=true;
 };
 
 
@@ -50,7 +55,7 @@ public:
     void add(FormulaOperatorProvider provider);
     const FormulaOperatorProvider& resolve(
         const Equation& formula,const FormulaExpr& expression,
-        const std::vector<FormulaOperatorBinding>& bindings) const;
+        const FormulaOperatorBinding* selected=nullptr) const;
 private:
     std::vector<FormulaOperatorProvider> providers_;
 };

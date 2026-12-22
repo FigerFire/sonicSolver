@@ -1,6 +1,10 @@
 add_library(SF_boundary STATIC
     SF_applicator.h
     SF_pipeline.cpp
+    SF_slip.cpp
+    SF_characteristic.cpp
+    SF_planeWall.cpp
+    SF_immersedLinks.cpp
     SF_pipeline.h
     SF_scalarBoundary.cpp
     SF_boundary.cpp
@@ -12,6 +16,9 @@ add_library(SF_boundary STATIC
     reconstruction/linear/SF_symmetry.cpp
     reconstruction/linear/SF_empty.cpp
     reconstruction/ILW/SF_ILW.cpp
+    reconstruction/ILW/SF_openBoundary.cpp
+    reconstruction/ILW/SF_pressureOpening.cpp
+    reconstruction/ILW/SF_wallPolynomial.cpp
     reconstruction/ILW/SF_boundaryClosure.cpp
     reconstruction/ILW/SF_fixedValue.cpp
     reconstruction/ILW/SF_zeroGradient.cpp
@@ -32,7 +39,6 @@ target_include_directories(SF_boundary PUBLIC
     ${CMAKE_SOURCE_DIR}/src/solver/discretization/structured
     ${CMAKE_SOURCE_DIR}/src/methods/numerics/structured
     ${CMAKE_SOURCE_DIR}/src/methods/numerics
-    ${CMAKE_SOURCE_DIR}/src/models/ibm
 )
 
 target_link_libraries(SF_boundary PUBLIC

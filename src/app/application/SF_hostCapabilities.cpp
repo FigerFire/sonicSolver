@@ -4,7 +4,7 @@
 /// Data flow:
 ///   linked backends (infrastructure / linear algebra)
 ///       -> BuildCapabilities
-///       -> BuildRequest
+///       -> compiled resource validation
 ///       -> RuntimeRequirement
 ///
 /// 这里只汇总“本 binary 实际链接了什么”。case 需要什么由 equation/system

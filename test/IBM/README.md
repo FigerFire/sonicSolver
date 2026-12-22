@@ -1,3 +1,5 @@
+> 旧圆柱算例已精简。[迁移清单](../archive/20261213/manifest.tsv)中的路径仅供历史追溯。当前无滑移代表算例见 [cylinderFlowViscousGhost](cylinderFlowViscousGhost/)。下文命令与结果为历史记录。
+
 # IBM 正式算例运行说明（2026-10-10）
 
 本轮整理本目录直接包含 `case.yaml` 的 27 个正式算例。历史诊断与冻结目录保持原状。24 个已支持算例完成实际 10 步启动验证（12 个串行、12 个 MPI）；另外 3 个 KKT 算例仍是 Unsupported，输入检查通过不代表它们能够执行。

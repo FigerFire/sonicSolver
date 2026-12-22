@@ -1,0 +1,12 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "numerics"
+  },
+  "time": {
+    "default": "partitionedFixedEuler"
+  },
+  "terms": {
+    "convection": "primitiveUpwind1"
+  }
+}

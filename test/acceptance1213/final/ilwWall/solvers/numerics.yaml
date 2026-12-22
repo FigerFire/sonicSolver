@@ -1,0 +1,13 @@
+{
+  "SonicFile": {
+    "object": "solver",
+    "type": "numerics"
+  },
+  "time": {
+    "default": "classicalRK4"
+  },
+  "boundaryReconstruction": {
+    "method": "ILW",
+    "order": 5
+  }
+}

@@ -9,8 +9,7 @@
 #include "core/mesh/SF_dimension.h"
 
 #include <algorithm>
-#include <cmath>
-#include <sstream>
+#include "SF_thermodynamicClosure.h"
 #include <stdexcept>
 
 namespace SF {
@@ -67,25 +66,10 @@ void forBoundaryGhostsAlongAxis(Field& field,
     }
 }
 
-double requireDensity(const Field& field,
-                      int i, int j, int k,
-                      const char* context) {
-    const double rho = field.hasStateModel()
-        ? field.thermodynamicState(i, j, k).density
-        : field(i, j, k, RHO);
-    if (!std::isfinite(rho) || rho <= 0.0) {
-        std::ostringstream oss;
-        oss << context << ": invalid rho at (" << i << "," << j << ","
-            << k << "), rho=" << rho;
-        throw std::runtime_error(oss.str());
-    }
-    return rho;
-}
-
 SF::Vector3 primitiveVelocity(const Field& field,
                               int i, int j, int k,
                               const char* context) {
-    const double rho = requireDensity(field, i, j, k, context);
+    const double rho = densityAt(field, i, j, k, context);
     const int momentum = field.hasStateModel()
         ? field.stateModel()->momentumIndex(0) : RU;
     return SF::Vector3(field(i, j, k, momentum) / rho,
@@ -97,7 +81,7 @@ void setMomentumFromVelocity(Field& field,
                              int i, int j, int k,
     const SF::Vector3& velocity,
                              const char* context) {
-    const double rho = requireDensity(field, i, j, k, context);
+    const double rho = densityAt(field, i, j, k, context);
     const int momentum = field.hasStateModel()
         ? field.stateModel()->momentumIndex(0) : RU;
     field(i, j, k, momentum) = rho * velocity.x;

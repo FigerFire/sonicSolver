@@ -2,6 +2,9 @@
 
 /// @file SF_solverStepper.h
 /// @brief Stable timestep state, services, result, and stepper port.
+///
+/// @par 接口约定
+/// 先绑定服务及计划，再为给定状态做准备。推进通过绑定的操作完成，每次调用的时间和步号以求解状态为准。
 
 #include "SF_boundaryPipeline.h"
 #include "SF_equationCoupling.h"
@@ -24,7 +27,6 @@ struct SolverState {
 };
 
 struct SolverServices {
-    const ScalarEquationData* scalarEquation=nullptr;
     std::vector<ScalarInstanceData> scalarInstances;
     IBoundaryPipeline* boundaryPipeline = nullptr;
     ImmersedCouplingPorts immersed;
@@ -48,9 +50,13 @@ struct StepResult {
 class INavierStokesStepper {
 public:
     virtual ~INavierStokesStepper() = default;
+    /// @brief 在进入步进前接入边界、并行或观测等运行服务。
     virtual void bindServices(SolverServices services) = 0;
+    /// @brief 接入后续推进所使用的已编译计划。
     virtual void bindSolvePlan(const System::CompiledSolvePlan& plan) = 0;
+    /// @brief 将本次状态和数值资源接线，准备完成后才可推进。
     virtual void prepare(SolverState& state) = 0;
+    /// @brief 推进宿主提供的求解状态并返回本步结果；调用方用返回值报告进度。
     virtual StepResult advance(SolverState& state) = 0;
 };
 

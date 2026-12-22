@@ -1,0 +1,4 @@
+rho 0.0
+p 0.0
+U 1.4853548210449763e-16
+TotalEnergyDensity 0.0

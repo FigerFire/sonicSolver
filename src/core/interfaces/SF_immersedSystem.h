@@ -6,9 +6,13 @@
 /// 该头文件只描述“选择了什么”和“模块能提供什么”，不包含 Field、MPI、
 /// HYPRE 或具体离散格式。几何、传递算子、强制策略和固体模型由各自模块
 /// 实现；求解器通过小接口组合它们，而不是为每一种组合建立一个新 solver。
+///
+/// @par 接口约定
+/// 组装约束所需的数据和接受求解结果是两个操作。约束行、乘子或作用力的可用性取决于所绑定的约束实现。
 
 #include "core/config/SF_configTypes.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +40,8 @@ struct ImmersedAlgorithmDescriptor {
     IBMSolidModel solid = IBMSolidModel::Prescribed;
     IBMRigidMotionMode rigidMotionMode = IBMRigidMotionMode::Motivation;
     IBMSurfaceNormalization surfaceNormalization = IBMSurfaceNormalization::PartitionOfUnity;
+    /// @brief 无热方程的机械闭合无温度输入。原绝热简写保留显式零导数语义。
+    std::optional<WallTemperature> wallTemperature=WallTemperature{};
     ImmersedWallClosure wallClosure = ImmersedWallClosure::EulerSlip;
     bool monolithic = false;
     ImmersedVariationalDescriptor variational;

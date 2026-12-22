@@ -1,3 +1,6 @@
+/// @file
+/// @brief 把 IBM 约束和边界准备所需的运行资源接到计划已选的操作。
+
 #include "SF_immersedBinding.h"
 #include "solver/algorithm/immersed/SF_constraintOps.h"
 #include "solver/algorithm/immersed/SF_immersedStrategy.h"
@@ -78,9 +81,6 @@ void bindImmersedOperations(Run::OpRegistry& operations,
         });
     }
 
-    if (System::requiresProvider(requirements,"ibm.boundary") && !services.immersed.boundary)
-        throw std::runtime_error("Compiled Ghost boundary has no bound closure port.");
-    System::validateImmersedBindings(plan,services.immersed.system,
-        System::requiresProvider(requirements,"ibm.boundary"));
+    System::validateImmersedBindings(plan,services.immersed.system);
 }
 }

@@ -1,11 +1,12 @@
 /// @file SF_roe.cpp
-/// @brief 可压缩通量或 Riemann 数值格式实现。
+/// @brief 根据左右守恒态和有向面法向计算 Roe 数值通量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
 /*----------code by LPF, 2026.03.23-----------*/
 
 #include "SF_roe.h"
+#include "core/mesh/SF_meshBoundaryGeometry.h"
 
 #include "SF_riemann.h"
 
@@ -62,7 +63,7 @@ void flux(const double qL[5], const double qR[5],
 
     const double aRoe = std::sqrt(a2Roe);
     const double unRoe = uRoe * normal[0] + vRoe * normal[1] + wRoe * normal[2];
-    const double lambda[5] = {unRoe, unRoe, unRoe, unRoe + aRoe, unRoe - aRoe};
+    const double lambda[5] = {unRoe, unRoe, unRoe, unRoe - aRoe, unRoe + aRoe};
 
     double absLambda[5];
     const double entropyEps = 0.1 * aRoe;
@@ -84,7 +85,7 @@ void flux(const double qL[5], const double qR[5],
     qRoe[1] = rhoRoe * uRoe;
     qRoe[2] = rhoRoe * vRoe;
     qRoe[3] = rhoRoe * wRoe;
-    qRoe[4] = rhoRoe * (0.5 * q2Roe + a2Roe / gm1);
+    qRoe[4] = rhoRoe * (0.5 * q2Roe + a2Roe / (gamma * gm1));
 
     double leftEigen[25], rightEigen[25];
     Riemann::buildCharacteristicMatrix(
@@ -128,10 +129,10 @@ void computeAllFluxes(Field& field, FluxField& fluxField, Residual& residual,
     auto computeDirection = [&](Math::Dir d) {
         Math::forFaces(field, d, [&](int i, int j, int k) {
             if (!Math::shouldCalculateFaceFlux(field, d, i, j, k)) return;
-            if (SF::IBM::isIbmNonFluidCell(field, i, j, k)) {
+            if (SF::StructuredMesh::BoundaryGeometry::isClassifiedNonFluidPoint(field, i, j, k)) {
                 int di, dj, dk;
                 Math::dirOffset(d, di, dj, dk);
-                if (SF::IBM::isIbmNonFluidCell(field, i + di, j + dj, k + dk)) {
+                if (SF::StructuredMesh::BoundaryGeometry::isClassifiedNonFluidPoint(field, i + di, j + dj, k + dk)) {
                     double zero[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
                     Math::storeFlux(fluxField, field, i, j, k, d, zero);
                     return;

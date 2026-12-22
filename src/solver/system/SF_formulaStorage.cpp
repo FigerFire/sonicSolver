@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将已实现的单 patch 场存储借给单元公式读取器和输出绑定。
+
 #include "SF_formulaStorage.h"
 
 #include <stdexcept>

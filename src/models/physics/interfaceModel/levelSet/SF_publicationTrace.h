@@ -1,5 +1,9 @@
 #pragma once
+/// @file
 /// @brief 可选的只读 publication 诊断；关闭时不遍历或复制数组。
+///
+/// @par 接口约定
+/// phi 改写后要区分原始标量、法向、曲率和材料系数各自是否已发布。采样或记录其中一个量不会更新其他量。
 #include "SF_state.h"
 #include "core/residual/SF_residual.h"
 #include <cstdlib>

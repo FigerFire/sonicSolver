@@ -1,5 +1,5 @@
 /// @file SF_mass.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 对液相指示量求和，并用水平集整体偏移进行质量校正。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

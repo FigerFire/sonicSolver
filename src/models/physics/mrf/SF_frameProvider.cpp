@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将旋转参考系作用绑定为可供方程使用的源项。
+
 #include "SF_frameProvider.h"
 
 #include "SF_rotation.h"

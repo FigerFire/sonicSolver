@@ -14,3 +14,6 @@ algorithm:
 equations:
   type: equationSystem
   file: solvers/equations.yaml
+state:
+  type: stateRegistry
+  file: solvers/state.yaml

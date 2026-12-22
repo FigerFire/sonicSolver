@@ -1,5 +1,5 @@
 /// @file SF_application.h
-/// @brief GUI 应用生命周期与主窗口启动职责。
+/// @brief 创建和启动桌面 GUI 的应用对象与窗口。
 
 #pragma once
 

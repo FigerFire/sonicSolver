@@ -1,5 +1,5 @@
 /// @file SF_haloExchange.cpp
-/// @brief halo、GlobalDof 汇总与并行协调基础设施实现。
+/// @brief 按网格交换计划准备 halo、共享面及自由度残差的通信。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

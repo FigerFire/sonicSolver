@@ -181,7 +181,7 @@ int withPhaseResources(
 
     broadcast("PhaseSystem       : ",
               "EulerianEulerian (independent U/rho/T, shared p, N-1 alpha)");
-    broadcastSolverConfig(solverConfig, true);
+    broadcastSolverConfig(solverConfig,resolvedSystem.numericalSystem,true);
     broadcast("Linear algebra    : ",
               "HYPRE IJ/ParCSR + FlexGMRES/PCG + BoomerAMG");
     if (turbulence.active()) {

@@ -1,4 +1,7 @@
-#include "models/turbulence/SF_transportMathematics.h"
+/// @file
+/// @brief 编译分相湍流方法并核对其执行过程及状态绑定。
+
+#include "models/turbulence/SF_eulerianTransportMathematics.h"
 #include "SF_eulerianTurbulence.h"
 #include "core/system/SF_operationIds.h"
 #include <algorithm>
@@ -6,57 +9,17 @@
 
 namespace SF::System {
 namespace {
-// Capability signatures of this frozen numerical implementation, never registered WHAT.
-Equation supportedClosureMathematics(const std::string& model,
-        const std::string& phase) {
-    using E=FormulaExpr;
-    return {"mu_t."+phase,Turbulence::mathematicalSymbol("mu_t."+phase),
-        Turbulence::mathematicalSymbol(model+".eddyDynamicViscosity."+phase),
-        {OriginKind::Model,model}};
-}
-Equation supportedTransportMathematics(const std::string& second,
-        const std::string& phase,const std::string& variable) {
-    using E=FormulaExpr;
-    if ((second!="epsilon" && second!="omega") || (variable!="k" && variable!=second))
-        throw std::runtime_error("Unsupported Eulerian RAS mathematical contract.");
-    const bool epsilon=second=="epsilon";
-    const std::string model=epsilon ? "kEpsilon" : "kOmegaSST";
-    const auto s=[&](const std::string& name) { return Turbulence::mathematicalSymbol(name+"."+phase); };
-    const auto c=[&](const std::string& name) { return s(model+"."+name); };
-    const auto mul=[](E a,E b) { return E::multiply(std::move(a),std::move(b)); };
-    const auto div=[](E a,E b) { return E::divide(std::move(a),std::move(b)); };
-    const auto production=c("limitedProduction");
-    E source,sink,diffusivity;
-    if (epsilon) {
-        diffusivity=mul(s("alpha"),E::add(s("mu"),div(s("mu_t"),c(variable=="k" ? "sigmaK" : "sigmaEpsilon"))));
-        sink=div(mul(s("phaseMass"),s("epsilon")),s("k"));
-        source=production;
-        if (variable=="epsilon") {
-            source=mul(div(mul(c("C1"),s("epsilon")),s("k")),production);
-            sink=mul(c("C2"),std::move(sink));
-        }
-    } else {
-        diffusivity=mul(s("alpha"),E::add(s("mu"),mul(c(variable=="k" ? "sigmaK" : "sigmaOmega"),s("mu_t"))));
-        sink=mul(c(variable=="k" ? "betaStar" : "beta"),mul(s("phaseMass"),s("omega")));
-        source=variable=="k" ? production : E::add(mul(div(mul(c("gamma"),s("rho")),s("mu_t")),production),c("crossSource"));
-    }
-    const auto transient=E::op(Math::Op::Ddt,{mul(s("phaseMass"),s(variable))});
-    const auto convection=Turbulence::faceMassDivergence(mul(s("massFaceFlux"),s(variable)));
-    return {variable+"."+phase,E::add(E::add(transient,convection),mul(std::move(sink),s(variable))),
-        E::add(E::op(Math::Op::Diffusion,{std::move(diffusivity),s(variable)}),std::move(source)),
-        {OriginKind::Model,model}};
-}
 SolvePlanNode op(const char* id,const char* owner) {
     SolvePlanNode node;node.kind=PlanNodeKind::Update;node.id=id;node.operation=id;node.provider=owner;
     return node;
 }
-class EulerianTurbulenceMethod final:public IProvider {
+class EulerianTurbulenceMethod final {
 public:
     explicit EulerianTurbulenceMethod(bool transport):transport_(transport) {}
-    std::string_view id() const override {return transport_ ? "EulerianTurbulenceTransport" : "EulerianTurbulenceClosure";}
-    std::string_view runtimeProvider() const override {return "flow.eulerian-turbulence";}
+    std::string_view id() const {return transport_ ? "EulerianTurbulenceTransport" : "EulerianTurbulenceClosure";}
+    std::string_view runtimeProvider() const {return "flow.eulerian-turbulence";}
     CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& step,
-            const NumericalBinding& binding) const override {
+            const NumericalBinding& binding) const {
         if (!hasConstraint(system,"C_SHARED_PRESSURE") || !hasConstraint(system,"C_VOLUME_FRACTION")
             || binding.inputs.empty()) throw std::runtime_error("Eulerian turbulence requires explicit phase/model grouping and shared-pressure state.");
         for(const auto& parameter:binding.parameters) {
@@ -79,7 +42,7 @@ public:
                 throw std::runtime_error("Unsupported Eulerian turbulence closure AST.");
             std::string selected;
             for (const auto* candidate:{"kEpsilon","kOmegaSST","Smagorinsky"})
-                if (canonicalFormula(closure)==canonicalFormula(supportedClosureMathematics(candidate,phase))) selected=candidate;
+                if (canonicalFormula(closure)==canonicalFormula(Turbulence::eddyViscosityRelation(candidate,phase))) selected=candidate;
             if (selected.empty() || (!model.empty() && selected!=model) || (transport_ && selected=="Smagorinsky"))
                 throw std::runtime_error("Eulerian turbulence requires a consistent supported mathematical model.");
             model=selected;second=model=="kEpsilon" ? "epsilon" : "omega";
@@ -109,7 +72,7 @@ public:
                     throw std::runtime_error("Eulerian turbulence requires ordered complete phase equation pairs.");
                 checkState(variable,!transport_);
                 if (transport_ && canonicalFormula(system.registry.at(name))
-                        !=canonicalFormula(supportedTransportMathematics(second,phase,variable)))
+                        !=canonicalFormula(Turbulence::eulerianTransportMathematics(second,phase,variable)))
                     throw std::runtime_error("Unsupported Eulerian turbulence mathematical contract: "+name);
                 members.push_back({name,name});
             }
@@ -118,16 +81,14 @@ public:
             || std::none_of(members.begin(),members.end(),[&](const auto& item) {return item.equation==step.equation;}))
             throw std::runtime_error("Eulerian turbulence requires each grouped equation's own physical target.");
         CompiledEquationCall result;
+        result.backendProvider=runtimeProvider();
+        result.modelPublishesFields=true;
+
         result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler};result.source=step;result.target.symbol=step.target.symbol;
         result.target.kind=step.target.kind;result.target.viewOwner=StateViewOwner::NumericalProvider;
         result.equationMethod=std::string(id());result.calls={{step.equation,step.target.symbol}};
         result.fusionKey=std::string(id())+"/"+model;result.fusionMembers=members;
-        result.reads={"p"};
-        for (const auto& phase:contract.phases) {
-            for (const auto* name:{"phaseMass","rho","alpha","U","T","mu_t"}) result.reads.push_back(std::string(name)+"."+phase.name);
-            if (model!="Smagorinsky") {result.reads.push_back("k."+phase.name);result.reads.push_back(second+"."+phase.name);}
-            result.writes.push_back("mu_t."+phase.name);
-        }
+        for (const auto& phase:contract.phases) result.writes.push_back("mu_t."+phase.name);
         if (transport_) for (const auto& member:members) {
             result.writes.push_back(member.target);result.stateEffects.push_back({member.target,false,false});
         }
@@ -164,9 +125,12 @@ public:
 private:bool transport_;
 };
 }
-void addEulerianTurbulenceMethods(ProviderRegistry& registry) {
+std::optional<CompiledEquationCall> compileEulerianTurbulenceMethod(const ExecutableEquationSystem& system,
+        const EquationCall& call,const NumericalBinding& binding) {
     static const EulerianTurbulenceMethod closure(false),transport(true);
-    registry.add(closure);registry.add(transport);
+    for(const auto* method:{&closure,&transport})
+        if(binding.method==method->id())return method->compile(system,call,binding);
+    return std::nullopt;
 }
 void validateEulerianTurbulenceProcess(const CompiledExecutionProgram& program) {
     const auto& calls=program.steps;

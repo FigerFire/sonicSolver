@@ -1,0 +1,75 @@
+dfb2e31165108327e17238a745fcf48e8a4431cda9ba706ec83e3e19c9b9420b  check
+f2b5894ed213f09aaf46ed51728ffea24020ef0ff71a4cced41fc89d43ab024b  ../../../build/lib/methods/libSF_geometry.a
+box
+regions 6 features 12 hits 2 jump 0
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+PASS
+thin
+regions 6 features 12 hits 2 jump 0
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+PASS
+cylinder
+ error -1.77635683940025e-15 limit 1e-10
+ error 1.986027322597818e-15 limit 1e-10
+ error 2.220446049250313e-16 limit 1e-10
+ error 0 limit 1e-10
+ error 0 limit 1e-10
+ error 4.440892098500626e-16 limit 1e-10
+PASS
+cap
+ error -6.661338147750939e-16 limit 1e-10
+ error 6.280369834735101e-16 limit 1e-10
+ error 2.220446049250313e-16 limit 1e-10
+ error 2.220446049250313e-16 limit 1e-10
+ error 0 limit 1e-10
+ error 2.220446049250313e-16 limit 1e-10
+PASS
+sparse
+rejected Region 0, face 0, degree 6: Geometry degree 6 needs 28 independent samples, got 3. Refine the STL or explicitly request a lower degree.
+rejected Geometry height fit (40 samples, 28 coefficients; refine the STL, enlarge the neighborhood or explicitly lower the degree): numerical rank 13 of 28
+PASS
+seam
+ error 0 limit 1e-10
+rejected Smooth edge 1-2 (normal jump limit 0.010000 rad): Singular tangent or normal jump exceeds tolerance
+PASS
+tfi
+ error 1.2719202621569e-16 limit 1e-08
+ error 6.206335383118183e-17 limit 1e-08
+ error 6.206335383118183e-17 limit 1e-08
+ error 0 limit 1e-08
+ error 0 limit 1e-08
+ error 1.570092458683775e-16 limit 1e-08
+ error 1.570092458683775e-16 limit 1e-08
+ error 5.551115123125783e-17 limit 1e-08
+ error 1.110223024625157e-16 limit 1e-08
+ error -8.881784197001252e-16 limit 1e-10
+ error 4.002966042486721e-16 limit 1e-10
+ error 3.937514558806405e-16 limit 1e-10
+ error 7.348678496207199e-16 limit 1e-08
+ error 1.594436429147036e-16 limit 1e-08
+ error 1.164742483481378e-15 limit 1e-08
+ error 6.77599954797753e-16 limit 1e-08
+ error 1.922962686383564e-16 limit 1e-08
+ error 1.650465180893346e-15 limit 1e-08
+ error 9.992007221626409e-16 limit 1e-08
+ error 3.72380122987091e-16 limit 1e-08
+ error 1.974356150100524e-15 limit 1e-08
+ error 1.820765760385257e-14 limit 1e-10
+ error 1.901206280135316e-15 limit 1e-10
+ error 1.928008614983555e-14 limit 1e-10
+ error 0 limit 1e-10
+PASS
+powers
+degree 1 error 2.498001805406602e-16 limit 1e-10
+degree 2 error 1.110223024625157e-16 limit 1e-10
+degree 3 error 1.387778780781446e-16 limit 1e-10
+degree 4 error 1.387778780781446e-16 limit 1e-10
+degree 5 error 1.665334536937735e-16 limit 1e-10
+degree 6 error 1.665334536937735e-16 limit 1e-10
+PASS

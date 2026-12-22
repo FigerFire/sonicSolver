@@ -2,6 +2,9 @@
 
 /// @file SF_observer.h
 /// @brief 求解器结构化消息及观察者接口。
+///
+/// @par 接口约定
+/// 接收宿主发出的求解消息。消息回调可记录或显示进度，不承担提交物理步的职责。
 
 #include <functional>
 #include <string>

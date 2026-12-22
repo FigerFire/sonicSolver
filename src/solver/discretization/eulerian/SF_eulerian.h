@@ -2,6 +2,9 @@
 
 /// @file SF_eulerian.h
 /// @brief Eulerian 压力步进器内部结构网格算子。
+///
+/// @par 接口约定
+/// 算子按给定几何、系数及实际字段取样。注意返回的是值、面通量或其散度；后续装配不能重复施加度量因子。
 
 #include "core/mesh/SF_dimension.h"
 #include "SF_canonicalFace.h"

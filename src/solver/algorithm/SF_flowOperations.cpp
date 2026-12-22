@@ -1,5 +1,5 @@
 #include "core/system/SF_operationIds.h"
-/// @file SF_singleFluidStepper.cpp
+/// @file SF_flowOperations.cpp
 /// @brief 原 flow/RK/pressure workspace 的稳定 owner；只绑定冻结的单操作内核。
 ///
 /// Data flow:
@@ -13,6 +13,8 @@
 /*----------code by LPF, 2026.03.23-----------*/
 
 #include "solver/algorithm/SF_flowOperations.h"
+#include "solver/algorithm/SF_equationBinding.h"
+#include "solver/discretization/structured/SF_boundarySupport.h"
 #include "solver/algorithm/SF_pressureProviderBinding.h"
 #include "solver/algorithm/SF_conservativeRHS.h"
 #include "solver/algorithm/time/SF_explicit.h"
@@ -37,20 +39,13 @@
 #include <sstream>
 
 namespace SF::SolverAlgorithm {
-FlowOperations::FlowOperations(
-        FDM::BoundaryConfig boundaries,FDM::PressureCorrectionConfig pressure,double pressureGamma,
-        const System::ExecutableEquationSystem& equations,
-        const System::CompiledNumericalSystem& numerics,
-        const System::CompiledSolvePlan& solvePlan,
-        const System::RuntimeRequirements& requirements,
+FlowOperations::FlowOperations(const System::Program& inputs,
         State::StateBundle& state, const FDM::SolverServices& services,
         System::StateRealization& realized, const double& maximumTimeStep)
-    : pressureConfig_(std::move(pressure)),pressureGamma_(pressureGamma)
-    , executable_(equations)
-    , numerics_(numerics)
-    , solve_(solvePlan)
-    , runtime_(requirements)
-    , boundaryApplicator_(std::move(boundaries))
+    : executable_(inputs.equations)
+    , numerics_(inputs.numerics)
+    , solve_(inputs.solve)
+    , runtime_(inputs.runtime)
     , services_(services), state_(&state), realizedState_(realized)
     , maximumTimeStep_(maximumTimeStep) {
     if(!std::isfinite(numerics_.dt.cfl) || numerics_.dt.cfl<=0 || !std::isfinite(numerics_.dt.maxDeltaT) || numerics_.dt.maxDeltaT<=0)
@@ -58,6 +53,9 @@ FlowOperations::FlowOperations(
     if (System::requiredPackedComponents(executable_.state,solve_.compiledProgram,"conservative")>0) {
         equations_=std::make_unique<SF::Equation::Compressible::System>();
     }
+    if(services_.boundaryPipeline)
+        if(auto* modes=services_.boundaryPipeline->explicitModes())
+            for(auto& mode:*modes) boundaryStages_.push_back({&mode});
     if (!equations_ && (System::requiresOperation(runtime_,System::OpIds::FlowStepPrepare)
         || System::requiresOperation(runtime_,"flow.stage.rhs")
         || System::requiresOperation(runtime_,System::OpIds::ExplicitStageExecute)))
@@ -76,13 +74,12 @@ void FlowOperations::bindSolvePlan(
             "FlowOperations received a plan other than its resolved plan.");
     }
     requiredOperations_ = System::SolvePlanner::requiredOperations(plan);
-    if ((requiresOperation(System::OpIds::ExplicitStageExecute) || requiresOperation("flow.stage.rhs"))) {
+    if (evaluatesConservativeRhs()) {
         const auto reason=System::validateCompiledConservativeStage(executable_,plan);
         if (!reason.empty()) throw std::runtime_error(reason);
     }
     if (requiresOperation(System::OpIds::PressurePrepare)) {
-        auto providers=bindPressureProvider({executable_,numerics_,solve_,runtime_},{
-            boundaryApplicator_.definitions(),pressureConfig_,pressureGamma_},faces_.get());
+        auto providers=bindPressureProvider({executable_,numerics_,solve_,runtime_},faces_.get());
         pressureOperators_=std::move(providers.constant);
         conservativePressureCorrector_=std::move(providers.conservative);
     }
@@ -90,9 +87,24 @@ void FlowOperations::bindSolvePlan(
 }
 
 void FlowOperations::prepare(std::shared_ptr<FaceFluxExecution> faces) {
+    const auto& closures=executable_.boundaryClosures;
+    const bool needsBoundary=std::any_of(closures.begin(),closures.end(),
+        [](const auto& closure) { return closure.needsImmersedPort(); });
+    if (needsBoundary!=services_.immersed.hasBoundaryReconstruction())
+        throw std::runtime_error("The compiled packed boundary and bound reconstruction port do not match.");
+    for (const auto& closure:closures) {
+        if (!closure.packedState) continue;
+        const auto& required=*closure.packedState;
+        const auto fields=state_->distributed.select(required.storage,State::HaloSyncStage::None);
+        for (const auto* patch:state_->patches)
+            if (std::none_of(fields.begin(),fields.end(),[&](const auto* view) {
+                return view->geometry==patch && view->components==required.components && view->read
+                    && (closure.publishesSamples() || view->write);
+            })) throw std::runtime_error(closure.id+": missing required packed boundary access to "+required.storage);
+    }
     faces_=std::move(faces);
     bindSolvePlan(solve_);
-    bindState(*state_);
+    bindState();
     if (conservativePressureCorrector_) {
         if (state_->patches.size()!=1)
             throw std::runtime_error("Conservative pressure provider requires one patch.");
@@ -155,22 +167,67 @@ void FlowOperations::bindTemporalStateViews() {
     }
 }
 
-void FlowOperations::bindState(State::StateBundle& state) {
-    const bool firstBinding = state_ == nullptr;
+void FlowOperations::bindState() {
+    // The constructor already borrows the state. prepare() binds the solve plan and workspace once.
+    auto& state=*state_;
     state.validatePatches();
-    if ((requiresOperation(System::OpIds::ExplicitStageExecute) || requiresOperation("flow.stage.rhs"))) {
+    const bool integratedSlip=std::any_of(state.patches.begin(),state.patches.end(),
+        [](const Field* field){return field->hasIntegratedSlipWall();});
+    if (integratedSlip && (state.patches.size()!=1 || !equations_
+        || services_.transportModel || services_.equationSystem || !state.transported.empty()
+        || services_.immersed.hasVariationalConstraint()
+        || (services_.executionRuntime && services_.executionRuntime->distributed())))
+        throw std::runtime_error("Linear slipWall half-cells require an uncoupled serial conservative patch.");
+
+    if (evaluatesConservativeRhs()) {
         ConservativeRHS::validateTimestepState(
             state,numerics_);
+        ConservativeRHS::validateConvectionGeometry(state,numerics_);
     }
-    if (state_ && state_ != &state) {
-        throw std::runtime_error(
-            "FlowOperations cannot switch StateBundle after stepping begins.");
+    if (!pressureOperators_) {
+        ensureWorkspaces(state.patches);
+        if (equations_) {
+            const auto& inputs = System::NumericalCompiler::requireConservativeInputs(numerics_);
+            const auto& ghost = numerics_.boundaryInputs().ghostReconstruction;
+            const auto& immersed = services_.immersed;
+            const bool inspectImmersed = immersed.hasBoundaryReconstruction()
+                || immersed.hasVariationalConstraint()
+                || inputs.ibmBoundary != FDM::IBMNearWallFlux::None;
+            const bool fixedGhostPatch = immersed.hasBoundaryReconstruction()
+                && state.patches.size() == 1
+                && !(services_.executionRuntime && services_.executionRuntime->distributed());
+            auto* stencil=immersed.boundary ? immersed.boundary->stencilBoundary() : nullptr;
+            if (ghost.usesViscousCompatibility()!=bool(stencil)
+                || (stencil && (!fixedGhostPatch || services_.transportModel || services_.equationSystem
+                    || !state.transported.empty() || immersed.hasVariationalConstraint())))
+                throw std::runtime_error("ViscousCompatibility needs a single fixed patch with matching stencil, constant transport and no extra transported fields.");
+            for (std::size_t patch = 0; patch < workspaces_.size(); ++patch) {
+                auto& plan = workspaces_[patch].facePlan;
+                if (stencil) {
+                    const auto& conv=System::NumericalCompiler::requireUniqueRecipe(numerics_,FDM::TermRole::Convection);
+                    const auto& diff=System::NumericalCompiler::requireUniqueRecipe(numerics_,FDM::TermRole::Diffusion);
+                    plan=Flux::buildBoundarySupport(*state.patches[patch],*stencil,inputs.molecularViscosity,
+                        Flux::faceSupport(conv.convection(),diff.diffusion()));
+                } else if (fixedGhostPatch) {
+                    const auto& recipe = System::NumericalCompiler::requireUniqueRecipe(
+                        numerics_, FDM::TermRole::Convection);
+                    plan = Flux::buildFacePlan(*state.patches[patch], recipe,
+                        inputs.ibmBoundary, ghost.accuracy(), inputs.nearWallFlux);
+                } else {
+                    plan = {inputs.ibmBoundary, ghost.accuracy(),
+                            inputs.nearWallFlux,
+                            inspectImmersed ? Flux::FaceClassification::Inspect
+                                            : Flux::FaceClassification::Unimmersed,
+                            {}};
+                }
+            }
+        }
     }
-    state_ = &state;
-    if (!pressureOperators_) ensureWorkspaces(state.patches);
-    if (firstBinding && (requiresOperation(System::OpIds::ExplicitStageExecute) || requiresOperation("flow.stage.rhs"))) {
-        emitConvectionContract();
-    }
+    if (evaluatesConservativeRhs()) emitConvectionContract();
+}
+
+bool FlowOperations::evaluatesConservativeRhs() const {
+    return requiresOperation(System::OpIds::ExplicitStageExecute) || requiresOperation("flow.stage.rhs");
 }
 
 bool FlowOperations::requiresOperation(
@@ -193,11 +250,24 @@ void FlowOperations::ensureWorkspaces(const std::vector<Field*>& fields) {
     }
 }
 
+unsigned long long FlowOperations::conservativeGeneration() const {
+    const auto fields=state_->distributed.select("conservative",State::HaloSyncStage::None);
+    if (fields.size()!=1 || fields.front()->geometry!=&state_->singlePatch())
+        throw std::runtime_error("A synchronous conservative stage needs one registered packed field.");
+    return state_->distributed.generation("conservative",fields.front()->blockId);
+}
+
 void FlowOperations::prepareBoundaryState(
         const std::vector<Field*>& fields, double time, double dt) {
-    ConservativeRHS::prepareBoundaryState(
-        fields,numerics_.requiredHaloWidth,
-        boundaryApplicator_,services_,time,dt);
+    if (!services_.boundaryPipeline)
+        throw std::runtime_error("Conservative spatial evaluation requires a bound boundary pipeline.");
+    services_.boundaryPipeline->prepare(fields,time,dt);
+}
+
+void FlowOperations::prepareStepBoundary() {
+    if (!services_.boundaryPipeline)
+        throw std::runtime_error("Conservative step entry requires a bound boundary pipeline.");
+    services_.boundaryPipeline->prepareStepStart(*state_);
 }
 
 void FlowOperations::emitConvectionContract() {
@@ -208,10 +278,13 @@ void FlowOperations::emitConvectionContract() {
         numerics_,FDM::TermRole::Convection);
     detail << "reconstruction="
            << FDM::toString(convection.convection())
-           << ", numericalFlux=" << FDM::toString(convection.flux())
+           << ", method=" << (convection.fdWeno() ? "FDWENO" : "StateWENO")
+           << (convection.fdWeno() ? ", fluxSplit=" : ", numericalFlux=") << FDM::toString(convection.flux())
            << ", recipe=" << FDM::toString(convection.id())
            << ", thermodynamics=PerfectGas(gamma=" << *gamma << ")"
-           << ", execution=reconstructed-face flux";
+           << ", execution=" << (convection.fdWeno() ? "split nodal flux, reconstruct in one face basis" : "reconstructed-face flux");
+    if (convection.waveSpeed()!=FDM::WaveSpeed::None)
+        detail << ", waveSpeed=" << FDM::toString(convection.waveSpeed());
     services_.observer->onSolverMessage({
         FDM::SolverMessageKind::Setup,
         "Convection contract", detail.str(),
@@ -260,21 +333,17 @@ void FlowOperations::bindPressureOps(
             throw std::runtime_error(
                 "Generic PISO requires a finite positive time-step limit.");
         }
-        prepareBoundaryState({&field},state_->time,0.0);
+        prepareStepBoundary();
         ensureWorkspaces({&field});
         state_->validateThermodynamicBinding();
-        state_->dt=Numerics::RusanovEOS::deltaT(field,*state_->stateModel,numerics_.dt.cfl);
-        if (services_.executionRuntime) {
-            state_->dt = services_.executionRuntime->globalMinimum(state_->dt);
-        }
+        state_->dt=proposeTimeStep();
         state_->dt = std::min({state_->dt,numerics_.dt.maxDeltaT,
                                maximumTimeStep});
     });
     operations.bind(System::OpIds::MomentumAssemble,"flow.conservative",[owner=shared_from_this(),this,&field] {
+        prepareBoundaryState({&field},state_->time,state_->dt);
         ConservativeRHS::assembleAllPatches(
-            {&field},workspaces_,numerics_,
-            *equations_,*state_,services_,
-            boundaryApplicator_,state_->time);
+            {&field},workspaces_,numerics_,boundSources_,*equations_,*state_,services_,state_->time);
     });
     operations.bind(System::OpIds::MomentumSolve,"flow.conservative",[owner=shared_from_this(),this,&field] {
         Time::Explicit::forwardEuler(
@@ -344,6 +413,16 @@ void FlowOperations::bindConstantPressureOps(
         resetStep();
         pressureOperators_->prepare(state_->dt);
     });
+    if(numerics_.projectedStages()) {
+        operations.bind(System::OpIds::ProjectionStageBegin,"flow.pressure-operators",
+                        [owner=shared_from_this(),this](const Run::ExecutionContext& context) {
+            pressureOperators_->beginProjectionStage(context);
+        });
+        operations.bind(System::OpIds::ProjectionStageEnd,"flow.pressure-operators",
+                        [owner=shared_from_this(),this](const Run::ExecutionContext& context) {
+            pressureOperators_->endProjectionStage(context);
+        });
+    }
     operations.bind(System::OpIds::PressureStepBegin,"flow.pressure-operators",[owner=shared_from_this(),this] {
         pressureOperators_->beginFixedTimeStep();
     });
@@ -367,15 +446,17 @@ void FlowOperations::bindConstantPressureOps(
         pressureOperators_->correctVelocity();
         state_->distributed.markModified("velocity");
     });
-    operations.bind(System::OpIds::FluxCorrect,"flow.rhie-chow",[owner=shared_from_this(),this] {
-        pressureOperators_->traceState("flux-before",state_->step,state_->time+state_->dt);
+    operations.bind(System::OpIds::FluxCorrect,"flow.rhie-chow",[owner=shared_from_this(),this](const Run::ExecutionContext& context) {
+        const double time=state_->time+(context.stageIndex<0?1.:numerics_.time.recipe.outputAbscissa(context.stageIndex))*state_->dt;
+        pressureOperators_->traceState("flux-before",state_->step,time,context.stageIndex);
         pressureOperators_->correctFlux();
-        pressureOperators_->traceState("flux-after",state_->step,state_->time+state_->dt);
+        pressureOperators_->traceState("flux-after",state_->step,time,context.stageIndex);
     });
-    operations.bind(System::OpIds::PressureCorrectionCommit,"flow.pressure-operators",[owner=shared_from_this(),this] {
+    operations.bind(System::OpIds::PressureCorrectionCommit,"flow.pressure-operators",[owner=shared_from_this(),this](const Run::ExecutionContext& context) {
         const auto summary=pressureOperators_->commitCorrection();
         if (services_.observer && !pressureOperators_->fixedTimeActive()) {
             std::ostringstream detail;
+            if(context.stageIndex>=0) detail<<"stage="<<context.stageIndex+1<<"/"<<context.stageCount<<", ";
             detail << "iterations=" << summary.iterations
                    << ", relativeResidual=" << summary.relativeResidual
                    << ", maxDiv(before/after)="
@@ -401,6 +482,7 @@ void FlowOperations::bindConstantPressureOps(
         if (services_.observer) {
             const auto summary=pressureOperators_->commitCorrection();
             std::ostringstream continuity;
+            if(context.stageIndex>=0) continuity<<"stage="<<context.stageIndex+1<<"/"<<context.stageCount<<", ";
             continuity << "iterations=" << summary.iterations
                        << ", relativeResidual=" << summary.relativeResidual
                        << ", maxDiv(before/after)="
@@ -411,6 +493,7 @@ void FlowOperations::bindConstantPressureOps(
                 "Pressure continuity",continuity.str(),
                 state_->step,state_->time,state_->dt});
             std::ostringstream detail;
+            if(context.stageIndex>=0) detail<<"stage="<<context.stageIndex+1<<"/"<<context.stageCount<<", ";
             detail << "maxDelta=" << pressureOperators_->iterationDelta()
                    << ", velocityDelta="
                    << pressureOperators_->velocityIterationDelta()
@@ -430,6 +513,8 @@ void FlowOperations::bindConstantPressureOps(
     for(const auto& residual:solve_.compiledProgram.residuals)if(residual.producerOperation==System::OpIds::PressureConvergenceEvaluate)
         operations.bindResidual(residual.id,residual.provider,[owner=shared_from_this(),this](const auto&) {
             return std::vector<double>{pressureOperators_->iterationDelta(),pressureOperators_->continuityDefect()};
+        },[owner=shared_from_this(),this](const auto& context) {
+            return context.stageIndex<0 || pressureOperators_->convergenceReady();
         });
     operations.bind(System::OpIds::PressureIterationEnd,"flow.pressure-operators",[owner=shared_from_this(),this] {
         pressureOperators_->endIteration();
@@ -440,14 +525,11 @@ void FlowOperations::bindConstantPressureOps(
     });
 }
 
-void FlowOperations::bindExplicitOps(
-        Run::OpRegistry& operations,
-        const std::vector<Field*>& fields,
-        const double& maximumTimeStep,
-        Time::Explicit::Workspace& explicitWorkspace) {
-    operations.bind(System::OpIds::FlowStepPrepare,"flow.conservative",[owner=shared_from_this(),this,&fields,&maximumTimeStep] {
+void FlowOperations::bindExplicitOps(Run::OpRegistry& operations) {
+    operations.bind(System::OpIds::FlowStepPrepare,"flow.conservative",[owner=shared_from_this(),this] {
+        const auto& fields=state_->patches;
         resetStep();
-        if (!std::isfinite(maximumTimeStep) || maximumTimeStep <= 0.0) {
+        if (!std::isfinite(maximumTimeStep_) || maximumTimeStep_ <= 0.0) {
             throw std::runtime_error(
                 "SolverAlgorithm::FlowOperations requires a finite positive time-step limit.");
         }
@@ -456,22 +538,17 @@ void FlowOperations::bindExplicitOps(
             HighOrderTrace::conservative("initial Q", fields);
             HighOrderTrace::gamma(*state_->stateModel);
         }
-        prepareBoundaryState(fields, state_->time, 0.0);
+        prepareStepBoundary();
+        if (!solve_.compiledProgram.temporalParticipants.empty())
+            boundaryGeneration_=conservativeGeneration();
         if (HighOrderTrace::activeFor(state_->step)) {
             HighOrderTrace::conservative("boundary-prepared Q", fields, true);
         }
     });
-    operations.bind(System::OpIds::FlowDtCompute,"flow.conservative",[owner=shared_from_this(),this,&fields,&maximumTimeStep] {
-        double localDt = std::numeric_limits<double>::max();
-        for (Field* field : fields) {
-            if (!field) continue;
-            localDt = std::min(localDt, Numerics::RusanovEOS::deltaT(
-                *field, *state_->stateModel, numerics_.dt.cfl));
-        }
-        state_->dt = services_.executionRuntime
-            ? services_.executionRuntime->globalMinimum(localDt) : localDt;
-        state_->dt = std::min({state_->dt, numerics_.dt.maxDeltaT,
-                               maximumTimeStep});
+    if (!requiresOperation(System::OpIds::ExplicitStageExecute)) return;
+    operations.bind(System::OpIds::FlowDtCompute,"flow.conservative",[owner=shared_from_this(),this] {
+        const auto& fields=state_->patches;
+        state_->dt=std::min({proposeTimeStep(),numerics_.dt.maxDeltaT,maximumTimeStep_});
         if (HighOrderTrace::activeFor(state_->step)) {
             for (std::size_t patch = 0; patch < fields.size(); ++patch) {
                 if (!fields[patch]) continue;
@@ -488,11 +565,11 @@ void FlowOperations::bindExplicitOps(
             }
         }
     });
-    operations.bind(System::OpIds::FlowStepBegin,"flow.conservative",[owner=shared_from_this(),this,&fields,&explicitWorkspace] {
+    operations.bind(System::OpIds::FlowStepBegin,"flow.conservative",[owner=shared_from_this(),this] {
         beginExplicitStep();
     });
     operations.bind(System::OpIds::ExplicitStageExecute,"flow.conservative",
-        [owner=shared_from_this(),this,&fields,&explicitWorkspace](
+        [owner=shared_from_this(),this](
                 const Run::ExecutionContext& context) {
             executeExplicitStage(context.stageIndex);
         });
@@ -500,10 +577,46 @@ void FlowOperations::bindExplicitOps(
 
 double FlowOperations::proposeTimeStep() const {
     double dt=std::numeric_limits<double>::max();
-    for (auto* field:state_->patches) dt=std::min(dt,Numerics::RusanovEOS::deltaT(*field,*state_->stateModel,numerics_.dt.cfl));
+    for(const auto& stage:boundaryStages_) dt=std::min(dt,stage.mode->maxDeltaT);
+    double cv=0;
+    double diffusionRate=2.;
+    if(const auto* diffusion=System::NumericalCompiler::findUniqueRecipe(numerics_,FDM::TermRole::Diffusion)) {
+        // Sum the absolute stride weights divided by the squared stride.
+        if(diffusion->diffusion()==FDM::ViscousScheme::Central6)
+            diffusionRate=2.*(1.5+.6/4.+.1/9.);
+        const auto& inputs=System::NumericalCompiler::requireConservativeInputs(numerics_);
+        cv=inputs.gasConstant/(inputs.caloricGamma-1.0);
+        if(!std::isfinite(cv) || cv<=0)throw std::runtime_error("Viscous CFL requires positive finite Cv");
+    }
+    for (const auto* field:state_->patches)
+        if (field) dt=std::min(dt,Numerics::RusanovEOS::deltaT(*field,*state_->stateModel,numerics_.dt.cfl,cv,
+            ConservativeRHS::transportFor(*field,services_),diffusionRate));
+    if (services_.immersed.hasBoundaryReconstruction()) {
+        const auto& choice=numerics_.boundaryInputs().ghostReconstruction;
+        if (choice.motion.moving()) {
+            const auto pose=choice.motion.at(state_->time);
+            // Bound rigid speed over the Cartesian block, including covered nodes.
+            double speed=0.,inverseWidth=0.;
+            for(const auto* f:state_->patches)
+                for(int k=f->NG();k<f->NG()+f->NZ();++k)
+                for(int j=f->NG();j<f->NG()+f->NY();++j)
+                for(int i=f->NG();i<f->NG()+f->NX();++i) {
+                    const Math::Vector3 x{f->X(i,j,k),f->Y(i,j,k),f->Z(i,j,k)};
+                    speed=std::max(speed,Math::norm(pose.translation)+Math::norm(Math::cross(pose.omega,x-pose.center)));
+                    inverseWidth=std::max({inverseWidth,
+                        std::hypot(f->XiX(i,j,k),f->XiY(i,j,k),f->XiZ(i,j,k)),
+                        std::hypot(f->EtX(i,j,k),f->EtY(i,j,k),f->EtZ(i,j,k)),
+                        std::hypot(f->ZeX(i,j,k),f->ZeY(i,j,k),f->ZeZ(i,j,k))});
+                }
+            const double rate=speed*inverseWidth;
+            if (!(rate>0.) || !std::isfinite(rate)) throw std::runtime_error("Invalid motion CFL rate");
+            dt=std::min(dt,choice.motionCFL/rate);
+        }
+    }
     return services_.executionRuntime?services_.executionRuntime->globalMinimum(dt):dt;
 }
 void FlowOperations::beginExplicitStep() {
+        for(auto& stage:boundaryStages_) stage.initial=stage.mode->value;
         if (services_.equationSystem) {
             services_.equationSystem->beginStep(state_->patches, state_->dt);
         }
@@ -532,10 +645,9 @@ void FlowOperations::executeExplicitStage(int stage) {
                 [owner=shared_from_this(),this](const std::vector<Field*>& patches,
                        std::vector<PatchWorkspace>& workspaces,
                        double stageTime) {
+                    prepareBoundaryState(patches,stageTime,state_->dt);
                     ConservativeRHS::assembleAllPatches(
-                        patches,workspaces,rhsNumerics(),
-                        *equations_,*state_,services_,
-                        boundaryApplicator_,stageTime);
+                        patches,workspaces,numerics_,boundSources_,*equations_,*state_,services_,stageTime);
                 },
                 [owner=shared_from_this(),this](const std::vector<Field*>& patches) {
                     ConservativeRHS::publishIntegratedState(
@@ -544,49 +656,82 @@ void FlowOperations::executeExplicitStage(int stage) {
                 [owner=shared_from_this(),this](const std::vector<Field*>& patches,const char* stage) {
                     validateDensityStateClosure(patches,stage);
                 });
+    // prepare may repeat at one stage. Only advance consumes the final boundary RHS once.
+    for(auto& boundary:boundaryStages_) {
+        auto& mode=*boundary.mode;
+        boundary.rates.at(stage)=mode.rate;
+        mode.value=explicitValue(numerics_.time.recipe,stage,state_->dt,boundary.initial,
+                                 mode.value,mode.rate,boundary.rates);
+        if(!std::isfinite(mode.value)) throw std::domain_error("Non-finite explicit boundary mode");
+    }
 }
 void FlowOperations::bindFieldSources() {
     if(pressureOperators_)return;
-    if(solve_.compiledProgram.temporalParticipants.empty())return;
-    if (std::none_of(numerics_.operators.begin(),numerics_.operators.end(),[](const auto& term){return bool(term.stageSource.evaluate) || bool(term.fieldSource.bind);})) return;
-    stageNumerics_=std::make_unique<System::CompiledNumericalSystem>(numerics_);
-    for(auto& term:stageNumerics_->operators)if(term.fieldSource.bind) {
+    boundSources_.clear();
+    for(const auto& term:numerics_.operators) {
+        if(term.operation!=Math::Op::Source || (term.equationMethod!="ConservativeResidual"
+            && term.equationMethod!="ConservativePressureMomentum"))continue;
+        if(term.conservativeSource) {
+            boundSources_.push_back(term.conservativeSource);
+            continue;
+        }
+        if(solve_.compiledProgram.temporalParticipants.empty())
+            throw std::runtime_error("Stage source requires a shared stage: "+term.callOccurrence);
+        if(term.stageSource.evaluate) {
+            std::vector<System::StageConservativeSource::Reader> reads;
+            for(const auto& symbol:term.stageSource.reads)
+                reads.push_back(realizedState_.stageReader(symbol,numerics_.time.recipe.stageCount()));
+            boundSources_.emplace_back([kernel=term.stageSource.evaluate,reads=std::move(reads)]
+                (Field& field,Residual& residual){kernel(field,residual,reads);});
+            continue;
+        }
+        if(!term.fieldSource.bind || (term.output!="rhoU" && term.output!="rhoE"))
+            throw std::runtime_error("Unbound conservative source: "+term.callOccurrence+"/"+term.occurrence);
         std::vector<System::FieldSource::Reader> reads;
         for(const auto& use:term.fieldSource.inputs)reads.push_back(realizedState_.reader(use,numerics_.time.recipe.stageCount()));
-        const int offset=term.output=="rhoU"?1:4,count=term.output=="rhoU"?3:1;
-        term.conservativeSource=[value=term.fieldSource.bind(std::move(reads)),offset,count](Field& field,Residual& residual) {
+        const auto& target=executable_.state.at(term.output);
+        const int offset=target.componentOffset,count=target.components;
+        boundSources_.emplace_back([value=term.fieldSource.bind(std::move(reads)),offset,count](Field& field,Residual& residual) {
             Math::forFluidInterior(field,[&](int i,int j,int k) {
                 const int cell=field.getIdx(i,j,k);
                 for(int c=0;c<count;++c)residual.source(i,j,k,offset+c)+=value(cell,c);
             });
-        };
-    }
-    for (auto& term:stageNumerics_->operators) if(term.stageSource.evaluate) {
-        std::vector<System::StageConservativeSource::Reader> reads;
-        for(const auto& symbol:term.stageSource.reads) reads.push_back(realizedState_.stageReader(symbol,numerics_.time.recipe.stageCount()));
-        term.conservativeSource=[kernel=term.stageSource.evaluate,reads=std::move(reads)](Field& field,Residual& residual){kernel(field,residual,reads);};
+        });
     }
 }
 Time::TemporalCallbacks FlowOperations::temporalParticipant() {
     if (state_->patches.size()!=1 || (services_.executionRuntime && services_.executionRuntime->distributed())
-        || services_.immersed.boundary || services_.immersed.constraint || services_.immersed.system || services_.equationSystem
+        || services_.immersed.hasVariationalConstraint() || services_.equationSystem
         || (services_.transportModel && !services_.transportModel->hasStageViscosityPublication()))
-        throw std::runtime_error("Unsupported shared flow stage group: serial single patch without auxiliary/immersed stage treatment required.");
+        throw std::runtime_error("Unsupported shared flow stage group: serial single patch without constraint or auxiliary flow treatment required.");
+    if (services_.immersed.hasBoundaryReconstruction()
+        && (numerics_.time.recipe.id()!=FDM::TimeRecipeId::ClassicalRK4 || !services_.boundaryPipeline
+            || services_.transportModel
+            || !std::all_of(executable_.boundaryClosures.begin(),executable_.boundaryClosures.end(),
+                [](const auto& closure) { return closure.packedState && closure.packedState->stationaryStageReady; })))
+        throw std::runtime_error("Immersed stage boundary requires the compiled stationary packed closure pipeline and RK4 without turbulence coupling.");
     bindTemporalStateViews();
     auto owner=shared_from_this();Time::TemporalCallbacks result;result.identity="flow.conservative";
     result.stepSize=[owner]{return owner->proposeTimeStep();};
     result.snapshot=[owner]{owner->beginExplicitStep();};
     result.prepare=[owner](const auto& c) {
         const double time=owner->state_->time+owner->numerics_.time.recipe.stage(c.stageIndex).abscissa*owner->state_->dt;
-        owner->prepareBoundaryState(owner->state_->patches,time,owner->state_->dt);
+        // The step entrance already prepared stage zero at t^n. The admitted
+        // boundary pipeline has no dt-dependent immersed closure.
+        if (c.stageIndex!=0 || owner->boundaryGeneration_!=owner->conservativeGeneration())
+            owner->prepareBoundaryState(owner->state_->patches,time,owner->state_->dt);
+        owner->boundaryGeneration_=owner->conservativeGeneration();
     };
     result.rhs=[owner](const auto& c) {
         Time::Explicit::evaluateRHS(owner->explicitWorkspace_,c.stageIndex,owner->state_->patches,owner->workspaces_,*owner->state_,
             [owner](const auto& patches,auto& workspace,double time) {
-                ConservativeRHS::assembleAllPatches(patches,workspace,owner->rhsNumerics(),*owner->equations_,
-                    *owner->state_,owner->services_,owner->boundaryApplicator_,time);
+                // A published intervening Q write invalidates the prepared stencil.
+                if (owner->boundaryGeneration_!=owner->conservativeGeneration())
+                    owner->prepareBoundaryState(patches,time,owner->state_->dt);
+                ConservativeRHS::assembleAllPatches(patches,workspace,owner->numerics_,owner->boundSources_,*owner->equations_,
+                    *owner->state_,owner->services_,time);
             });
-        const auto& recipe=System::NumericalCompiler::requireUniqueRecipe(owner->rhsNumerics(),FDM::TermRole::Convection);
+        const auto& recipe=System::NumericalCompiler::requireUniqueRecipe(owner->numerics_,FDM::TermRole::Convection);
         auto& workspace=owner->workspaces_.front();
         workspace.massFlux->publish(owner->state_->singlePatch(),workspace.convectiveFlux,
             {owner->state_->step,c.stageIndex,owner->state_->time+owner->numerics_.time.recipe.stage(c.stageIndex).abscissa*owner->state_->dt},FDM::toString(recipe.id()));
@@ -597,26 +742,37 @@ Time::TemporalCallbacks FlowOperations::temporalParticipant() {
         if (owner->explicitWorkspace_.active) throw std::runtime_error("Flow publication before complete stages.");
         owner->validateDensityStateClosure(owner->state_->patches,"common stage final");
     };
-    result.publish=[owner]{owner->prepareBoundaryState(owner->state_->patches,owner->state_->time+owner->state_->dt,owner->state_->dt);};
+    result.publish=[owner] {
+        auto& state=*owner->state_;
+        const double time=state.time+state.dt;
+        auto* boundary=owner->services_.immersed.boundary;
+        if (boundary && boundary->commitGeometry(state.singlePatch(),time)) {
+            const auto& inputs=System::NumericalCompiler::requireConservativeInputs(owner->numerics_);
+            const auto& recipe=System::NumericalCompiler::requireUniqueRecipe(owner->numerics_,FDM::TermRole::Convection);
+            owner->workspaces_.front().facePlan=Flux::buildFacePlan(state.singlePatch(),recipe,
+                inputs.ibmBoundary,owner->numerics_.boundaryInputs().ghostReconstruction.accuracy(),inputs.nearWallFlux);
+        }
+        owner->prepareBoundaryState(state.patches,time,state.dt);
+    };
     return result;
 }
 
 StageMassFluxView FlowOperations::stageMassFlux(StageFluxIdentity stamp) const {
     if(workspaces_.size()!=1)throw std::runtime_error("Shared canonical mass flux requires one participating patch.");
-    const auto& recipe=System::NumericalCompiler::requireUniqueRecipe(rhsNumerics(),FDM::TermRole::Convection);
+    const auto& recipe=System::NumericalCompiler::requireUniqueRecipe(numerics_,FDM::TermRole::Convection);
     return {workspaces_.front().massFlux,state_->singlePatch(),stamp,FDM::toString(recipe.id())};
 }
 
 void FlowOperations::resetStep() {
-    if ((requiresOperation(System::OpIds::ExplicitStageExecute) || requiresOperation("flow.stage.rhs")))
+    if (evaluatesConservativeRhs())
         ConservativeRHS::validateTimestepState(*state_,numerics_);
     pressureSummary_={};
     immersedCorrection_={};
 }
 
 void FlowOperations::bindOperations(Run::OpRegistry& operations) {
-    if ((requiresOperation(System::OpIds::ExplicitStageExecute) || requiresOperation("flow.stage.rhs")))
-        bindExplicitOps(operations,state_->patches,maximumTimeStep_,explicitWorkspace_);
+    if (evaluatesConservativeRhs())
+        bindExplicitOps(operations);
     if (requiresOperation(System::OpIds::PressurePrepare)) {
         if (pressureOperators_)
             bindConstantPressureOps(operations);
@@ -635,7 +791,7 @@ void FlowOperations::bindOperations(Run::OpRegistry& operations) {
     };
     if (requiresOperation(System::OpIds::FlowFinalizeBegin))
         operations.bind(System::OpIds::FlowFinalizeBegin,"flow.conservative",finalizeFlow);
-    if (requiresOperation(System::OpIds::FlowStepCommit))
+    if (solve_.compiledProgram.temporalParticipants.empty() && requiresOperation(System::OpIds::FlowStepCommit))
         operations.bind(System::OpIds::FlowStepCommit,"flow.conservative",[owner=shared_from_this(),this,finalizeFlow] {
             if (!requiresOperation(System::OpIds::FlowFinalizeBegin)) finalizeFlow();
             if (services_.equationSystem) services_.equationSystem->commitStep(state_->patches,state_->dt);

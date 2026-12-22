@@ -1,3 +1,9 @@
+/// @file
+/// @brief 描述方程与算子出现位置上的 WHICH 方法、输入及参数绑定。
+///
+/// @par 接口约定
+/// 算子绑定要定位到具体方程中的出现位置；相同算子名可以在不同位置使用不同的方法。
+
 #pragma once
 /// WHICH occurrence selection is independent of equation math and execution order.
 #include "core/system/SF_provenance.h"

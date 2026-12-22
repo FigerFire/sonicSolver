@@ -1,21 +1,19 @@
+/// @file SF_singleFluidBinding.cpp
+/// @brief 将已编译的单流体调用、区间和状态端口绑定到运行操作表。
+
 #include "SF_singleFluidBinding.h"
 #include "SF_flowOperations.h"
-#include "scalar/SF_scalarBinding.h"
-#include "scalar/SF_cellBinding.h"
+#include "SF_equationBinding.h"
 #include "SF_faceBinding.h"
-#include "solver/system/SF_affine.h"
-#include "solver/system/SF_block.h"
-#include "solver/system/SF_scalarMethod.h"
-#include "solver/system/SF_sstMethod.h"
 #include "transport/SF_transportBinding.h"
 #include "interface/SF_levelSetBinding.h"
-#include "immersed/SF_immersedBinding.h"
+
 #include "core/system/SF_operationIds.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <map>
-#include <typeindex>
+#include <set>
 namespace SF::SolverAlgorithm {
 namespace {
 void bindInterval(Run::OpRegistry& ops,const System::RuntimeRequirements& requirements,
@@ -52,53 +50,31 @@ void bindInterval(Run::OpRegistry& ops,const System::RuntimeRequirements& requir
     });
 }
 }
-void bindSingleFluidOperations(Run::OpRegistry& operations,const FDM::BoundaryConfig& boundaries,const FDM::PressureCorrectionConfig& pressure,double pressureGamma,
-    const System::ExecutableEquationSystem& equations,const System::CompiledNumericalSystem& numerics,
-    const System::CompiledSolvePlan& plan,const System::RuntimeRequirements& requirements,
+void bindSingleFluidOperations(Run::OpRegistry& operations,const System::Program& inputs,
     State::StateBundle& state,const FDM::SolverServices& services,
     System::StateRealization& realized,const double& maximumTimeStep) {
+    const auto& equations=inputs.equations;
+    const auto& numerics=inputs.numerics;
+    const auto& plan=inputs.solve;
+    const auto& requirements=inputs.runtime;
     const auto& program=plan.compiledProgram;
     const bool stages=!program.temporalParticipants.empty();
     std::map<std::string,std::vector<const System::ResidualDefinition*>> residuals;
     for(const auto& definition:program.residuals)residuals[definition.occurrence].push_back(&definition);
 
-    auto publications=std::make_shared<std::set<std::string>>();
-    std::shared_ptr<CellEquationExecution> response;
-    const System::CompiledEquationCall* faceCall=nullptr;
-    const bool fixedResponse=System::requiresOperation(requirements,System::OpIds::PressureStepBegin);
-    using Bind=std::function<BoundEquation(const EquationBindingInput&)>;
-    const std::map<std::type_index,Bind> methods{
-        {typeid(System::CompiledAffineEquation),[&](const auto& input){return bindAffine(input,publications);}},
-        {typeid(System::CompiledSstClosure),bindSst},
-        {typeid(System::CompiledScalarEquation),bindScalar},
-        {typeid(System::CompiledLinearBlock),bindBlock},
-        {typeid(System::CompiledCellEquation),[&](const auto& input) {
-            const bool responds=numerics.facePrediction && numerics.facePrediction->response==input.call.source.occurrence;
-            std::shared_ptr<CellEquationExecution> instance;
-            auto result=bindCell(input,responds,responds && fixedResponse,instance);
-            if(responds)response=std::move(instance);
-            return result;
-        }}
-    };
+    EquationBindingPorts ports;
     std::set<std::string> scalarPorts;
     std::vector<BoundEquation> bindings;
     std::vector<IntervalBinding> interval;
     std::map<std::string,Time::TemporalCallbacks> participants;
-    std::size_t singleScalarUsers=0;
     // Attach every output before any consumer resolves a reader.
     for(const auto& call:program.steps) {
         for(const auto& resource:call.physicalResources)
-            if(resource.fields && (resource.owner=="native.scalar" || resource.owner=="model.scalar"))
+            if(resource.fields)
                 scalarPorts.insert(resource.id);
-        if(call.faceFlux && !call.faceFlux->corrected) {
-            if(faceCall)throw std::runtime_error("Multiple independent face layouts/owners are not implemented: "+call.source.occurrence);
-            faceCall=&call;
-        }
-        const auto type=std::type_index(call.providerContract.type());
-        const auto method=methods.find(type);
-        if(method==methods.end())continue; // Fused and specialized operation owners use their existing binding.
-        auto bound=method->second({call,numerics,state,services,realized,maximumTimeStep,residuals[call.source.occurrence]});
-        if(bound.singleScalarPort)++singleScalarUsers;
+        if(!call.bindRuntime)continue; // Shared operation owners bind their declared leaves below.
+        auto bound=call.bindRuntime({call,numerics,equations.boundaryClosures,state,services,realized,requirements,ports,
+            maximumTimeStep,residuals[call.source.occurrence]});
         if(!bound.stage.identity.empty()) {
             auto identity=bound.stage.identity;
             if(!participants.emplace(std::move(identity),std::move(bound.stage)).second)
@@ -107,22 +83,18 @@ void bindSingleFluidOperations(Run::OpRegistry& operations,const FDM::BoundaryCo
         if(bound.interval.stepSize)interval.push_back(std::move(bound.interval));
         bindings.push_back(std::move(bound));
     }
-    if(services.scalarEquation && (!services.scalarInstances.empty() || singleScalarUsers!=1))
-        throw std::runtime_error("Single scalar data port cannot bind multiple occurrences or coexist with instance table.");
     for(const auto& item:services.scalarInstances)
         if(item.data.expired() || !scalarPorts.erase(item.occurrence))
             throw std::runtime_error("Invalid, duplicate or expired scalar instance data key: "+item.occurrence);
 
-    std::shared_ptr<FaceFluxExecution> faces;
-    if(faceCall) {
-        if(!response || !services.executionRuntime)
-            throw std::runtime_error("Missing face response occurrence/runtime: "+faceCall->faceFlux->response);
-        faces=std::make_shared<FaceFluxExecution>(*faceCall,response,state,*services.executionRuntime,realized);
-    }
+    for(auto& bound:bindings)if(bound.attach)bound.attach();
+    if(!ports.momentumResponses.empty())
+        throw std::runtime_error("Unconsumed momentum response: "+ports.momentumResponses.begin()->first);
+
     std::shared_ptr<FlowOperations> flow;
     if (System::requiresOperation(requirements,System::OpIds::FlowStepPrepare) || System::requiresOperation(requirements,System::OpIds::PressurePrepare)) {
-        flow=std::make_shared<FlowOperations>(boundaries,pressure,pressureGamma,equations,numerics,plan,requirements,state,services,realized,maximumTimeStep);
-        flow->prepare(faces);
+        flow=std::make_shared<FlowOperations>(inputs,state,services,realized,maximumTimeStep);
+        flow->prepare(ports.faces);
         if(stages) {
             auto callbacks=flow->temporalParticipant();
             auto identity=callbacks.identity;
@@ -131,16 +103,15 @@ void bindSingleFluidOperations(Run::OpRegistry& operations,const FDM::BoundaryCo
         }
     }
 
-    FluxReaders fluxes;
+    auto& fluxes=ports.readers;
     if(stages && flow)fluxes.mass=[flow](auto stamp){return flow->stageMassFlux(stamp);};
-    if(faces)fluxes.volume=[faces](std::string_view symbol,int axis,int lower){return faces->published(symbol,axis,lower);};
+    if(ports.faces)fluxes.volume=[faces=ports.faces](std::string_view symbol,int axis,int lower){return faces->published(symbol,axis,lower);};
     if(stages || !bindings.empty())realized.bindDerivedViews();
     for(auto& bound:bindings)if(bound.connect)bound.connect(fluxes);
     if(flow)flow->bindFieldSources();
 
     for(auto& bound:bindings)if(bound.install)bound.install(operations);
     bindVariableCommits(operations,program.root,state,realized);
-    if(faces)operations.bind(faceCall->faceFlux->publication,faceCall->backendProvider,[faces]{faces->predict();});
     if(flow)flow->bindOperations(operations);
     if(stages) {
         std::vector<Time::TemporalCallbacks> ordered;
@@ -172,9 +143,6 @@ void bindSingleFluidOperations(Run::OpRegistry& operations,const FDM::BoundaryCo
     if(!flow || stages)return;
     bindTransportOperations(operations,requirements,state,services);
     bindLevelSetOperations(operations,plan,state,services,realized);
-    bindImmersedOperations(operations,requirements,plan,pressure,pressureGamma,state,services,
-        flow->correctionResult(),[flow](const auto& fields,double time,double dt) {
-            flow->prepareBoundaryState(fields,time,dt);
-        });
+
 }
 }

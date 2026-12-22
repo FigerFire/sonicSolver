@@ -3,6 +3,9 @@
 /// @brief 不可变的 built-in 时间离散配方 contract。
 ///
 /// 时间方法只以完整 recipe 选择；调用方不单独设置 stage 数或 implicit 标志。
+///
+/// @par 接口约定
+/// 读取 recipe 的属性不会执行阶段或计算通量。时间阶段数与空间模板宽度分别随各自的方法传给编译层。
 
 #include <stdexcept>
 
@@ -57,7 +60,7 @@ constexpr TimeRecipe builtInTimeRecipe(TimeRecipeId id) {
     return TimeRecipe::builtIn(id);
 }
 /// @brief Convert a time scheme to the canonical config/log token.
-/// @param scheme Strongly typed time scheme.
+/// @param[in] id 内置时间 recipe 的标识。
 /// @return Stable string used in logs and dispatch bridges.
 inline const char* toString(TimeRecipeId id) {
     switch (id) {

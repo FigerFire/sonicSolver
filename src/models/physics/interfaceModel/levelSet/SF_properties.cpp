@@ -1,5 +1,5 @@
 /// @file SF_properties.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 由水平集指示量和相属性更新节点上的密度与黏度。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

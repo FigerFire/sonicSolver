@@ -2,6 +2,9 @@
 
 /// @file SF_transportModel.h
 /// @brief 黏性、湍流及界面物性向求解器提供的统一输运闭合接口。
+///
+/// @par 接口约定
+/// 调用方在所需阶段读取输运系数，并在准备阶段施加输运边界。使用系数的一方不得隐式推进输运场。
 
 #include "core/field/SF_field.h"
 #include "core/state/SF_valueTypes.h"
@@ -34,6 +37,7 @@ struct OnceStepTransportData {
 class ITransportModel {
 public:
     virtual ~ITransportModel() = default;
+    /// @brief 把模型的输运场边界准备到与给定流场相容的状态，输出在模型持有的数组中。
     virtual void applyBoundary(const Field& field) = 0;
     /// @brief 刷新代数闭合，不积分输运变量。
     virtual void refreshClosure(const Field&) {
@@ -41,6 +45,7 @@ public:
     }
     /// @brief optional原位两标量端口；空端口不授权数值推进。
     virtual OnceStepTransportData onceStepTransport() { return {}; }
+    /// @brief 按当前节点、场及分子黏度返回黏性装配使用的动力黏度，单位 Pa·s。
     virtual double dynamicViscosity(const Field& field,
                                     int i, int j, int k,
                                     double laminarMu) const = 0;
@@ -50,6 +55,7 @@ public:
 
     /// @brief 只提供指定 stage 的闭合，不积分输运未知量。
     virtual std::vector<std::string> stageScalarTargets() const {return {};}
+    /// @brief 按目标符号取得本次标量输运所借用的端口；缺少对应实现时不能推进目标。
     virtual ScalarEquationData stageScalarData(const Field&,const std::string&) const {
         throw std::runtime_error("Transport model has no stage scalar boundary port.");
     }

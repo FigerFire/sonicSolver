@@ -1,11 +1,12 @@
 /// @file SF_lw.cpp
-/// @brief 可压缩通量或 Riemann 数值格式实现。
+/// @brief 用当前时间步长及面法向间距构造 Lax–Wendroff 数值通量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
 /*----------code by LPF, 2026.03.23-----------*/
 
 #include "SF_lw.h"
+#include "core/mesh/SF_meshBoundaryGeometry.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -58,10 +59,10 @@ void computeAllFluxes(Field& field, FluxField& fluxField, Residual& residual,
     auto computeDirection = [&](Math::Dir d) {
         Math::forFaces(field, d, [&](int i, int j, int k) {
             if (!Math::shouldCalculateFaceFlux(field, d, i, j, k)) return;
-            if (SF::IBM::isIbmNonFluidCell(field, i, j, k)) {
+            if (SF::StructuredMesh::BoundaryGeometry::isClassifiedNonFluidPoint(field, i, j, k)) {
                 int di, dj, dk;
                 Math::dirOffset(d, di, dj, dk);
-                if (SF::IBM::isIbmNonFluidCell(field, i + di, j + dj, k + dk)) {
+                if (SF::StructuredMesh::BoundaryGeometry::isClassifiedNonFluidPoint(field, i + di, j + dj, k + dk)) {
                     double zero[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
                     Math::storeFlux(fluxField, field, i, j, k, d, zero);
                     return;

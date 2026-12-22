@@ -2,6 +2,9 @@
 
 /// @file SF_globalDofSystem.h
 /// @brief MPI/HYPRE 无关的 GlobalDof 方程行与分布式线性系统边界。
+///
+/// @par 接口约定
+/// 分布式方程使用稳定的数学自由度标识，再映射到后端行号。组装或施加 Schur 操作时必须沿用同一编号。
 
 #include "SF_linearAlgebra.h"
 
@@ -111,6 +114,7 @@ public:
         FDM::LinearSolverConfig config,
         const IDistributedNumbering& numbering);
     SolveResult solve(const GlobalDofSystem& equations);
+    /// @brief 通知求解会话原矩阵结构已失效，下次装配不能继续沿用该结构。
     void invalidateStructure();
     const ReuseStatistics& statistics() const;
 private:

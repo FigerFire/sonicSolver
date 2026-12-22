@@ -1,0 +1,17 @@
+SonicFile: {object: fields, type: boundaries}
+U:
+  frontBack: empty
+rho:
+  frontBack: empty
+p:
+  Left: {type: totalInlet, totalPressure: 120000, totalTemperature: 304.975, direction: [0.5, 0.86605, 0]}
+  Right: {type: nonReflectingOutlet, referenceTemperature: 288.15, referenceNormalVelocity: 90}
+  frontBack: empty
+k:
+  Left: fixedValue: 4
+  Right: zeroGradient
+  frontBack: empty
+omega:
+  Left: fixedValue: 5000
+  Right: zeroGradient
+  frontBack: empty

@@ -19,23 +19,6 @@ FDM::ImmersedMethodSelection selectMethod(
         return selection;
     }
 
-    selection.support = config.forcing.constraintSupport;
-    selection.representation = config.forcing.representation;
-    selection.enforcement = config.forcing.enforcement;
-    selection.solid = config.forcing.solidModel;
-    if (config.forcing.fluidPorts.empty()) {
-        selection.fluidPorts.push_back(
-            {"momentum", "energy", -1, true, true});
-    } else {
-        for (std::size_t phase = 0;
-             phase < config.forcing.fluidPorts.size(); ++phase) {
-            const std::string& name = config.forcing.fluidPorts[phase];
-            selection.fluidPorts.push_back(
-                {"momentum." + name, "energy." + name,
-                 static_cast<int>(phase), true, true});
-        }
-    }
-    return selection;
+    throw std::runtime_error("Only Ghost IBM is supported.");
 }
-
 } // namespace SF::IBM::Common

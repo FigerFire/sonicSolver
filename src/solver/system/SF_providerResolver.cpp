@@ -5,7 +5,6 @@
 
 #include "SF_providerResolver.h"
 
-#include "SF_couplingStatus.h"
 #include "SF_executionContract.h"
 #include "SF_providerCatalog.h"
 #include "SF_solvePlan.h"
@@ -16,6 +15,7 @@
 #include <cmath>
 #include <sstream>
 #include <set>
+#include <map>
 #include <stdexcept>
 
 namespace SF::System {
@@ -28,22 +28,8 @@ bool hasCapability(const std::vector<OperationCapability>& values,
 
 std::string validateNativeProvider(const std::string& selected,
         const ExecutableEquationSystem& equations,const CompiledNumericalSystem& numerics,
-        const CompiledSolvePlan& plan,const ExecutionCapabilitySignature& signature,
-        bool additionalContributions) {
-    if (selected==ScalarOps::Provider) {
-        // Only the unmigrated steady block still reaches this legacy branch.
-        std::set<std::string> owned,found;
-        for(const auto& call:plan.compiledProgram.steps)if(call.legacyProvider && call.backendProvider==selected)
-            for(const auto& op:call.operations)owned.insert(op.operation);
-        const auto local=[&](const auto& self,const SolvePlanNode& node)->bool {
-            if(node.provider==selected && !node.operation.empty()) {
-                if(!owned.count(node.operation))return false;found.insert(node.operation);
-            }
-            for(const auto& child:node.children)if(!self(self,child))return false;
-            return true;
-        };
-        if(!local(local,plan.root) || found!=owned)return "Steady block has a missing or undeclared numerical operation";
-    } else if (selected=="flow.eulerian-pressure" || selected=="flow.eulerian-turbulence") {
+        const CompiledSolvePlan& plan,const ExecutionCapabilitySignature& signature) {
+    if (selected=="flow.eulerian-pressure" || selected=="flow.eulerian-turbulence") {
         if (!hasConstraint(equations,"C_SHARED_PRESSURE") || !hasConstraint(equations,"C_VOLUME_FRACTION")
             || numerics.phaseTransport.convection!=FDM::PhaseConvectionScheme::Upwind
             || plan.compiledProgram.hasTemporalRoot)
@@ -52,23 +38,6 @@ std::string validateNativeProvider(const std::string& selected,
         catch(const std::runtime_error& error){return error.what();}
     } else if (selected=="flow.homogeneous") {
         return "Unsupported native homogeneous execution: the current reconstructed convection kernel requires five-variable PerfectGas and cannot assemble generic-EOS component fluxes. No Rusanov fallback is permitted.";
-    } else if (selected=="ibm.constraint") {
-        const bool kkt=std::any_of(plan.compiledProgram.steps.begin(),plan.compiledProgram.steps.end(),
-            [](const auto& call) { return call.backendProvider=="ibm.constraint"
-                && std::any_of(call.operations.begin(),call.operations.end(),
-                    [](const auto& op) {return op.operation==OpIds::IbmKktSolve;}); });
-        if (kkt && (plan.compiledProgram.hasTemporalRoot || !signature.momentumPredictor))
-            return "native immersed KKT requires an implemented pressure predictor/block schedule; explicit density stages are not a supported KKT predictor";
-        if (!kkt) {
-            if (!plan.compiledProgram.hasTemporalRoot)
-                return "native immersed correction requires its implemented complete explicit predictor; pressure/implicit coupling is unavailable";
-            const auto first=std::find_if(plan.compiledProgram.steps.begin(),plan.compiledProgram.steps.end(),
-                [](const auto& call) {return call.backendProvider=="ibm.constraint";});
-            if (first==plan.compiledProgram.steps.end()
-                || std::none_of(plan.compiledProgram.steps.begin(),first,[](const auto& call) {return call.temporalResidual;})
-                || std::any_of(first,plan.compiledProgram.steps.end(),[](const auto& call) {return call.temporalResidual;}))
-                return "native immersed correction must follow the complete physical predictor and precede commit; no pre-predictor or per-stage implementation exists";
-        }
     } else if (selected=="flow.turbulence" || selected=="flow.turbulence-closure") {
         if (signature.pressureConstraint || !plan.compiledProgram.hasTemporalRoot)
             return "single-fluid transported turbulence requires explicit flow and the implemented unconstrained predictor treatment";
@@ -76,7 +45,7 @@ std::string validateNativeProvider(const std::string& selected,
             [](const auto& call) {return call.equationMethod=="MixtureBalance";})) {
         return "Unsupported native mixture execution: tracked phase-mass kernel exists, but compatible flow thermodynamic binding and native closure publication are not implemented. No fallback is permitted.";
     } else if (selected=="flow.conservative" && signature.pressureConstraint) {
-        if (additionalContributions || !signature.conservativeState
+        if (!signature.conservativeState
             || !signature.momentumPredictor || !signature.pressureCorrection
             || signature.outerCorrectors!=1 || signature.pressureCorrectors<=0
             || signature.nonOrthogonalCorrectors!=0 || numerics.time.recipe.stageCount()!=1
@@ -101,26 +70,6 @@ std::string validateNativeProvider(const std::string& selected,
 } // namespace
 
 
-
-std::string validateSolutionProviderContract(const StateRegistry& state,
-        const EquationCompositionConfig& composition) {
-    if (!composition.declared) return {};
-    const auto& eos=composition.thermoDynamics.equationOfState;
-    if (state.isSolution("U") && eos!="rhoConst")
-        return "Unsupported provider contract: solution U requires variable-density primitive momentum/continuity and pressure-response operators; current constant-density correction resources require rhoConst. STATE and HOW were not rewritten.";
-    if (state.isSolution("rho") && eos=="rhoConst")
-        return "Unsupported provider contract: selected writable rho with rhoConst requires a closure-consistent density evolution and conservative energy provider. STATE and HOW were not rewritten.";
-    if (composition.thermoDynamics.thermo=="janaf")
-        return "Unsupported provider contract: native single-fluid energy requires a JANAF caloric provider; the current fused provider implements hConst.";
-    if (composition.thermoDynamics.transport=="sutherland")
-        return "Unsupported provider contract: native single-fluid coefficients require a Sutherland transport provider; the current provider implements const transport.";
-    if (state.isSolution("U") && composition.thermoDynamics.transport.empty())
-        return "Unsupported provider contract: constant-density equation preset requires a registered transport closure.";
-    if (state.isSolution("U")
-        && std::find(composition.equations.begin(),composition.equations.end(),"Energy")!=composition.equations.end())
-        return "Unsupported provider contract: selected constant-density resource binding has no primitive Energy/Enthalpy equation executor.";
-    return {};
-}
 
 ExecutionCapabilitySignature compileExecutionCapabilities(
         const ExecutableEquationSystem& system,
@@ -174,8 +123,7 @@ ExecutionCapabilitySignature compileExecutionCapabilities(
 std::vector<ResolvedOperationBinding> compileOperationBindings(
         const ExecutableEquationSystem& equations,
         const CompiledNumericalSystem& numerics,
-        CompiledSolvePlan& plan,
-        bool additionalContributions) {
+        CompiledSolvePlan& plan) {
     const auto signature=compileExecutionCapabilities(equations,&plan);
     const ProviderCatalog catalog=ProviderCatalog::builtIn();
     std::vector<ResolvedOperationBinding> bindings;
@@ -183,7 +131,12 @@ std::vector<ResolvedOperationBinding> compileOperationBindings(
     // not by the legacy model catalog. Runtime must still bind every leaf.
     std::set<std::pair<OpId,std::string>> direct;
     const auto add=[&](const OpId& op,const std::string& owner){if(!op.empty())direct.emplace(op,owner);};
-    for(const auto& call:plan.compiledProgram.steps)if(!call.legacyProvider) {
+    for(const auto& call:plan.compiledProgram.steps) {
+        // Shared native backends still validate every operation capability.
+        const auto& owner=call.backendProvider;
+        if(owner=="flow.eulerian-pressure" || owner=="flow.eulerian-turbulence"
+            || owner=="flow.homogeneous" || owner=="interface.level-set"
+            || (owner=="flow.conservative" && call.equationMethod!="ConservativeResidual"))continue;
         add(call.backendOperation,call.backendProvider);
         for(const auto* actions:{&call.stepInputs,&call.iterationInputs,&call.iterationOutputs,&call.groupInputs})
             for(const auto& action:*actions)add(action.operation,action.provider);
@@ -200,6 +153,15 @@ std::vector<ResolvedOperationBinding> compileOperationBindings(
         for(const auto* op:{TemporalOps::Dt,TemporalOps::Open,TemporalOps::Ready,TemporalOps::RhsReady,
                 TemporalOps::Close,TemporalOps::PublishReady,OpIds::TimeCommit})add(op,TemporalOps::Provider);
     }
+    // Boundary context and native compatibility depend on the frozen
+    // program and owner. Operation capabilities remain leaf-specific.
+    std::vector<std::string> context;
+    std::vector<CapabilityBinding> boundContext;
+    for(const auto& boundary:equations.boundaryClosures) {
+        context.insert(context.end(),boundary.capabilities.begin(),boundary.capabilities.end());
+        boundContext.insert(boundContext.end(),boundary.boundCapabilities.begin(),boundary.boundCapabilities.end());
+    }
+    std::map<std::string,std::string> ownerErrors;
     const auto bind=[&](const auto& self,SolvePlanNode& leaf)->void {
         if (!leaf.operation.empty()) {
             ResolvedOperationBinding binding;
@@ -215,21 +177,15 @@ std::vector<ResolvedOperationBinding> compileOperationBindings(
                 } else binding=catalog.resolve(*declaration,leaf.provider);
                 // STATE can reject a selected implementation; it cannot choose another.
                 if (binding.status==BindingStatus::Resolved) {
-                    std::vector<std::string> context;
-                    std::vector<CapabilityBinding> boundContext;
-                    for (const auto& boundary:equations.boundaryClosures) {
-                        context.insert(context.end(),boundary.capabilities.begin(),boundary.capabilities.end());
-                        boundContext.insert(boundContext.end(),boundary.boundCapabilities.begin(),boundary.boundCapabilities.end());
+                    auto [entry,first]=ownerErrors.try_emplace(binding.provider);
+                    auto& reason=entry->second;
+                    if(first) {
+                        for(const auto& call:plan.compiledProgram.steps)if(call.backendProvider==binding.provider) {
+                            reason=missingCapability(plan.compiledProgram,context,call,boundContext);
+                            if(!reason.empty())break;
+                        }
+                        if(reason.empty())reason=validateNativeProvider(binding.provider,equations,numerics,plan,signature);
                     }
-                    std::string requirement;
-                    for (const auto& call:plan.compiledProgram.steps) if (call.backendProvider==binding.provider) {
-                        requirement=missingCapability(plan.compiledProgram,context,call,boundContext);
-                        if (!requirement.empty()) break;
-                    }
-                    const bool legacy=std::any_of(plan.compiledProgram.steps.begin(),plan.compiledProgram.steps.end(),
-                        [&](const auto& call){return call.legacyProvider && call.backendProvider==binding.provider;});
-                    const auto reason=!requirement.empty()?requirement:legacy ? validateNativeProvider(binding.provider,equations,numerics,plan,
-                        signature,additionalContributions) : std::string{};
                     if (!reason.empty()) {
                         binding.status=BindingStatus::Unsupported;
                         binding.provider.clear();

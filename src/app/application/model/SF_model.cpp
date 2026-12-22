@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将模型描述及预制选择展开为求解配置和模块的四轴声明。
+
 #include "SF_model.h"
 #include "compatibility/SF_compatibility.h"
 #include "infrastructure/io/case/SF_case.h"
@@ -7,7 +10,6 @@
 #include "models/physics/multiphase/SF_multiphaseSystemContribution.h"
 #include "models/turbulence/SF_turbulenceSystemContribution.h"
 #include "models/ibm/SF_ibmSystemContribution.h"
-#include "models/ibm/descriptor/SF_algorithmDescriptor.h"
 #include <algorithm>
 #include <filesystem>
 #include <cctype>
@@ -32,7 +34,6 @@ Model::Description expandPresets(const Model::Description& input) {
     std::map<std::string,std::string> origins;
     const auto role=[](std::string name) {
         for (auto& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if(name=="builtinequationsystem")name="equationsystem";
         return name;
     };
     const auto explicitlySet=[&](const std::string& path) {
@@ -137,6 +138,8 @@ std::vector<System::SystemContribution> modelDeclarations(const CaseConfig& conf
     const bool homogeneous=active && Physics::Multiphase::isHomogeneousType(config.multiPhase.type);
     const bool mixture=active && Physics::Multiphase::isMixtureType(config.multiPhase.type);
     const bool eulerian=active && Physics::Multiphase::isEulerianEulerianType(config.multiPhase.type);
+    if (active && config.multiPhase.phaseChange.enabled && !homogeneous && !eulerian)
+        throw std::runtime_error("The selected phase-change model requires homogeneous or Eulerian mass/energy transfer.");
     if (levelSet) {
         System::SystemContribution contribution;
         Physics::InterfaceModels::LevelSetContribution::contribute(
@@ -156,7 +159,7 @@ std::vector<System::SystemContribution> modelDeclarations(const CaseConfig& conf
     if (config.multiPhaseEnabled && config.multiPhase.enabled && Physics::Multiphase::isThermalType(config.multiPhase.type)) {
         System::SystemContribution contribution;
         Physics::Multiphase::contributeThermal(contribution,config.multiPhase,
-            config.solver.boundaries.ilwEnabled,config.solver.boundaries.ilwOrder);
+            config.solver.boundaries.reconstruction);
         contributions.push_back(std::move(contribution));
     }
     if (homogeneous || mixture) {
@@ -203,46 +206,11 @@ std::vector<System::SystemContribution> modelDeclarations(const CaseConfig& conf
         contributions.push_back(std::move(contribution));
     }
     if (config.solver.ibm.enabled) {
-        auto immersedDescriptor = config.solver.ibm.method == FDM::IBMMethod::Ghost
-            ? IBM::Descriptor::ghostCell()
-            : IBM::Descriptor::variational(config.solver.ibm.forcing);
-        immersedDescriptor.wallClosure=config.solver.ibm.wallClosure;
         System::SystemContribution contribution;
-        IBM::SystemContribution::contribute(contribution,immersedDescriptor);
+        IBM::SystemContribution::contribute(contribution,config.solver);
         contributions.push_back(std::move(contribution));
     }
     return contributions;
-}
-
-std::vector<EquationSystemInstanceConfig> equationInstances(
-        const Model::Description& model) {
-    std::vector<EquationSystemInstanceConfig> result;
-    for (const auto& object : model.objects) {
-        if (object.type != "equationSystem"
-            && object.type != "BuiltinEquationSystem") continue;
-        if (object.name.empty() || !object.parameters.contains("preset")) {
-            throw std::runtime_error(
-                "An equation-system instance requires a name and a built-in preset.");
-        }
-        const std::string preset=object.parameters.at("preset").get<std::string>();
-        // Instance metadata records provenance; execution remains provider-driven.
-        const std::string type=preset=="compressible" || preset=="conservativeExplicit"
-            ? "singleFluid" : preset=="eulerianEulerian" ? "eulerian" : std::string{};
-        if (type.empty()) {
-            throw std::runtime_error(
-                "Equation-system instance '"+object.name
-                +"' has unsupported type '"+preset+"'.");
-        }
-        for (const auto& existing : result) {
-            if (existing.name == object.name) {
-                throw std::runtime_error(
-                    "Duplicate equation-system instance name '"
-                    +object.name+"'.");
-            }
-        }
-        result.push_back({object.name,type});
-    }
-    return result;
 }
 
 Model::FactoryRegistry<CaseConfig>& objectRegistry() {
@@ -251,7 +219,6 @@ Model::FactoryRegistry<CaseConfig>& objectRegistry() {
 }
 CaseConfig build(const Model::Description& model) {
     auto builtins=expandPresets(model);
-    const auto instances = equationInstances(builtins);
     const auto objects=builtins.objects;
     std::vector<Model::ObjectDescriptor> extensions;
     builtins.objects.clear();
@@ -263,15 +230,14 @@ CaseConfig build(const Model::Description& model) {
     for(const auto& object:extensions)objectRegistry().create(object,result);
     auto authored=model;authored.selectionOrigins=builtins.selectionOrigins;
     result.modelDescription=std::make_shared<const Model::Description>(std::move(authored));
-    result.composition.instances=instances;
     return result;
 }
 CaseConfig read(const std::string& path) {
     const std::filesystem::path p(path);
     const auto dir=std::filesystem::is_directory(p)?p:p.parent_path();
-    if(std::filesystem::exists(dir/"case.yaml"))return build(CaseIO::read(path));
+    if(std::filesystem::exists(dir/"case.yaml"))return build(CaseIO::read(path,CaseIO::ReadPurpose::Solve));
     throw std::runtime_error(
         "Legacy OpenFOAM case loading was removed; convert the case to case.yaml "
-        "(see SF_nativeDecode.cpp / decodeNativeCase) before loading: "+path);
+        "(see SF_decode.cpp / decodeNativeCase) before loading: "+path);
 }
 }

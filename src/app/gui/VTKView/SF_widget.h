@@ -1,20 +1,30 @@
 /// @file SF_widget.h
 /// @brief GUI 内嵌 VTK 结果视图实现。
+///
+/// @par 接口约定
+/// 区分屏幕拾取坐标、草图平面坐标与网格世界坐标。高亮和绘制仅改变显示；编辑请求由信号返回。
 
 #pragma once
 
 #include "SF_viewerTypes.h"
+#include "methods/math/frame/SF_vector.h"
 
 #include <QWidget>
 #include <QVector>
+#include <QPointF>
 
+#include <array>
 #include <functional>
+#include <optional>
+#include <vector>
 
 class QEvent;
 class QDoubleSpinBox;
 class QFileSystemWatcher;
 class QLabel;
 class QTimer;
+
+namespace SF { struct MeshParameters; }
 
 namespace SF::GUI {
 
@@ -47,7 +57,11 @@ public:
 
     /// @brief 将已注册 native mesh generation 直接渲染为参数化三维几何预览。
     /// @details 这是 GeometryModel 的派生 VTK 表示，不读取或生成真实 polyMesh。
-    bool loadNativeGeometry(const QString& path, QString* error = nullptr);
+    bool loadNativeGeometry(const QString& path, QString* error = nullptr, bool seeds = false);
+    bool showNativeGeometry(const MeshParameters& parameters, QString* error = nullptr, bool seeds = false);
+    void fitGeometry();
+    void setGeometryPicking(bool enabled);
+    std::optional<std::array<double, 3>> projectGeometryPoint(Math::Vector3 position) const;
 
     /// @brief 当前构建是否启用了 VTK 预览。
     bool vtkAvailable() const;
@@ -60,25 +74,50 @@ public:
     void refreshResult();
     /// @brief 进入 Mesh 视图时同步默认相机和投影按钮状态。
     void activateMeshDefaults();
-    /// @brief 切换为参数化 Geometry 场景，不与结果 actor 共面显示。
-    void showGeometryScene();
-    /// @brief 切换为 Mesh/Result 场景，不与 Geometry actor 共面显示。
-    void showResultScene();
+    /// @brief 合并 SFM 网格或预览单个 STL，使用固定颜色显示模型。
+    bool loadMeshModel(const QStringList& paths, QString* error = nullptr);
+    /// @brief 清除当前显示数据、色标、播放和切片状态。
+    void clearScene();
     /// @brief 注册实际显示文件变化回调，由 Controller 同步输出任务高亮。
     void setVisualizationLoadedHandler(
         std::function<void(const QString&)> handler);
 
+    /// @brief Set a fixed front-on orthographic view for planar editing.
+    void lookAtSketch(Math::Vector3 origin, Math::Vector3 normal, Math::Vector3 up, double scale = 1);
+    /// @brief Restore free 3D viewing of the body scene.
+    void showBodyCamera();
+    std::optional<Math::Vector3> sketchWorldAt(QPointF pixel) const;
+    QPointF sketchScreenAt(Math::Vector3 position) const;
+    /// @brief Update native VTK vertex markers and sampled lines.
+    void drawSketch(const std::vector<Math::Vector3>& points,
+                    const std::vector<std::vector<Math::Vector3>>& edges,
+                    const std::vector<std::vector<Math::Vector3>>& selection,
+                    const std::vector<std::vector<Math::Vector3>>& filled);
+    void drawSketchCursor(const std::vector<std::vector<Math::Vector3>>& paths);
+    void drawSketchReferences(const std::vector<std::vector<Math::Vector3>>& paths);
+    void setSketchReferencesVisible(bool visible);
+    void setPerspectiveEnabled(bool enabled);
+    void setCameraDirection(ViewerCameraDirection direction);
+
 signals:
     void statusMessage(const QString& message);
+    void sketchPressed(QPointF pixel);
+    void sketchMoved(QPointF pixel);
+    void geometryPicked(QPointF pixel);
+    void sketchLeft();
 
 protected:
     /// @brief 拦截空鼠标移动，避免鼠标划过 3D 窗口时触发相机旋转。
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 public:
-    void highlightBlock(int blockId);
+    void highlightBlock(int blockId, int count = 1);
     void highlightPatch(int patchId);
     void highlightFace(int patchId, int faceId);
+    /// @brief Highlight the four local-axis edges of a block in seed preview.
+    void highlightSeedAxis(int block, int axis);
+    /// @brief Highlight a single exterior face identified by its registered block and side.
+    bool highlightExteriorFace(const QString& generation, int block, int side, QString* error);
     void clearHighlight();
 
 private:
@@ -87,11 +126,16 @@ private:
         QString physicalTime;
     };
 
+    void showGeometryScene();
+    /// @brief 合并场景更新，等 Qt 画布可用后再渲染。
+    void requestRender();
+
     /// @brief 读取单个真实数据文件，可选择是否重置相机。
     bool loadDataFile(const QString& path,
                       QString* error,
                       bool resetView,
-                      bool fromTimeSeries);
+                      bool fromTimeSeries,
+                      const QStringList* meshFiles = nullptr);
     /// @brief 读取 PVD 时间序列并显示合适的当前时间步。
     bool loadPvd(const QString& path, QString* error);
     /// @brief 读取指定 PVD 时间步。
@@ -118,11 +162,6 @@ private:
     /// @brief 切换物理面或 Surface With Edges 显示模式。
     void setDisplayMode(ViewerDisplayMode mode);
 
-    /// @brief 切换透视/正交投影。
-    void setPerspectiveEnabled(bool enabled);
-
-    /// @brief 把相机切到指定轴向的正视角。
-    void setCameraDirection(ViewerCameraDirection direction);
     /// @brief 开始或停止 PVD 时间步连续播放。
     void setPlaybackEnabled(bool enabled);
     /// @brief 设置连续播放速度，范围 1–999 frame/s。
@@ -185,6 +224,11 @@ private:
     QVector<TimeFrame> timeFrames_;
     int currentFrameIndex_ = -1;
     /// @brief 默认优先显示压力；没有 Pressure 时自动选择第一个可用标量。
+    bool sketchActive_ = false;
+    bool sketchPanning_ = false;
+    bool geometryPicking_ = false;
+    QPointF panFrom_;
+    bool meshModel_ = false;
     QString selectedScalar_ = QStringLiteral("Pressure");
     /// @brief 当前切片面经过的点。
     double sliceOrigin_[3] = {0.0, 0.0, 0.0};

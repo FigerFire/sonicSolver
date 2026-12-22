@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将内置状态符号解析为字段存储或借用的物性视图。
+
 #include "SF_builtinState.h"
 #include "core/state/SF_distributedField.h"
 

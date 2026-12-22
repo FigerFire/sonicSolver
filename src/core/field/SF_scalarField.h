@@ -6,6 +6,9 @@
 
 /// @file SF_scalarField.h
 /// @brief 与几何 patch 同网格的通用标量场存储；不要求流体 Q 或 EOS。
+///
+/// @par 接口约定
+/// 坐标索引包含 halo，数据视图借用对应场的存储。重新分配后须重新取视图，调用者按实际布局选择连续访问方式。
 
 #include "SF_field.h"
 

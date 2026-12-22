@@ -1,0 +1,20 @@
+# Runtime configuration.
+SonicFile:
+  object: solver
+  type: runtime
+startTime: 0
+endTime: 0.01
+endStep: 128
+CFL: 0.2
+maxDeltaT: 1e-5
+writeControl: timeStep
+writeInterval: 32
+writeInitial: true
+output:
+  jobName: advection
+  outputDir: result
+parallel:
+  enabled: false
+  nProcs: 1
+  split: [1, 1, 1]
+  haloTolerance: 1e-05

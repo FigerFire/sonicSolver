@@ -1,3 +1,4 @@
+#include "app/application/model/SF_runtimeConfig.h"
 #include "core/interfaces/SF_scalarEquationData.h"
 #include "solver/system/SF_numericalCompiler.h"
 #include "solver/system/SF_stateRealization.h"
@@ -65,12 +66,11 @@ int withSingleFieldResources(
         bool initialOutputOnly,
         int localBlockId,
         const std::function<int(State::StateBundle&,FDM::SolverServices,
-            const Time::DriverCallbacks&)>& consume) {
+            const Time::DriverCallbacks&,const std::function<bool()>&)>& consume) {
     if(!consume)throw std::runtime_error("Single-field resource assembly requires a bound consumer.");
     using Report::broadcastSolverConfig;
     using Report::formatRunControl;
     using Report::formatTimeStepStatus;
-    using Report::multiPhaseSummary;
     using SF::Equation::Coupling::CompositeTransportProvider;
     using SF::Equation::Coupling::HomogeneousPhaseChangeProvider;
     using SF::SolverAlgorithm::InterfaceEquationProvider;
@@ -79,16 +79,14 @@ int withSingleFieldResources(
     using Output::multiPhaseVTKScalars;
     using Output::interfaceVTKScalars;
     using Adapters::IBBoundaryAdapter;
-    using Adapters::IBConstraintAdapter;
+
 
     const bool ghostIBMActive =
-        System::requiresProvider(system,"ibm.boundary");
-    const bool forcingIBMActive =
-        System::requiresProvider(system,"ibm.constraint");
-    if (ghostIBMActive != (ibmEnabled && ibm.usesGhostCells())
-        || forcingIBMActive != (ibmEnabled && ibm.usesForcing())) {
+        std::any_of(system.executableSystem.boundaryClosures.begin(),system.executableSystem.boundaryClosures.end(),
+            [](const auto& closure) { return closure.needsImmersedPort(); });
+    if (ghostIBMActive != (ibmEnabled && ibm.usesGhostCells())) {
         throw std::runtime_error(
-            "Resolved IBM provider requirements do not match initialized IBM resources.");
+            "Compiled immersed boundary ports do not match initialized IBM resources.");
     }
 
     SF::Physics::Multiphase::MultiPhaseModel multiPhaseModel;
@@ -123,56 +121,17 @@ int withSingleFieldResources(
                       + std::to_string(homogeneousEquations->variableCount())
                       + ")");
     }
-    if ((!legacyMultiPhaseActive && !usesHomogeneousThermodynamics
-         && !constantDensityState)
-        || interfaceActive) {
-        if (!system.numericalSystem.thermophysical)
-            throw std::runtime_error("Single-fluid execution requires frozen thermophysical binding.");
-        singleFluidEquations=
-            SF::Physics::FluidStateModel::makeSingleFluidPerfectGas(
-                *system.numericalSystem.thermophysical);
-        if (interfaceActive) {
-            // OneFluidInterface still advances the conservative density
-            // system.  Its level-set coupling is auxiliary state, so bind the
-            // existing PerfectGas EOS without reinitializing conservative Q.
-            field.setStateModel(singleFluidEquations);
-            SF::broadcast("FluidStateModel       : ",
-                          "singleFluid/perfectGas bound to one-fluid interface");
-        } else if (ghostIBMActive || solverConfig.boundaries.ilwEnabled) {
-            // IBM/ILW setup owns its existing conservative initialization.  The
-            // FluidStateModel is still the density solver's one thermodynamic
-            // binding and must be attached before the first timestep.
-            field.setStateModel(singleFluidEquations);
-            SF::broadcast("FluidStateModel       : ",
-                          "singleFluid/perfectGas attached to IBM/ILW state");
-        } else if (caseConfig.time.startTime > 0.0) {
-            if (solverConfig.initial.energy.empty()) {
-                SF::broadcast(
-                    "Fatal restart: ",
-                    "startTime>0 requires an explicit rhoE field in the "
-                    "selected time directory.");
-                return -1;
-            }
-            SF::Physics::FluidStateModel::initializeSingleFluidRestart(
-                field,singleFluidEquations);
-            SF::broadcast(
-                "FluidStateModel       : ",
-                "singleFluid/perfectGas restart Q closure");
-        } else {
-            SF::Physics::FluidStateModel::initializeSingleFluidField(
-                field, singleFluidEquations,
-                solverConfig.initial.pressure,
-                solverConfig.initial.temperature);
-            SF::broadcast(
-                "FluidStateModel       : ",
-                "singleFluid/perfectGas cold start");
-        }
+    if (System::requiresProvider(system,"thermodynamics.single-fluid")) {
+        using Physics::FluidStateModel::InitialState;
+        const auto mode = interfaceActive ? InitialState::Existing
+            : caseConfig.time.startTime > 0 ? InitialState::Restart : InitialState::ColdStart;
+        singleFluidEquations = Physics::FluidStateModel::bindSingleFluid(
+            field,system.numericalSystem.thermophysical,solverConfig.initial,mode);
     }
     if (legacyMultiPhaseActive) {
         multiPhaseModel.configure(caseConfig.multiPhase);
         multiPhaseModel.configureBoundaryNumerics(
-            solverConfig.boundaries.ilwEnabled,
-            solverConfig.boundaries.ilwOrder);
+            system.numericalSystem.boundaryInputs().exteriorBoundary.reconstruction);
         multiPhaseModel.initialize(field);
         multiPhaseModel.initializeConservedFromPrimitive(field);
     } else if (interfaceActive) {
@@ -182,9 +141,7 @@ int withSingleFieldResources(
     }
     if (multiPhaseActive) {
         SF::broadcast("MultiPhase model  : ",
-                      multiPhaseSummary(
-                          caseConfig.multiPhase,
-                          caseConfig.compatFlowLabel));
+                      caseConfig.multiPhase.type);
     }
     ScalarField pressureMultiplier;
     double constantDensityValue=0.0;
@@ -233,7 +190,7 @@ int withSingleFieldResources(
                       + " -> partialDensity, rhoE source=0");
     }
     const bool viscousImmersedWall=system.executableSystem.immersed
-        && system.executableSystem.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic;
+        && system.executableSystem.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip;
     if (viscousImmersedWall && ibm.algorithmDescriptor().wallClosure!=system.executableSystem.immersed->wallClosure)
         throw std::runtime_error("Compiled viscous wall selection differs from the bound IBM implementation.");
     std::shared_ptr<SF::Turbulence::Manager> turbulenceManager;
@@ -259,16 +216,16 @@ int withSingleFieldResources(
         parallel.active() && parallel.size() > 1
             ? &parallelCoordinator : nullptr);
     IBBoundaryAdapter immersedBoundary(&ibm);
-    IBConstraintAdapter immersedConstraint(&ibm);
+
     std::unique_ptr<Boundary::Applicator> physicalBoundary;
     std::unique_ptr<Boundary::Pipeline> boundaryPipeline;
-    const int conservativeHaloDepth=pressureInputs?0:std::max(system.numericalSystem.requiredHaloWidth,
-        FDM::requiredGhostLayersForILW(System::NumericalCompiler::requireConservativeInputs(system.numericalSystem).ilwOrder));
+    const int conservativeHaloDepth=pressureInputs?0:system.numericalSystem.requiredHaloWidth;
     if(!pressureInputs) {
-        physicalBoundary=std::make_unique<Boundary::Applicator>(solverConfig.boundaries);
+        physicalBoundary=std::make_unique<Boundary::Applicator>(
+            system.numericalSystem.boundaryInputs().exteriorBoundary);
         boundaryPipeline=std::make_unique<Boundary::Pipeline>(Boundary::Pipeline::Services{
             physicalBoundary.get(),&executionRuntime,ghostIBMActive?&immersedBoundary:nullptr,
-            ghostIBMActive && parallel.active(),conservativeHaloDepth});
+            ghostIBMActive && parallel.active(),conservativeHaloDepth}, system.executableSystem.boundaryClosures);
     }
     SF::FDM::FunctionObserver solverObserver([](const SF::FDM::SolverMessage& message) {
         if (message.kind == SF::FDM::SolverMessageKind::TimeStep) {
@@ -284,10 +241,6 @@ int withSingleFieldResources(
 
     FDM::ImmersedCouplingPorts immersedPorts;
     if (ghostIBMActive) immersedPorts.boundary = &immersedBoundary;
-    if (forcingIBMActive) {
-        immersedPorts.constraint = &immersedConstraint;
-        immersedPorts.system = &ibm;
-    }
     std::vector<double> multiPhaseAlphaRHS;
     std::unique_ptr<MixtureEquationProvider>
         legacyMultiphaseCoupling;
@@ -310,13 +263,25 @@ int withSingleFieldResources(
     if (System::requiresProvider(system,"flow.turbulence") && !turbulenceActive)
         throw std::runtime_error("Compiled flow.turbulence owner requires an initialized turbulence implementation.");
     if (turbulenceActive) {
-        SolverAlgorithm::initializeTransport(field,*turbulenceManager);
+        // Fixed-volume SST publishes viscosity from named velocity in HOW.
+        // The packed conservative gradient is not available at startup.
+        if(solverConfig.turbulence.fixedVolumeTransport)
+            SolverAlgorithm::applyTransportBoundary(field,*turbulenceManager);
+        else SolverAlgorithm::initializeTransport(field,*turbulenceManager);
         coupledTransport.setTurbulence(turbulenceManager.get());
         SF::broadcast("Turbulence active : ", turbulenceManager->description());
     } else if (solverConfig.turbulence.enabled) {
         SF::broadcast("Turbulence warning: ", "enabled but no valid turbulence model was created.");
     }
-    broadcastSolverConfig(solverConfig);
+    if(physicalBoundary && System::requiresProvider(system,"flow.conservative")) {
+        const auto* diffusion=physicalBoundary->definitions().characteristics.empty() ? nullptr :
+            System::NumericalCompiler::findUniqueRecipe(system.numericalSystem,FDM::TermRole::Diffusion);
+        Boundary::Characteristic::Visibility visible;
+        if(ghostIBMActive) visible=[&ibm](int reader,int target){return ibm.visible(reader,target);};
+        physicalBoundary->bindConservativeBoundaries(field,diffusion!=nullptr,
+            coupledTransport.active()?&coupledTransport:nullptr,visible,system.executableSystem.boundaryClosures);
+    }
+    broadcastSolverConfig(solverConfig,system.numericalSystem);
     SF::broadcast("Run control: ", formatRunControl(caseConfig));
 
     auto turbulenceVTKScalars = [&]() {
@@ -353,21 +318,6 @@ int withSingleFieldResources(
 
     auto solverVTKScalars = [&]() {
         std::vector<SF::ResultWriter::ScalarField> scalars = turbulenceVTKScalars();
-        if (forcingIBMActive) {
-            ibm.publishDiagnostics(field);
-            scalars.push_back({"IBMConstraintMask", [&](int i, int j, int k) {
-                return ibm.constraintMask(field, i, j, k);
-            }});
-            scalars.push_back({"IBMMultiplierX", [&](int i, int j, int k) {
-                return ibm.multiplier(field, i, j, k).x;
-            }});
-            scalars.push_back({"IBMMultiplierY", [&](int i, int j, int k) {
-                return ibm.multiplier(field, i, j, k).y;
-            }});
-            scalars.push_back({"IBMMultiplierZ", [&](int i, int j, int k) {
-                return ibm.multiplier(field, i, j, k).z;
-            }});
-        }
         if (constantDensityState) {
             scalars.push_back({"Pressure",[&](int i,int j,int k) {
                 return pressureMultiplier(i,j,k);
@@ -401,6 +351,14 @@ int withSingleFieldResources(
             }});
             scalars.push_back({"SoundSpeed", [&](int i, int j, int k) {
                 return field.thermodynamicState(i,j,k).soundSpeed;
+            }});
+        }
+        if(field.hasStateModel() && field.stateModel()->variableTransport()) {
+            scalars.push_back({"MolecularViscosity",[&](int i,int j,int k){
+                return field.thermodynamicState(i,j,k).dynamicViscosity;
+            }});
+            scalars.push_back({"ThermalConductivity",[&](int i,int j,int k){
+                return field.thermodynamicState(i,j,k).thermalConductivity;
             }});
         }
         std::vector<SF::ResultWriter::ScalarField> phaseScalars;
@@ -513,15 +471,32 @@ int withSingleFieldResources(
 
     if (interfaceCoupling) interfaceCoupling->preparePressureCorrection(field);
 
-    if (initialOutputOnly) {
-        if (caseConfig.time.writeByStep) saveStepVTK(0);
-        else            saveTimeVTK(caseConfig.time.startTime);
-        return 0;
-    }
-
-    if (caseConfig.writeInitial) {
-        if (caseConfig.time.writeByStep) saveStepVTK(0);
-        else            saveTimeVTK(caseConfig.time.startTime);
+    std::function<bool()> afterBind;
+    if (caseConfig.writeInitial || initialOutputOnly) {
+        const auto saveInitial=[&] {
+            if (caseConfig.time.writeByStep) saveStepVTK(0);
+            else saveTimeVTK(stateBundle.time);
+        };
+        const auto& closures=system.executableSystem.boundaryClosures;
+        if (constantDensityState && std::any_of(closures.begin(),closures.end(),
+                [](const auto& c){return c.usesVelocityPressureWall();})) {
+            // 初始输出是物理 U,p 的首个消费者。借用预测器已绑定的端口，不另建投影工作区。
+            afterBind=[&,saveInitial] {
+                for (const char* id:{"U","p"}) {
+                    const auto& key=system.executableSystem.state.at(id).storageKey;
+                    const auto views=stateBundle.distributed.select(key,State::HaloSyncStage::None);
+                    if (views.size()!=1 || !views.front()->prepareSpatial)
+                        throw std::runtime_error("Missing initial spatial boundary port: "+key);
+                    views.front()->prepareSpatial(stateBundle.time);
+                }
+                saveInitial();
+                return initialOutputOnly;
+            };
+        } else {
+            if (boundaryPipeline) boundaryPipeline->prepareInitial(stateBundle);
+            saveInitial();
+            if (initialOutputOnly) return 0;
+        }
     }
 
     FDM::IEquationSystemCoupling* equationProvider = nullptr;
@@ -543,7 +518,7 @@ int withSingleFieldResources(
     callbacks.saveStep=saveStepVTK;callbacks.saveTime=saveTimeVTK;
     callbacks.globallyFinished=[&](bool finished) {return parallelCoordinator.allRanksAgree(finished);};
     // All owners above outlive binding, plan execution and output callbacks.
-    const int status=consume(stateBundle,std::move(services),callbacks);
+    const int status=consume(stateBundle,std::move(services),callbacks,afterBind);
     if (std::getenv("SF_LEVEL_SET_CHECKPOINT_DIR")) {
         const auto& counts=executionRuntime.statistics();
         std::cout<<"[SF D1 runtime] haloRequests="<<counts.haloRequests

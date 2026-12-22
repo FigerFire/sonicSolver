@@ -46,17 +46,17 @@ struct Workspace {
 /// @brief One forward-Euler update used by the explicit recipe and PISO predictor.
 void forwardEuler(Field& field, const Residual& residual, double dt);
 
-/// @brief Snapshot Q_n and registered variables required by the scheme.
+/// @brief 开启物理步的显式工作区；多阶段方法保存 Qⁿ 以及所需注册变量，ForwardEuler 不分配这份步首快照。
 void begin(Workspace& workspace,
            const std::vector<Field*>& fields,
            State::StateBundle& state,
            const System::CompiledTimeRecipe& recipe,
            FDM::IEquationSystemCoupling* equationSystem);
 
-/// Evaluate without updating Q; the common stage barrier owns its lifetime.
+/// @brief 在 tⁿ + cᵢ·dt 装配当前阶段 RHS，写入 patch 工作区并标记可读。边界准备可写 Ghost，活动 Q 的时间推进在下一操作完成。
 void evaluateRHS(Workspace&,int,const std::vector<Field*>&,std::vector<PatchWorkspace>&,State::StateBundle&,const AssembleRHS&);
 
-/// @brief Execute exactly one plan-selected explicit stage.
+/// @brief 消费一个阶段的 RHS 并写入对应的场。已评价的 RHS 直接复用；此入口不提交物理时钟。
 void executeStage(
     Workspace& workspace,
     int stageIndex,

@@ -1,5 +1,5 @@
 /// @file SF_globalDofResidual.cpp
-/// @brief halo、GlobalDof 汇总与并行协调基础设施实现。
+/// @brief 按共享自由度归并各块的残差贡献。
 
 #include "SF_globalDofResidual.h"
 

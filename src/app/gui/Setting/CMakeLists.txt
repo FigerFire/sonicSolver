@@ -1,0 +1,4 @@
+add_library(SF_guiSetting STATIC SF_settingWorkspace.cpp SF_settingWorkspace.h)
+target_include_directories(SF_guiSetting PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(SF_guiSetting PUBLIC SF_guiWorkspace SF_guiVTKView)
+set_lib_output(SF_guiSetting gui)

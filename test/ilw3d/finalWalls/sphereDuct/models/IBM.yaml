@@ -1,0 +1,7 @@
+SonicFile: {object: models, type: IBM}
+IBM:
+  enabled: true
+  type: ghost
+  wallClosure: stationaryNoSlipAdiabatic
+  boundaryReconstruction: {method: ViscousCompatibility, order: 5, surface: closed}
+  geometryFiles: [mesh/geometry/sphereDuct.stl]

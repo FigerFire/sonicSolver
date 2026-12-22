@@ -122,9 +122,9 @@ void PressureOperators::initializeNumbering() {
         range.first,range.last,range.total,entries);
     pressureSolver_=std::make_unique<LinearAlgebra::DistributedLinearSystem>(
         config_.pressureLinear,*numbering_);
-    hasDirichlet_=runtime_->globalMaximum(std::any_of(
-        pressureDirichlet_.begin(),pressureDirichlet_.end(),
-        [](unsigned char value) { return value!=0; }) ? 1.0 : 0.0)>0.5;
+    // 只有与方程行相连的定压面才向矩阵贡献对角项。单独的角点不能消除压力零空间。
+    hasDirichlet_=runtime_->globalMaximum(faces_.hasPressureOpening()?1.0:0.0)>0.5;
+    if(predictor_.links()) checkPressureComponents();
     if (config_.reference.referenceCell<0 || config_.reference.referenceCell>=range.total)
         throw std::runtime_error("Pressure referenceCell is outside global pressure rows.");
     // Global mesh identities preserve source point order; backend row numbers do not.
@@ -143,6 +143,43 @@ void PressureOperators::initializeNumbering() {
         else left=mid+1;
     }
     referenceEntity_=left;
+}
+
+// 截断连接可能把流体分成数个独立区域。现有压力系统只有一个全局参考行，
+// 或在每个连通区域都有定压开口时无需参考行。不能靠求解器容忍奇异性。
+void PressureOperators::checkPressureComponents() const {
+    const auto& links=*predictor_.links();
+    std::vector<unsigned char> seen(geometry_->TotalSize(),0);
+    std::vector<int> work;
+    int components=0;
+    for(int seed:cells_) {
+        if(seen[seed]) continue;
+        ++components;
+        bool open=false;
+        seen[seed]=1;
+        work.push_back(seed);
+        while(!work.empty()) {
+            const int cell=work.back();
+            work.pop_back();
+            bool connected=false;
+            for(int d=0;d<3;++d) if(Math::isDirectionActiveIndex(d)) for(int sign:{-1,1}) {
+                const int to=adjacent(cell,d,sign);
+                if(links.blocked(d,sign>0?cell:to)) continue;
+                if(!solved(to)) {
+                    if(pressureDirichlet_.at(to)) open=connected=true;
+                    continue;
+                }
+                connected=true;
+                if(!seen[to]) {
+                    seen[to]=1;
+                    work.push_back(to);
+                }
+            }
+            if(!connected) throw std::invalid_argument("Immersed pressure node has no open pressure link: "+std::to_string(cell));
+        }
+        if(!open && (hasDirichlet_ || components>1))
+            throw std::invalid_argument("Immersed geometry creates a pressure component without its own reference: node "+std::to_string(seed));
+    }
 }
 
 void PressureOperators::restoreGauge() {
@@ -188,7 +225,7 @@ std::array<double,3> PressureOperators::faceArea(
 void PressureOperators::applyVelocityBoundary() {predictor_.prepareOutput(*velocity_,true);}
 
 void PressureOperators::applyPressureBoundary() {
-    predictor_.prepareInput(faces_.contract().numericalInputs.at(1));
+    predictor_.prepareResponseBoundary(*velocity_,SolverAlgorithm::CellEquationExecution::BoundaryUpdate::PotentialChanged);
 }
 
 std::array<double,3> PressureOperators::gradient(
@@ -196,7 +233,11 @@ std::array<double,3> PressureOperators::gradient(
     int i=0,j=0,k=0;
     geometry_->getIJK(cell,i,j,k);
     const auto g=CENTRAL2::gradSampled(*geometry_,[&](int ii,int jj,int kk) {
-        return values.at((size_t)geometry_->getIdx(ii,jj,kk));
+        const int to=geometry_->getIdx(ii,jj,kk);
+        // 封闭连线上的 δp 采用本侧零法向差。薄板对面的流体压力不属于本侧校正。
+        if(const auto* links=predictor_.links();links && links->blocked(ii!=i?0:jj!=j?1:2,std::min(cell,to)))
+            return values.at(cell);
+        return values.at(to);
     },i,j,k);
     return {g.x,g.y,g.z};
 }
@@ -242,7 +283,27 @@ double PressureOperators::prepare(double maximumTimeStep) {
     summary_={};
     fixedTimeActive_=false;
     iterationActive_=false;
+    convergenceReady_=false;
     return dt_;
+}
+
+void PressureOperators::beginProjectionStage(const Run::ExecutionContext& context) {
+    if(iterationActive_ || velocity_!=physicalVelocity_)
+        throw std::logic_error("Cannot begin a pressure stage with an incomplete iterate");
+    faces_.invalidateFaces();
+    velocityUpdated_=pressureUpdated_=false;
+    convergenceReady_=false;
+    fixedTimeActive_=false;
+    summary_={};
+    predictor_.beginProjectionStage(context);
+}
+
+void PressureOperators::endProjectionStage(const Run::ExecutionContext& context) {
+    if(iterationActive_ || velocity_!=physicalVelocity_ || correctedPredictor_!=predictor_.generation()
+       || !velocityUpdated_ || !pressureUpdated_)
+        throw std::logic_error("Projection did not publish both velocity and pressure from the current correction");
+    faces_.requireCorrected();
+    predictor_.endProjectionStage(context);
 }
 
 void PressureOperators::beginFixedTimeStep() {
@@ -252,9 +313,8 @@ void PressureOperators::beginFixedTimeStep() {
     iterationPressure_.resize((size_t)total);
     iterationFlux_.resize(correctedFlux_.size());
     std::vector<int> responseCells;for(int cell=0;cell<geometry_->TotalSize();++cell)if(solved(cell))responseCells.push_back(cell);
-    predictor_.setResponse(dt_,&responseCells);
-    // The first F_k must match U_n/p_n at this timestep's pressure response,
-    // rather than inheriting an uninitialized or previous-dt face buffer.
+    predictor_.setResponse(predictor_.responseInterval(),&responseCells);
+    // 首轮面通量来自本次输入场和实际响应区间。前一阶段的响应系数可能不同。
     faces_.reconstruct(correctedFlux_,*velocity_);
     if(!predictor_.hasFrozenBase())throw std::runtime_error("Pressure fixed-time relation requires the ordinary entry snapshot");
     fixedTimeActive_=true;
@@ -280,13 +340,17 @@ void PressureOperators::publishVelocity() {
 }
 
 void PressureOperators::preparePressureBoundary() {
-    faces_.requirePrediction();velocity_=&predictor_.output();
-    applyVelocityBoundary();
-    applyPressureBoundary();
+    faces_.requirePrediction();
+    // 一次预测可以有多次校正。首次读取预测目标，写回后转为同一代次的物理解。
+    velocity_=correctedPredictor_==predictor_.generation()?physicalVelocity_:&predictor_.output();
+    if(velocity_->requireReadable)velocity_->requireReadable();
+    predictor_.prepareResponseBoundary(*velocity_,SolverAlgorithm::CellEquationExecution::BoundaryUpdate::Read);
 }
 
 void PressureOperators::assemblePressure() {
     faces_.requirePrediction();
+    if (!hasDirichlet_ && predictor_.hasCoupledBoundary())
+        faces_.requireBalancedBoundaryFlux();
     summary_.maxDivergenceBefore=maxDivergence(correctedFlux_);
     pressureMatrix_.rows.clear();
     pressureMatrix_.rows.reserve(cells_.size());
@@ -306,11 +370,18 @@ void PressureOperators::assemblePressure() {
                 const int neighbour=adjacent(cell,axis,sign);
                 const int lower=sign>0?cell:neighbour;
                 const double coefficient=faceResponse_[faceIndex(axis,lower)];
+                if(const auto* links=predictor_.links();links && links->blocked(axis,lower)) {
+                    if(coefficient!=0.0 || correctedFlux_[faceIndex(axis,lower)]!=0.0)
+                        throw std::runtime_error("Blocked immersed link acquired a pressure response or volume flux");
+                    continue;
+                }
                 if (!solved(neighbour) && coefficient==0.0) continue;
                 if (!std::isfinite(coefficient) || coefficient<=0.0)
                     throw std::runtime_error("Pressure face response is invalid.");
                 diagonal+=coefficient;
-                if (solved(neighbour)) {
+                // The reference correction is zero. Keep the face diagonal and
+                // eliminate its column on both local and remote neighbour rows.
+                if (solved(neighbour) && (hasDirichlet_ || entityOfCell_[neighbour]!=referenceEntity_)) {
                     row.add(dof(neighbour),-coefficient);
                 }
             }
@@ -358,7 +429,7 @@ void PressureOperators::traceAssembly() const {
     if (!output) throw std::runtime_error("Pressure assembly trace write failed.");
 }
 
-void PressureOperators::traceState(const char* phase,int step,double time) const {
+void PressureOperators::traceState(const char* phase,int step,double time,int stageIndex) const {
     const char* directory=std::getenv("SF_PRESSURE_TRACE_DIR");
     const char* selected=std::getenv("SF_PRESSURE_TRACE_STEP");
     if(!directory || !*directory || !selected || !*selected)return;
@@ -369,14 +440,18 @@ void PressureOperators::traceState(const char* phase,int step,double time) const
     std::filesystem::create_directories(directory);
     const auto prefix=std::filesystem::path(directory)/("state-"+std::to_string(step)+"-"+std::to_string(traceStateIndex_++)+"-"+phase);
     std::ofstream cells(prefix.string()+".csv");
-    cells<<std::setprecision(17)<<"cell,i,j,k,x,y,z,solved,inverseVolume,dt,U0,U1,U2,p,H0,H1,H2,rAU,deltaP\n";
+    cells<<std::setprecision(17)<<"cell,i,j,k,x,y,z,solved,inverseVolume,dt,U0,U1,U2,p,H0,H1,H2,rAU,deltaP";
+    if(stageIndex>=0) cells<<",stage,outputTime,responseInterval";
+    cells<<'\n';
     for(int cell=0;cell<geometry_->TotalSize();++cell) {
         int i,j,k;geometry_->getIJK(cell,i,j,k);
         cells<<cell<<','<<i<<','<<j<<','<<k<<','<<geometry_->X(i,j,k)<<','<<geometry_->Y(i,j,k)<<','<<geometry_->Z(i,j,k)<<','<<solved(cell)<<','<<geometry_->Jac(i,j,k)<<','<<dt_;
         for(int c=0;c<3;++c)cells<<','<<velocity_->read(cell,c);
         cells<<','<<pressure_->read(cell,0);
         for(int c=0;c<3;++c)cells<<','<<hByA_[(size_t)c*geometry_->TotalSize()+cell];
-        cells<<','<<rAU_[cell]<<','<<correction_[cell]<<'\n';
+        cells<<','<<rAU_[cell]<<','<<correction_[cell];
+        if(stageIndex>=0) cells<<','<<stageIndex+1<<','<<time<<','<<predictor_.responseInterval();
+        cells<<'\n';
     }
     std::ofstream faces(prefix.string()+"-faces.csv");
     faces<<std::setprecision(17)<<"axis,lower,upper,Ax,Ay,Az,response,flux,predicted,deltaL,deltaR\n";
@@ -399,6 +474,7 @@ void PressureOperators::traceState(const char* phase,int step,double time) const
 }
 
 void PressureOperators::solvePressure() {
+    velocityUpdated_=pressureUpdated_=false;
     pressureResult_=pressureSolver_->solve(pressureMatrix_);
     if (!pressureResult_.converged
         || pressureResult_.solution.size()!=cells_.size())
@@ -428,10 +504,10 @@ void PressureOperators::preparePressureUpdate() {
     }
     restoreGauge();
     applyPressureBoundary();
+    pressureUpdated_=true;
 }
 
 void PressureOperators::correctVelocity() {
-    predictor_.invalidateWorking();
     for (int cell:cells_) {
         const auto grad=gradient(correction_,cell);
         for (int c=0;c<3;++c) {
@@ -444,6 +520,10 @@ void PressureOperators::correctVelocity() {
     }
     applyVelocityBoundary();
     publishVelocity();
+    predictor_.prepareResponseBoundary(*velocity_,SolverAlgorithm::CellEquationExecution::BoundaryUpdate::VelocityChanged);
+    predictor_.invalidateWorking();
+    correctedPredictor_=predictor_.generation();
+    velocityUpdated_=true;
 }
 
 void PressureOperators::correctFlux() {
@@ -499,8 +579,7 @@ void PressureOperators::applyRelaxation() {
         }
     }
     restoreGauge();
-    applyPressureBoundary();
-    applyVelocityBoundary();
+    predictor_.prepareResponseBoundary(*velocity_,SolverAlgorithm::CellEquationExecution::BoundaryUpdate::PairChanged);
 }
 
 void PressureOperators::restoreFluxConsistency() {
@@ -561,6 +640,7 @@ void PressureOperators::evaluateConvergence() {
         || !std::isfinite(fluxDelta_)
         || !std::isfinite(summary_.maxDivergenceAfter))
         throw std::runtime_error("Pressure fixed-point residual is non-finite.");
+    convergenceReady_=true;
 }
 
 void PressureOperators::endIteration() {

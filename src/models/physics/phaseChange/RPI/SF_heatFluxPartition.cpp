@@ -1,5 +1,5 @@
 /// @file SF_heatFluxPartition.cpp
-/// @brief RPI 壁面沸腾闭式模型与热流分配实现。
+/// @brief 将壁面热通量按 RPI 闭合分配到各热传递机制。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

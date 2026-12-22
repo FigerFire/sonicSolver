@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将单元方程的 AST、空间算子和动量响应降低为一次调用的编译产物。
+
 #include "SF_cell.h"
 #include "SF_formulaCompiler.h"
 #include "SF_stateRealization.h"
@@ -25,11 +28,15 @@ CompiledEquationCall compileCellEquation(const ExecutableEquationSystem& system,
         throw std::runtime_error("CellExplicit does not consume extra WHICH inputs, parameters or response references");
     const auto& equation=system.registry.at(call.equation);
     explicitFormulaRhs(equation,target.id); // The existing strict ddt(target) contract remains authoritative.
-    CompiledEquationCall result;result.source=call;result.target.symbol=target.id;result.target.kind=call.target.kind;
+    CompiledEquationCall result;
+    result.bindRuntime=SolverAlgorithm::bindCell;
+    result.source=call;result.target.symbol=target.id;result.target.kind=call.target.kind;
     const auto work="cell."+call.occurrence+".working";
     if(call.target.kind==TargetKind::Working){result.target.workspace=work;result.target.viewOwner=StateViewOwner::NumericalProvider;}
     result.equationMethod="CellExplicit";result.backendProvider="equation.cell-explicit";result.spatialTerms=true;
-    result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::PartitionedFixedEuler};result.calls={{equation.id,target.id}};result.writes={target.id};
+    result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler,FDM::TimeRecipeId::PartitionedFixedEuler,
+        FDM::TimeRecipeId::SSPRK3,FDM::TimeRecipeId::ClassicalRK4};
+    result.calls={{equation.id,target.id}};result.writes={target.id};
     CompiledStateView view;view.symbol=target.id;view.kind=StateViewKind::Working;view.storage=work;
     view.components=3;view.owner=StateViewOwner::NumericalProvider;view.haloRequired=true;result.viewOutputs={view};
     result.workspaceProvides={"cell.response:"+call.occurrence};result.stepWorkspaces=result.workspaceProvides;
@@ -53,7 +60,7 @@ CompiledEquationCall compileCellEquation(const ExecutableEquationSystem& system,
         const bool working=use.kind==TargetKind::Working && use.version==StateVersion::Current && id!=target.id;
         if((use.version!=StateVersion::Current && !frozen && !(call.stageScoped && (use.version==StateVersion::Stage || use.version==StateVersion::OldTime))) || (use.kind!=TargetKind::Physical && !working) || use.halo || !use.snapshot.empty() || (use.perIteration && !frozen))
             throw std::runtime_error("CellExplicit input="+id+" requires implemented Current (Step) or Stage/OldTime (recipe) backing and unqualified access");
-        result.stateUses.push_back(use);result.reads.push_back(id);
+        result.stateUses.push_back(use);
     }
     if(std::none_of(result.stateUses.begin(),result.stateUses.end(),[&](const auto& r){return r.symbol==target.id;}))result.stateUses.push_back({target.id,call.stageScoped?StateVersion::Stage:StateVersion::Current});
     for(const auto& use:call.inputs)if(std::count_if(call.inputs.begin(),call.inputs.end(),[&](const auto& other){return other.symbol==use.symbol;})!=1
@@ -88,13 +95,19 @@ CompiledEquationCall compileCellEquation(const ExecutableEquationSystem& system,
         if(expression.operation()==Math::Op::Grad && expression.arguments().size()==1 && expression.arguments()[0].kind()==FormulaExpr::Kind::Symbol) {
             const auto& id=expression.arguments()[0].name();
             const auto use=std::find_if(result.stateUses.begin(),result.stateUses.end(),[&](const auto& value){return value.symbol==id;});
-            if(call.stageScoped && (use==result.stateUses.end() || use->version!=StateVersion::Stage))throw std::runtime_error("Cell Stage gradient requires a real Stage boundary port: "+call.occurrence+" / "+id);
-            auto input=equationFieldResource("cell.input."+call.occurrence+"."+id,id,{});
-            input.fields->boundaryRequired=true;input.fields->cellVolumeBoundary=true;input.fields->boundaries.push_back(id);
-            if(std::none_of(result.physicalResources.begin(),result.physicalResources.end(),[&](const auto& port){return port.id==input.id;}))result.physicalResources.push_back(std::move(input));
+            if(use==result.stateUses.end() || use->version!=(call.stageScoped?StateVersion::Stage:StateVersion::Current))
+                throw std::runtime_error("Cell gradient requires a real "+std::string(call.stageScoped?"Stage":"Current")+
+                    " boundary input: "+call.occurrence+" / "+id);
+            if(use->kind==TargetKind::Physical) {
+                auto input=equationFieldResource("cell.input."+call.occurrence+"."+id,id,{});
+                input.fields->boundaryRequired=true;input.fields->cellVolumeBoundary=true;input.fields->boundaries.push_back(id);
+                if(std::none_of(result.physicalResources.begin(),result.physicalResources.end(),[&](const auto& port){return port.id==input.id;}))result.physicalResources.push_back(std::move(input));
+            }
         }
         for(const auto& arg:expression.arguments())self(self,arg);
     };inputs(inputs,equation.rhs);
+    result.fragment.kind=PlanNodeKind::Sequence;
+    result.fragment.id=result.fragment.name=instanceOperation("cell.interval",call.occurrence);
     for(const auto* op:{OpIds::CellAssemble,OpIds::CellAdvance}) {
         SolvePlanNode leaf;leaf.kind=std::string_view(op)==OpIds::CellAssemble?PlanNodeKind::Assemble:PlanNodeKind::Update;
         leaf.id=leaf.name=leaf.operation=instanceOperation(op,call.occurrence);leaf.provider=result.backendProvider;leaf.equationCalls=result.calls;result.fragment.children.push_back(leaf);
@@ -119,7 +132,7 @@ CompiledEquationCall compileCellEquation(const ExecutableEquationSystem& system,
         for(const auto& use:result.stateUses)if(use.symbol==target.id && use.version!=StateVersion::Stage)
             throw std::runtime_error("Cell integrated stencil requires its real Stage input: "+call.occurrence);
     }
-    result.requirements={"vector additive spatial and point contributions, strict ddt(target)","per-occurrence workspace and explicit Euler response; common physical interval, optional explicitly bound fixed base","no physical model/equation identity or automatic algorithm selection"};
+    result.requirements={"vector additive spatial and point contributions, strict ddt(target)","per-occurrence workspace and explicit response; common physical interval, optional fixed base or projected stage","no physical model/equation identity or automatic algorithm selection"};
     return result;
 }
 
@@ -127,7 +140,6 @@ void lowerCellEquation(const ExecutableEquationSystem& system,CompiledEquationCa
         const FDM::NumericalRecipeSet& recipes,const TermProviderCatalog& catalog,
         const std::vector<FormulaOperatorBinding>& bindings,CompiledNumericalSystem& result) {
     const auto& equation=system.registry.at(call.source.equation);
-    const auto firstTerm=result.operators.size();
     const auto fail=[&](const std::string& occurrence,const std::string& why) {
         throw std::runtime_error("Cell equation="+equation.id+" step="+call.source.occurrence+" target="+call.target.symbol+" occurrence="+occurrence+": "+why);
     };
@@ -174,11 +186,12 @@ void lowerCellEquation(const ExecutableEquationSystem& system,CompiledEquationCa
             result.operators.emplace_back(equation.id,equation.id,call.target.symbol,call.equationMethod,address,Math::Op::Div,call.target.symbol,
                 coefficient.kind()==K::Symbol?coefficient.name():"constant",CompiledSpatialBinding::Side::Right,std::nullopt,selected.id,selected.owner,true,PrimitiveMomentumSource{},ConservativeSourceKernel{},selected.primitiveSpatial);
             auto& bound=result.operators.back();bound.coefficient=sign/divisor;
+            bound.viscousForm=FDM::ViscousForm::DeviatoricStress;
             if(coefficient.kind()==K::Symbol && !system.state.at(coefficient.name()).constantValue) {
                 bound.coefficientState=coefficient.name();
             }
             else {bound.constantCoefficient=constant(coefficient);if(bound.constantCoefficient<0)fail(address,"negative stress coefficient");contract.diffusivity+=4./3.*std::abs(bound.coefficient)*bound.constantCoefficient;}
-            result.requiredHaloWidth=std::max(result.requiredHaloWidth,1);return;
+            call.requiredHaloWidth=std::max(call.requiredHaloWidth,1);return;
         }
         const bool divided=e.kind()==K::Divide && e.arguments()[0].operation()==Math::Op::Grad;
         if(divided || e.operation()==Math::Op::Grad) {
@@ -197,7 +210,7 @@ void lowerCellEquation(const ExecutableEquationSystem& system,CompiledEquationCa
             } else {contract.potential.clear();contract.capacity.clear();}
             result.operators.emplace_back(equation.id,equation.id,call.target.symbol,call.equationMethod,address,Math::Op::Grad,grad.arguments()[0].name(),divided?"constant divisor":"",CompiledSpatialBinding::Side::Right,std::nullopt,selected.id,selected.owner,true);
             result.operators.back().gradient=selected.gradient;result.operators.back().coefficient=sign/divisor;
-            result.requiredHaloWidth=std::max(result.requiredHaloWidth,1);return;
+            call.requiredHaloWidth=std::max(call.requiredHaloWidth,1);return;
         }
         if(e.kind()!=K::Operator)fail(occurrence,"term has no implemented spatial/source contribution");
         const FDM::TermRecipe* recipe=nullptr;std::string primary=call.target.symbol,secondary;
@@ -215,7 +228,10 @@ void lowerCellEquation(const ExecutableEquationSystem& system,CompiledEquationCa
             if(!std::isfinite(sign))fail(occurrence,"nonfinite diffusion coefficient");
             if(!recipes.diffusion || recipes.diffusion->id()!=FDM::TermRecipeId::Central2Explicit)fail(occurrence,"Central2Explicit stencil required");
             recipe=&*recipes.diffusion;secondary=e.arguments()[0].kind()==K::Symbol?e.arguments()[0].name():"constant";
-        } else if(e.operation()!=Math::Op::Source)fail(occurrence,"unimplemented operator "+std::string(Math::name(e.operation())));
+        } else if(e.operation()==Math::Op::Source) {
+            if(e.arguments().size()==1 && e.arguments().front().kind()==K::Symbol)
+                primary=e.arguments().front().name();
+        } else fail(occurrence,"unimplemented operator "+std::string(Math::name(e.operation())));
         const auto selected=catalog.resolve({equation,e,occurrence,call.target.symbol,call.equationMethod,recipe,&system.state,&call.stateUses},bindings);
         if(selected.status!=BindingStatus::Resolved)fail(occurrence,selected.reason);
         if(recipe && !selected.primitiveSpatial)fail(occurrence,"selected stencil has no vector kernel");
@@ -223,15 +239,11 @@ void lowerCellEquation(const ExecutableEquationSystem& system,CompiledEquationCa
         contract.terms.push_back(result.operators.size());
         result.operators.emplace_back(equation.id,equation.id,call.target.symbol,call.equationMethod,occurrence,e.operation(),primary,secondary,CompiledSpatialBinding::Side::Right,selected.recipe,selected.id,selected.owner,selected.compiledDataAvailable,selected.primitiveSource,ConservativeSourceKernel{},selected.primitiveSpatial);
         auto& bound=result.operators.back();bound.coefficient=sign;bound.fieldSource=selected.fieldSource;
+        if(e.operation()==Math::Op::Diffusion) bound.viscousForm=FDM::ViscousForm::VectorLaplacian;
         if(selected.recipe)result.recipeBindings.push_back({*selected.recipe,RecipeConsumerKind::EquationTerm,equation.id+"@"+occurrence});
-        if(recipe)result.requiredHaloWidth=std::max(result.requiredHaloWidth,recipe->haloWidth());
+        if(recipe)call.requiredHaloWidth=std::max(call.requiredHaloWidth,recipe->haloWidth());
     };
     visit(visit,equation.rhs,1,"rhs");
-    for(const auto& binding:bindings)if(binding.formula==equation.id || (binding.formula.empty() && binding.operation)) {
-        if(std::none_of(result.operators.begin()+firstTerm,result.operators.end(),[&](const auto& term){return term.formulaId==equation.id
-            && (binding.operation?*binding.operation==term.operation:binding.occurrence==term.occurrence);}))
-            fail(binding.occurrence,"unconsumed operator choice "+binding.provider);
-    }
     if(contract.gradients.size()!=1){contract.potential.clear();contract.capacity.clear();}
     call.providerContract=std::move(contract);
 }

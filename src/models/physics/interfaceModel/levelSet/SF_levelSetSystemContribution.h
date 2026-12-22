@@ -2,9 +2,14 @@
 
 /// @file SF_levelSetSystemContribution.h
 /// @brief Level-set-owned mathematical system contribution.
+///
+/// @par 接口约定
+/// 此处描述数学关系或其算子。符号和算子携带形状与量纲；得到表达式不等于已选择空间格式或求解顺序。
 
 #include "core/system/SF_systemContribution.h"
 #include "core/system/SF_formula.h"
+
+#include <array>
 
 namespace SF::Physics::InterfaceModels::LevelSetContribution {
 namespace Mathematics {
@@ -33,12 +38,15 @@ inline System::FormulaExpr op(std::string_view name,std::vector<System::FormulaE
     for(const auto& rule:rules)if(name==rule.id)return System::FormulaExpr::op(rule,std::move(args));
     throw std::runtime_error("Unknown level-set mathematical operation");
 }
-}
-}
-
-namespace SF::Physics::InterfaceModels::LevelSetContribution {
-
-
+/// @brief 内置界面方程与关系。实际模板、冻结版本与循环由各自的执行契约给出。
+System::Equation advection();
+System::Equation reference();
+System::Equation reinitialization();
+System::Equation normal();
+System::Equation curvature();
+std::array<System::Equation,2> surfaceSources(double tension,double width);
+System::Equation pressureJump(double tension);
+} // namespace Mathematics
 
 struct Spec {
     bool ghostFluid = false;

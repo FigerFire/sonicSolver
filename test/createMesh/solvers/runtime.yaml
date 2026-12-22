@@ -2,17 +2,17 @@
 SonicFile:
   object: solver
   type: runtime
-createMesh: true
 startTime: 0
-endTime: 0.001
-CFL: 0.1
+endTime: 0.2
+CFL: 0.5
 writeControl: runTime
-writeInterval: 0.001
+writeInterval: 0.05
+writeInitial: true
 output:
-  jobName: createMesh
+  jobName: Sod
   outputDir: result
 parallel:
   enabled: false
   nProcs: 1
-  split: auto
-  haloTolerance: 1e-08
+  split: [1, 1, 1]
+  haloTolerance: 1e-05

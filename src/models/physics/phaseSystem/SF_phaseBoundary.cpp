@@ -1,5 +1,5 @@
 /// @file SF_phaseBoundary.cpp
-/// @brief PhaseSystem 状态、边界、源项与双欧拉物理实现。
+/// @brief 按相的边界配置准备分相场的边界数据。
 
 #include "SF_phaseBoundary.h"
 

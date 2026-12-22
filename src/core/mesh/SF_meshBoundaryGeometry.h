@@ -6,6 +6,9 @@
 
 /// @file SF_meshBoundaryGeometry.h
 /// @brief 中立结构网格边界拓扑和几何查询。
+///
+/// @par 接口约定
+/// 方向和面编号属于结构网格索引。构造物理法向时使用实际节点坐标和活动维度；不能用分量编号代替物理面法向。
 
 #include "core/field/SF_field.h"
 #include "core/mesh/SF_dimension.h"
@@ -14,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -53,6 +57,23 @@ inline bool isPhysicalPoint(const Field& field, int i, int j, int k) {
     return i >= ng && i < ng + field.NX()
         && j >= ng && j < ng + field.NY()
         && k >= ng && k < ng + field.NZ();
+}
+
+/// @brief 仅查询存储位置与通信映射。数据是否已按当前版本 COPY 仍由外层计划保证。
+inline bool isMappedPoint(const Field& field,int i,int j,int k) {
+    if(i<0 || i>=field.MX() || j<0 || j>=field.MY() || k<0 || k>=field.MZ()) return false;
+    return isPhysicalPoint(field,i,j,k) || field.isCommunicationHalo(i,j,k);
+}
+
+/// @brief 仅物理流体节点可充当内部模板的读点。通信副本不产生第二个物理读点。
+inline bool isPhysicalFluidPoint(const Field& field,int i,int j,int k) {
+    return isPhysicalPoint(field,i,j,k) && field.CellFlag(i,j,k)==FLUID_CELL;
+}
+
+/// @brief 识别已分类的非流体点。沿用周期缝的映射副本语义，普通域外层不参与分类。
+inline bool isClassifiedNonFluidPoint(const Field& field,int i,int j,int k) {
+    return (isPhysicalPoint(field,i,j,k) || (field.periodic.axis>=0 && isMappedPoint(field,i,j,k)))
+        && field.CellFlag(i,j,k)!=FLUID_CELL;
 }
 
 inline std::array<double, 3> normalized(std::array<double, 3> v) {
@@ -184,14 +205,13 @@ inline int boundaryAxisForSet(const Field& field, const std::string& name) {
     return info.axis;
 }
 
+/// @brief 返回唯一的活动法向，缺少支撑或法向不唯一时由绑定方报告错误。
 inline int activeBoundaryAxisForSet(const Field& field,
                                     const std::string& name) {
     const auto& sets = field.getAllSets();
     auto it = sets.find(name);
     if (it == sets.end() || it->second.empty()) {
-        std::cerr << "[SF FATAL] Boundary set '" << name
-                  << "' is not a mesh set." << std::endl;
-        std::exit(1);
+        throw std::invalid_argument("Empty or missing boundary set: "+name);
     }
 
     std::vector<int> candidates;
@@ -213,10 +233,7 @@ inline int activeBoundaryAxisForSet(const Field& field,
     }
 
     if (candidates.size() != 1) {
-        std::cerr << "[SF FATAL] Boundary set '" << name
-                  << "' is not located on one active structured boundary "
-                  << "direction." << std::endl;
-        std::exit(1);
+        throw std::invalid_argument("Boundary set must have one active structured normal: "+name);
     }
     return candidates.front();
 }

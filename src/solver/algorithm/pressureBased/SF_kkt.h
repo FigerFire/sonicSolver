@@ -2,6 +2,9 @@
 
 /// @file SF_kkt.h
 /// @brief 表面 IBM 的压力—速度—乘子—刚体单体 KKT 校正器。
+///
+/// @par 接口约定
+/// 压力、速度、约束乘子及刚体自由度有各自编号。映射到线性解向量的局部槽位后才能把校正量写回相应状态。
 
 #include "SF_config.h"
 #include "SF_immersedConstraint.h"

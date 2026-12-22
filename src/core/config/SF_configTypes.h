@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <map>
 /// @file SF_configTypes.h
 /// @brief 求解器配置的强类型值对象入口。
 ///
@@ -11,6 +13,9 @@
 ///   压力基算法 -> core/config/types/SF_pressureConfigTypes.h
 ///   时间配方   -> core/config/types/SF_timeRecipe.h
 ///   term 配方  -> core/config/types/SF_termRecipe.h
+///
+/// @par 接口约定
+/// 配置查询返回已选的边界或算法类型。名称转换供配置和显示使用；实际是否可执行还依赖编译结果及运行资源。
 
 #include "core/state/SF_valueTypes.h"
 #include "core/config/SF_equationComposition.h"
@@ -41,8 +46,6 @@ struct NumericsConfig {
     FluxSplitter flux = FluxSplitter::StegerWarming;
     InterfaceFluxPolicy interfaceFlux =
         InterfaceFluxPolicy::SharedInterfaceFlux;
-    IBMBoundaryScheme ibmBoundary = IBMBoundaryScheme::LowOrder;
-    int ilwOrder = 0;
     TimeRecipe timeRecipe = builtInTimeRecipe(TimeRecipeId::ClassicalRK4);
     bool timeRecipeDeclared = false;
     NumericalRecipeSet recipes{
@@ -60,10 +63,45 @@ struct NumericsConfig {
     double idealGasConstant = 287.05;
 };
 
-/// @brief 求解器边界值配置。
+/// @brief Solver-owned wall distance selection. Tolerance has mesh length units.
+struct WallDistanceConfig {
+    bool requested=false,physical=false,immersed=false,sweep=false;
+    std::vector<std::string> patches;
+    double tolerance=1.e-10;
+    int band=3,iterations=64;
+};
+struct TranslationPair {
+    std::string lower,upper;
+    int axis=-1;
+    double length=0.; // 沿轴正向的物理长度，m
+};
+/// @brief 一个亚音速端面只接收一组耦合物理约束。速度正方向指向域外。
+struct CharacteristicPatch {
+    enum class Kind { TotalInlet, StaticOutlet, NonReflectingOutlet };
+    Kind kind;
+    std::string name;
+    double pressure=0., temperature=0., normalVelocity=0.; // Pa, K, m/s
+    std::array<double,3> direction{}; // 全局单位向量
+    /// @brief 非反射出口的平均静压目标 [Pa] 与松弛时间 [s]。缺省时入射不变量恒定。
+    struct MeanPressure { double target, relaxationTime; };
+    std::optional<MeanPressure> meanPressure;
+};
 struct BoundaryConfig {
-    bool ilwEnabled = false;
-    int ilwOrder = 0;
+    std::vector<CharacteristicPatch> characteristics;
+    std::optional<TranslationPair> periodic;
+    WallDistanceConfig wallDistance;
+    ExteriorReconstruction reconstruction;
+    std::map<std::string,ExteriorReconstruction> patchReconstruction;
+    ExteriorReconstruction reconstructionFor(const std::string& patch) const {
+        const auto method=patchReconstruction.find(patch);
+        return method==patchReconstruction.end()?reconstruction:method->second;
+    }
+    int exteriorAccuracy() const {
+        int order=reconstruction.accuracy();
+        for(const auto& entry:patchReconstruction) order=std::max(order,entry.second.accuracy());
+        return order;
+    }
+    std::string reconstructionOrigin = "default exterior boundary: Linear";
     std::vector<BCSetting<Vector3>> velocity;
     std::vector<BCSetting<double>> pressure;
     std::vector<BCSetting<double>> density;

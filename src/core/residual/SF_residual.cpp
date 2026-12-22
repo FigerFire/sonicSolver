@@ -23,13 +23,20 @@ void Residual::setup(int mx, int my, int mz, int nVar) {
     resY_.assign(total, 0.0);
     resZ_.assign(total, 0.0);
     source_.assign(total, 0.0);
+    boundaryFlux_.clear();
     local_.assign(total, 0.0);
     global_.assign(total, 0.0);
     globalMask_.assign(
         (std::size_t)mx_ * (std::size_t)my_ * (std::size_t)mz_, 0);
 }
 
+void Residual::addBoundaryFlux(int i,int j,int k,int v,double flux) {
+    if (boundaryFlux_.empty()) boundaryFlux_.assign(resX_.size(),0.);
+    boundaryFlux_[index(i,j,k,v)]+=flux;
+}
+
 void Residual::clear() {
+    std::fill(boundaryFlux_.begin(),boundaryFlux_.end(),0.);
     std::fill(resX_.begin(), resX_.end(), 0.0);
     std::fill(resY_.begin(), resY_.end(), 0.0);
     std::fill(resZ_.begin(), resZ_.end(), 0.0);

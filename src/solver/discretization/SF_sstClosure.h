@@ -1,4 +1,5 @@
 #pragma once
+/// @file
 /// @brief SST 窄数学核；不拥有模型、物理数组或时间循环。
 #include "methods/numerics/structured/SF_vectorCalculus.h"
 #include "methods/numerics/viscous/SF_viscous.h"

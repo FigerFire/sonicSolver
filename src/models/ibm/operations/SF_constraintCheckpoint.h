@@ -2,6 +2,9 @@
 
 /// @file SF_constraintCheckpoint.h
 /// @brief 可选的只读 IBM 首差异取证；不持有 state，不改变求解顺序。
+///
+/// @par 接口约定
+/// 约束计算与诊断记录有不同的生命周期。结果只描述该次调用，诊断输出不能替代真实状态更新。
 #include "operations/SF_fieldOps.h"
 #include "core/interfaces/SF_executionRuntime.h"
 #include <cstdlib>

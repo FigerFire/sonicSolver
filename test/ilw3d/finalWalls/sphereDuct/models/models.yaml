@@ -1,0 +1,19 @@
+# Explicit document registry.
+SonicFile:
+  object: models
+  type: registry
+turbulence:
+  type: turbulence
+  file: models/turbulence.yaml
+sphereDuct:
+  type: geometry
+  file: models/sphereDuct.yaml
+thermoDynamics:
+  type: thermoDynamics
+  file: models/thermoDynamics.yaml
+IBM:
+  type: IBM
+  file: models/IBM.yaml
+ILW:
+  type: ILW
+  file: models/ILW.yaml

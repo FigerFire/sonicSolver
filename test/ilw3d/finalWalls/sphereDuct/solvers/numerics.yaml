@@ -1,0 +1,20 @@
+# Numerical methods.
+SonicFile:
+  object: solver
+  type: numerics
+time:
+  default: classicalRK4
+convection:
+  method: StateWENO
+  default: WENO5
+  formulation: conservativeFluxDifference
+  reconstruction: characteristic
+  flux: LaxFriedrichs
+  interfaceFlux: shared
+diffusion:
+  default: CENTRAL6
+boundaryReconstruction:
+  method: Linear
+  patches:
+    Left: {method: ILW, order: 5}
+    Right: {method: ILW, order: 5}

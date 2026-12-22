@@ -1,3 +1,6 @@
+/// @file
+/// @brief 由标量块的 WHAT 和目标绑定产生稳态线性装配所需的数值契约。
+
 #include "SF_block.h"
 #include "SF_formulaCompiler.h"
 #include "SF_stateRealization.h"
@@ -6,16 +9,10 @@
 #include <cmath>
 
 namespace SF::System {
-namespace {
-/// Block selection is a concrete steady numerical capability, independent of time recipes.
-class LinearBlockMethod final : public IProvider {
-public:
-    std::string_view id() const override {return "LinearBlockCentral2Hypre";}
-    std::string_view runtimeProvider() const override {return ScalarOps::Provider;}
-    CompiledEquationCall compile(const ExecutableEquationSystem&,const EquationCall&,const NumericalBinding&) const override {
-        throw std::runtime_error("LinearBlockCentral2Hypre requires a whole => equation/unknown set");
-    }
-    CompiledEquationCall compileBlock(const ExecutableEquationSystem& system,const ExecutionScope& scope,const NumericalBinding& binding) const override {
+CompiledEquationCall compileLinearBlock(const ExecutableEquationSystem& system,
+        const ExecutionScope& scope,const NumericalBinding& binding) {
+        if(binding.method!="LinearBlockCentral2Hypre")
+            throw std::runtime_error("No steady block implementation for "+binding.method);
         if(scope.step.stageScoped)throw std::runtime_error("Time strategy conflict: implicit block inside explicit StageLoop is unsupported");
         if(scope.equations.size()!=scope.unknowns.size())throw std::runtime_error("Unsupported block layout: square scalar system required");
         if(!binding.inputs.empty() || !binding.operators.empty())throw std::runtime_error("Block layout comes from HOW; extra WHICH inputs/operators are unsupported by this fixed Central2 implementation");
@@ -55,20 +52,13 @@ public:
             try{auto residual=FormulaExpr::subtract(eq.lhs,eq.rhs);block.rows.push_back(lower(lower,residual));}catch(const std::exception& e){throw std::runtime_error("equation="+eqid+": "+e.what());}
             if(diffusionCount!=1 || std::find(block.rowTargets.begin(),block.rowTargets.end(),rowTarget)!=block.rowTargets.end())throw std::runtime_error("Block layout lacks unique principal row for every unknown");block.rowTargets.push_back(rowTarget);
         }
-        CompiledEquationCall result;result.source=scope.step;result.target.symbol=scope.step.target.symbol;result.equationMethod=id();result.writes=block.targets;result.stateUses=block.valueReads;
-        for(const auto& read:block.valueReads)result.reads.push_back(read.symbol);
+        CompiledEquationCall result;
+        result.bindRuntime=SolverAlgorithm::bindBlock;
+        result.source=scope.step;result.target.symbol=scope.step.target.symbol;result.equationMethod=binding.method;result.backendProvider=ScalarOps::Provider;result.writes=block.targets;result.stateUses=block.valueReads;
         for(std::size_t i=0;i<block.equations.size();++i)result.calls.push_back({block.equations[i],block.rowTargets[i]});
         for(const auto& name:block.targets){result.stateEffects.push_back({name,true,false,true});result.physicalResources.push_back(equationFieldResource(instanceOperation(instanceOperation("block.data",scope.id),name),name,block.valueReads,block.targets));}
         result.fragment.kind=PlanNodeKind::Sequence;result.fragment.id=scope.id;result.fragment.name="steady scalar whole-system solve";result.fragment.equations=scope.equations;
-        for(const auto& op:{"block.assemble","block.solve","block.publish"}){auto id=instanceOperation(op,scope.id);SolvePlanNode n;n.kind=std::string(op)=="block.assemble"?PlanNodeKind::Assemble:std::string(op)=="block.solve"?PlanNodeKind::BlockSolve:PlanNodeKind::Commit;n.id=n.name=n.operation=id;n.equationCalls=result.calls;result.fragment.children.push_back(n);result.operations.push_back({id,op,std::string(op)=="block.publish"?OperationStage::StepCommit:OperationStage::Prepare,{std::string(op)=="block.solve"?OperationCapability::SparseLinearSolve:OperationCapability::ScalarExplicit},{OriginKind::Generated,std::string(this->id())}});}
+        for(const auto& op:{"block.assemble","block.solve","block.publish"}){auto id=instanceOperation(op,scope.id);SolvePlanNode n;n.kind=std::string(op)=="block.assemble"?PlanNodeKind::Assemble:std::string(op)=="block.solve"?PlanNodeKind::BlockSolve:PlanNodeKind::Commit;n.provider=result.backendProvider;n.id=n.name=n.operation=id;n.equationCalls=result.calls;result.fragment.children.push_back(n);result.operations.push_back({id,op,std::string(op)=="block.publish"?OperationStage::StepCommit:OperationStage::Prepare,{std::string(op)=="block.solve"?OperationCapability::SparseLinearSolve:OperationCapability::ScalarExplicit},{OriginKind::Generated,binding.method}});}
         result.requirements={"serial single patch; square scalar steady system","one principal constant Central2 diffusion per row; explicit HYPRE FlexGMRES/BoomerAMG","all residuals accepted before atomic multi-target publication; no physical TimeCommit"};result.providerContract=std::move(block);return result;
-    }
-};
-
-} // namespace
-
-const IProvider& linearBlockMethod() {
-    static const LinearBlockMethod method;
-    return method;
 }
 } // namespace SF::System

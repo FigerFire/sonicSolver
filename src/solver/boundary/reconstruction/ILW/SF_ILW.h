@@ -9,7 +9,6 @@
 
 #include "SF_field.h"
 #include "core/mesh/SF_dimension.h"
-#include "SF_cellType.h"
 
 #include <algorithm>
 
@@ -137,28 +136,28 @@ void forBoundaryGhostsAlongAxis(const Field& field,
 
 /// @brief 固定值标量边界调度。
 void setFixedValueScalar(Field& field, int i, int j, int k,
-                         double bcValue, int vIdx, int accuracyOrder, int axis);
+                         double bcValue, int vIdx, int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 固定值Vector3边界调度。
 void setFixedValueVector3(Field& field, int i, int j, int k,
                           const SF::Vector3& bcValue, int vIdx,
-                          int accuracyOrder, int axis);
+                          int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 零梯度标量边界调度。
 void setZeroGradientScalar(Field& field, int i, int j, int k, int vIdx,
-                           int accuracyOrder, int axis);
+                           int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 零梯度Vector3边界调度。
 void setZeroGradientVector3(Field& field, int i, int j, int k, int vIdx,
-                            int accuracyOrder, int axis);
+                            int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 对称标量边界调度。
 void setSymmetryScalar(Field& field, int i, int j, int k, int vIdx,
-                       int accuracyOrder, int axis);
+                       int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 对称Vector3边界调度。
 void setSymmetryVector3(Field& field, int i, int j, int k, int vIdx,
-                        int accuracyOrder, int axis);
+                        int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief empty标量边界调度。
 void setEmptyScalar(Field& field, int i, int j, int k, int vIdx, int axis);
@@ -167,16 +166,6 @@ void setEmptyScalar(Field& field, int i, int j, int k, int vIdx, int axis);
 void setEmptyVector3(Field& field, int i, int j, int k, int vIdx, int axis);
 
 } // namespace ILW
-
-/// @brief 判断索引是否位于物理网格区域内（不含ghost层）。
-inline bool isPhysicalCell(const Field& field, int i, int j, int k) {
-    return IBM::isPhysicalCell(field, i, j, k);
-}
-
-/// @brief 判断单元是否是IBM内部的非流体单元。
-inline bool isIbmNonFluidCell(const Field& field, int i, int j, int k) {
-    return IBM::isIbmNonFluidCell(field, i, j, k);
-}
 
 /// @brief 从Field拷贝一个守恒状态。
 inline void loadConservative(const Field& field, int i, int j, int k, double q[5]) {

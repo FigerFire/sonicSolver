@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_viscousWall.h
 /// @brief 静止无滑移、绝热壁面的约束二次拟合；计划只保存几何权重。
+///
+/// @par 接口约定
+/// Dirichlet 权重用于速度，Neumann 权重用于密度和压力。normalDerivative 是锚点导数权重，当前 Central2 黏性路径读取写回后的 Ghost 守恒态。
 #include "core/field/SF_field.h"
 #include "SF_ibmConfig.h"
 #include "SF_ilwStorage.h"
@@ -20,6 +23,7 @@ struct ViscousWallPlan {
     int firstFluid=0;
     double firstDistance=0;
 };
+/// @brief 以从 STL 指向流体的局部法向坐标 s 构造基向量。速度基在整个锚点切平面为零；邻近曲壁通常偏离该平面。
 inline std::vector<double> wallBasis(double s,double t,double b,bool threeD,bool dirichlet) {
     if (dirichlet) return threeD?std::vector<double>{s,s*s,s*t,s*b}:std::vector<double>{s,s*s,s*t};
     return threeD?std::vector<double>{1,t,b,s*s,t*t,b*b,t*b}:std::vector<double>{1,t,s*s,t*t};
@@ -44,23 +48,24 @@ inline std::vector<double> wallProjection(const std::vector<std::vector<double>>
     }
     return weights;
 }
+/// @brief 为一个 Ghost 预计算可重复使用的几何投影，不读取该时刻的速度或压力。
+/// @return 供体索引、速度和热力学外推权重、锚点导数权重以及最近正壁距。最多检查列表前 48 个供体，实际入选数还受流体分类和正法向条件限制。
 inline ViscousWallPlan buildViscousWallPlan(const Field& field,const GhostILW::Storage& storage,
-                                          const IBMGeometry& geometry,int i,int j,int k) {
+                                          const IBMGeometry& geometry,int i,int j,int k,bool fresh=false) {
     ViscousWallPlan result;result.ghost=field.getIdx(i,j,k);
     const auto wall=geometry.wallPoint(i,j,k),normal=geometry.wallNormal(i,j,k);
     const double normalArray[3]={normal.x,normal.y,normal.z},wallArray[3]={wall.x,wall.y,wall.z};
     const bool threeD=Math::activeDimensionCount()==3;
     const auto inactive=Math::inactiveDirectionNormalVector();
     const auto frame=threeD?Math::makeLocalFrame(normalArray):Math::makeLocalFrame2D(normalArray,inactive);
-    const double targetDistance=std::abs(geometry.signedDistance(i,j,k));
-    if (!std::isfinite(targetDistance)) throw std::runtime_error("Viscous wall requires finite geometric distance.");
+    if (!std::isfinite(geometry.signedDistance(i,j,k))) throw std::runtime_error("Viscous wall requires finite geometric distance.");
     const double position[3]={field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)};
     double ghostS,ghostT,ghostB;
     Math::localCoordinates(position,wallArray,frame,ghostS,ghostT,ghostB);
     const double surfaceTolerance=32*std::numeric_limits<double>::epsilon()
         *std::max({1.0,std::abs(position[0]),std::abs(position[1]),std::abs(position[2])});
     if (!std::isfinite(ghostS) || !std::isfinite(ghostT) || !std::isfinite(ghostB)
-        || ghostS>surfaceTolerance)
+        || (fresh ? ghostS<=0. : ghostS>surfaceTolerance))
         throw std::runtime_error("Viscous ghost is not on the solid side of its wall frame; inconsistent geometry, no reflection fallback.");
     double scale=0;
     std::vector<std::array<double,3>> points;
@@ -91,29 +96,39 @@ inline ViscousWallPlan buildViscousWallPlan(const Field& field,const GhostILW::S
     result.normalDerivative=wallProjection(velocityRows,derivative);
     return result;
 }
-/// @brief rho/p 零法向梯度与 U=0；PerfectGas 下等价于绝热 T 条件。
-inline void applyViscousWall(Field& field,const std::vector<ViscousWallPlan>& plans,double gamma) {
-    if (!std::isfinite(gamma) || gamma<=1 || field.NVar()!=5)
-        throw std::runtime_error("Viscous immersed closure requires five-component PerfectGas state and gamma > 1.");
+/// @brief 切平面 U=0。对 rho、p 分别作零法向导数外推；
+/// PerfectGas 下由此推出 dT/dn=0。绝热本身不规定 rho、p 各自的梯度。
+/// @param[in,out] field 从当前阶段流体供体读取 Q，在每个计划的 Ghost 节点覆写五个守恒分量。
+/// @param[in] plans 与当前几何及节点编号匹配的投影计划。
+/// @throws std::runtime_error 不支持的状态模型，或外推得到非正、非有限的密度或压力。
+inline void applyViscousWall(Field& field,const std::vector<ViscousWallPlan>& plans,const Math::RigidPose& pose={}) {
+    const auto& model=field.stateModel();
+    if (!model || !model->perfectGasGamma() || model->variableCount()!=5 || field.NVar()!=5)
+        throw std::runtime_error("Viscous immersed closure requires a five-component PerfectGas state.");
     for (const auto& plan:plans) {
         double rho=0,p=0,u[3]={0,0,0};
         for (std::size_t q=0;q<plan.cells.size();++q) {
             int i,j,k;field.getIJK(plan.cells[q],i,j,k);
-            const double density=field(i,j,k,RHO);
-            if (!std::isfinite(density) || density<=0)
-                throw std::runtime_error("Viscous wall requires positive donor density.");
-            const double velocity[3]={field(i,j,k,RU)/density,field(i,j,k,RV)/density,field(i,j,k,RW)/density};
-            const double pressure=(gamma-1)*(field(i,j,k,E)-0.5*density*(velocity[0]*velocity[0]+velocity[1]*velocity[1]+velocity[2]*velocity[2]));
-            if (!std::isfinite(density) || density<=0 || !std::isfinite(pressure) || pressure<=0)
-                throw std::runtime_error("Viscous wall requires physical PerfectGas donors.");
-            rho+=plan.neumann[q]*density;p+=plan.neumann[q]*pressure;
-            for (int d=0;d<3;++d) u[d]+=plan.dirichlet[q]*velocity[d];
+            // The boundary pipeline can have just written Q. Close the
+            // current donor values without relying on a previously cached state.
+            const double donor[]={field(i,j,k,RHO),field(i,j,k,RU),field(i,j,k,RV),
+                                  field(i,j,k,RW),field(i,j,k,E)};
+            const auto state=model->close(donor,5);
+            rho+=plan.neumann[q]*state.density;p+=plan.neumann[q]*state.pressure;
+            // 拟合相对刚体速度，恢复绝对速度后再计算总能量。
+            const auto wall=pose.velocity({field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)});
+            for (int d=0;d<3;++d) u[d]+=plan.dirichlet[q]*(state.velocity[d]-wall[d]);
         }
         if (!std::isfinite(rho) || rho<=0 || !std::isfinite(p) || p<=0)
             throw std::runtime_error("Viscous wall quadratic closure produced nonphysical rho/p; no clamp or fallback.");
         int i,j,k;field.getIJK(plan.ghost,i,j,k);
-        field(i,j,k,RHO)=rho;for (int d=0;d<3;++d) field(i,j,k,RU+d)=rho*u[d];
-        field(i,j,k,E)=p/(gamma-1)+0.5*rho*(u[0]*u[0]+u[1]*u[1]+u[2]*u[2]);
+        const auto wall=pose.velocity({field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)});
+        for(int d=0;d<3;++d) u[d]+=wall[d];
+        const double ghost[]={rho,rho*u[0],rho*u[1],rho*u[2],0.0};
+        const double energy=model->totalEnergyFromPressure(ghost,5,p);
+        field(i,j,k,RHO)=ghost[0];
+        for (int d=0;d<3;++d) field(i,j,k,RU+d)=ghost[1+d];
+        field(i,j,k,E)=energy;
     }
 }
 /// @brief SST 低 Reynolds 壁面：k=0、omega=60 nu/(beta1 d1²)、mu_t=0。
@@ -126,7 +141,7 @@ inline void applySSTWall(const Field& field,const std::vector<ViscousWallPlan>& 
         int i,j,l;field.getIJK(plan.firstFluid,i,j,l);
         const double rho=field(i,j,l,RHO);
         if (!std::isfinite(rho) || rho<=0) throw std::runtime_error("SST wall density is nonphysical.");
-        const double wallOmega=60*laminarMu/(rho*0.075*plan.firstDistance*plan.firstDistance);
+        const double wallOmega=60*field.molecularViscosity(i,j,l,laminarMu)/(rho*0.075*plan.firstDistance*plan.firstDistance);
         double kGhost=0,omegaGhost=wallOmega;
         for (std::size_t q=0;q<plan.cells.size();++q) {
             kGhost+=plan.dirichlet[q]*k[plan.cells[q]];

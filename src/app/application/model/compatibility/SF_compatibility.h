@@ -1,5 +1,8 @@
-/// @file SF_IO.h
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @file
+/// @brief 在既有应用配置与算例描述之间转换输入数据。
+///
+/// @par 接口约定
+/// 这些接口用于兼容输入。文本、读取位置及默认值由调用者提供；解析结果交还配置层。能读入某个名称不能证明相应的数值方法已经接通。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -32,13 +35,12 @@ struct NativeCaseSections {
     Model::Parameters output{Model::Parameters::object()};
     Model::Parameters parallel{Model::Parameters::object()};
     Model::Parameters algorithm{Model::Parameters::object()};
+    Model::Parameters wallDistance{Model::Parameters::object()};
     Model::Parameters numerics{Model::Parameters::object()};
     Model::Parameters thermoDynamics{Model::Parameters::object()};
-    Model::Parameters phaseSystem{Model::Parameters::object()};
-    Model::Parameters phaseChange{Model::Parameters::object()};
+    std::optional<Model::Parameters> thermal;
     Model::Parameters turbulence{Model::Parameters::object()};
     Model::Parameters ibm{Model::Parameters::object()};
-    Model::Parameters ilw{Model::Parameters::object()};
     Model::Parameters gravity{Model::Parameters::object()};
     Model::Parameters mrf{Model::Parameters::object()};
     Model::Parameters wallHeat{Model::Parameters::object()};
@@ -46,16 +48,13 @@ struct NativeCaseSections {
     /// 展开 `default`，因此解码阶段不再做目录名或文件路径推断。
     std::vector<Model::FieldDescriptor> fields;
 
-    std::string nativeAlgorithm;
-    bool hasAlgorithm = false;
-    bool hasOutput = false;
     bool hasParallel = false;
     bool hasThermoDynamics = false;
-    bool hasPhaseSystem = false;
-    bool hasPhaseChange = false;
     bool hasTurbulence = false;
+    std::string ibmSource, numericsSource;
+    Model::Parameters ilw{Model::Parameters::object()};
+    bool hasIlw=false;
     bool hasIbm = false;
-    bool hasIlw = false;
     bool hasGravity = false;
     bool hasMrf = false;
     bool hasWallHeat = false;
@@ -94,14 +93,10 @@ public:
 
 private:
     NativeCaseSections sections_;
-    bool native_ = false;
     std::string caseFilePath_;
     std::string caseDir_;
     std::string caseName_;
-    std::string jobName_;       ///< 来自 #job 词条, 用于PVD/VTM/VTS文件命名
-    /// @brief Legacy 兼容标签（densityBase/pressureBase）；只用于翻译成显式
-    ///        equation request，不是求解器身份。
-    std::string legacyFlowLabel_;
+    std::string jobName_;       ///< 来自 `#job` 词条, 用于PVD/VTM/VTS文件命名
     std::string outputDir_;
     /// mesh generator 的相对路径；由 mesh/mesh.yaml 的 generator 提供。
     std::shared_ptr<const MeshParameters> meshParameters_;
@@ -116,22 +111,10 @@ private:
     bool ibmOutputEnabled_ = false;
     FDM::IBMMethod ibmMethod_ = FDM::IBMMethod::Ghost;
     FDM::IBMForcingConfig ibmForcingConfig_;
+    // 独立温度输运沿用现有 thermal 类型的运行时配置槽位。
     Physics::Multiphase::MultiPhaseConfig multiPhaseConfig_;
-    FDM::PressureCorrectionConfig solverProperties_;
     CaseConfig caseConfig_;
-    /// @brief case-local source 选择串（数值块 + 边界 wallHeat 追加）。
-    ///
-    /// 它只服务本 case 的解码过程，因此是 adapter 成员而不是 parser 全局
-    /// 暂存值；最终选择由 FDM::parseSourceKinds(sourceScheme_) 转成 typed
-    /// SourceConfig。
-    std::string sourceScheme_;
-
-    // ── 懒加载状态标记 ──
-    bool icLoaded_ = false;
-    bool bcLoaded_ = false;
-    bool scLoaded_ = false;
     bool multiPhaseLoaded_ = false;
-    bool solverPropertiesLoaded_ = false;
 
     void buildCaseConfig();
     ResultWriterConfig resultWriterConfig() const;
@@ -142,27 +125,15 @@ private:
     void decodeParallelSection();
     void decodeAlgorithmSection();
     void decodeThermoDynamicsSection();
-    void decodePhaseSystemSection();
-    void decodePhaseChangeSection();
     void decodeTurbulenceSection();
     void decodeIBMSection();
-    void decodeILWSection();
+    void prepareFields(const std::vector<Model::FieldDescriptor>& fields);
     void decodeFields();
-    void decodePhiField(const Model::FieldDescriptor& field);
-    void decodeVectorField(const Model::FieldDescriptor& field,
-                           std::vector<BCSetting<Vector3>>& internal,
-                           std::vector<BCSetting<Vector3>>& boundary,
-                           Vector3* uniformValue);
-    void decodeScalarField(const Model::FieldDescriptor& field,
-                           std::vector<BCSetting<double>>& internal,
-                           std::vector<BCSetting<double>>& boundary,
-                           double* uniformValue);
     void decodeTemperatureField(const Model::FieldDescriptor& field);
     void decodeSourceSettings();
     void decodeGravitySection();
     void decodeMRFSection();
     void decodeWallHeatSection();
-    void resolvePhaseChangeWallBoilingHeatFlux();
     void addIBMGeometryFile(const std::string& fileName,
                             bool explicitPath);
 

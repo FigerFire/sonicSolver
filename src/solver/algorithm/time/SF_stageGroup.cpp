@@ -1,3 +1,6 @@
+/// @file
+/// @brief 把各时间参与者的快照、RHS、推进和发布回调绑定到已有阶段计划。
+
 #include "solver/system/SF_lowering.h"
 #include "SF_stageGroup.h"
 #include "solver/system/SF_methodObjects.h"

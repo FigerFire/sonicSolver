@@ -1,0 +1,50 @@
+{
+  "SonicFile": {
+    "object": "fields",
+    "type": "boundaries"
+  },
+  "dye": {
+    "Left": {
+      "type": "fixedValue",
+      "value": 1,
+      "timeDerivative": 0
+    },
+    "Right": {
+      "type": "fixedValue",
+      "value": 0,
+      "timeDerivative": 0
+    },
+    "Bottom": {
+      "type": "empty"
+    },
+    "Top": {
+      "type": "empty"
+    },
+    "Front": {
+      "type": "empty"
+    },
+    "Back": {
+      "type": "empty"
+    }
+  },
+  "salt": {
+    "Left": {
+      "type": "zeroGradient"
+    },
+    "Right": {
+      "type": "zeroGradient"
+    },
+    "Bottom": {
+      "type": "empty"
+    },
+    "Top": {
+      "type": "empty"
+    },
+    "Front": {
+      "type": "empty"
+    },
+    "Back": {
+      "type": "empty"
+    }
+  }
+}

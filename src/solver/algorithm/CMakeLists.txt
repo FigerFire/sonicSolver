@@ -2,16 +2,12 @@ add_subdirectory(time)
 
 add_library(SF_solverAlgorithm STATIC
     time/SF_stageGroup.cpp
-    scalar/SF_scalarBinding.cpp
-    scalar/SF_cellBinding.cpp
-    immersed/SF_immersedBinding.cpp
     interface/SF_levelSetBinding.cpp
     interface/SF_levelSetOperations.cpp
     interface/SF_advection.cpp
     interface/SF_reinitialization.cpp
     transport/SF_onceStep.cpp
     transport/SF_transportBinding.cpp
-    SF_faceBinding.cpp
     SF_flowOperations.cpp
     SF_singleFluidBinding.cpp
     SF_singleFluidStepper.cpp
@@ -25,16 +21,9 @@ add_library(SF_solverAlgorithm STATIC
     pressureBased/SF_corrector.cpp
     pressure/SF_pressureOperators.cpp
     pressure/SF_pressureOperators.h
-    pressureBased/SF_kkt.cpp
-    pressureBased/SF_kktDofs.cpp
-    pressureBased/SF_kktDofs.h
     pressureBased/SF_pressureJump.cpp
     eulerian/SF_eulerianStepper.cpp
     eulerian/SF_eulerianStepper.h
-    immersed/SF_immersedStrategy.cpp
-    immersed/SF_immersedStrategy.h
-    immersed/SF_constraintOps.cpp
-    immersed/SF_constraintOps.h
 )
 target_include_directories(SF_solverAlgorithm PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -53,6 +42,7 @@ target_link_libraries(SF_solverAlgorithm PUBLIC
     SF_boundary
     SF_discretization
     SF_equation
+    SF_solverSystem
     SF_eulerianEquationAdapter
     SF_linearAlgebra
     SF_physics

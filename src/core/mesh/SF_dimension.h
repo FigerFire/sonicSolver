@@ -6,6 +6,9 @@
 
 /// @file SF_dimension.h
 /// @brief 求解维度状态工具。
+///
+/// @par 接口约定
+/// 方向和面编号属于结构网格索引。构造物理法向时使用实际节点坐标和活动维度；不能用分量编号代替物理面法向。
 
 #include <array>
 #include <cmath>

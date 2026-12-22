@@ -7,11 +7,11 @@ add_library(SF_solverSystem STATIC
     SF_scalarMethod.cpp
     SF_sstMethod.cpp
     SF_systemBuilder.cpp
+    SF_systemQuery.cpp
     SF_eulerianRelations.cpp
     SF_eulerianCoupling.cpp
     SF_multiphaseMethods.cpp
     SF_levelSetMethods.cpp
-    SF_immersedMethods.cpp
     SF_eulerianMethods.cpp
     SF_eulerianTurbulence.cpp
     SF_eulerianAssembly.cpp
@@ -23,9 +23,10 @@ add_library(SF_solverSystem STATIC
     SF_builtinState.h
     SF_stateRealization.cpp
     SF_stateRealization.h
+    SF_pressureWhat.cpp
     SF_pressureCoupling.cpp
     SF_pressureCoupling.h
-    SF_couplingStatus.h
+    SF_couplingPreset.h
     SF_equationContribution.cpp
     SF_transformation.cpp
     SF_solvePlan.cpp
@@ -40,7 +41,6 @@ add_library(SF_solverSystem STATIC
     SF_formulaStorage.cpp
     SF_formulaStorage.h
     SF_executionContract.cpp
-    SF_executionComposition.cpp
     SF_builtinNumerics.cpp
     SF_builtinProviders.cpp
     SF_lowering.cpp
@@ -53,8 +53,16 @@ add_library(SF_solverSystem STATIC
     SF_providerCatalog.h
     SF_termProviderCatalog.cpp
     SF_termProviderCatalog.h
-    SF_buildRequest.h
     SF_physicsTemplate.h
+    # Independent numerical methods export their exact binder with the
+    # compiled call. These implementations do not depend on a solver host.
+    ../algorithm/SF_equationBinding.cpp
+    ../algorithm/SF_faceBinding.cpp
+    ../algorithm/scalar/SF_affineBinding.cpp
+    ../algorithm/scalar/SF_blockBinding.cpp
+    ../algorithm/scalar/SF_cellBinding.cpp
+    ../algorithm/scalar/SF_scalarBinding.cpp
+    ../algorithm/scalar/SF_sstBinding.cpp
 )
 
 target_include_directories(SF_solverSystem PUBLIC
@@ -72,6 +80,8 @@ target_link_libraries(SF_solverSystem PUBLIC
 )
 target_link_libraries(SF_solverSystem PRIVATE
     SF_run
+    SF_discretization
+    SF_boundary
 )
 
 set_lib_output(SF_solverSystem solverSystem)

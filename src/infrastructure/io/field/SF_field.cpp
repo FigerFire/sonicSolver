@@ -1,3 +1,6 @@
+/// @file
+/// @brief 在中立字段描述与原生 fields 文档之间转换。
+
 #include "SF_field.h"
 #include "infrastructure/io/serialization/SF_serialization.h"
 #include <cmath>

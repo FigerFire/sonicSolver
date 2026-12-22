@@ -3,6 +3,9 @@
 
 /// @file SF_stateViews.h
 /// @brief Compiler output: lazily requested versions of base STATE symbols.
+///
+/// @par 接口约定
+/// 状态符号、读取版本和目标视图分别描述“读什么”和“读哪份”。声明依赖或绑定输入时不刷新数据，实际可读性由发布过程决定。
 #include "core/system/SF_stateRegistry.h"
 #include "core/interfaces/SF_scalarEquationData.h"
 #include <functional>

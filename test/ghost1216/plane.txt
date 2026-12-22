@@ -1,0 +1,150 @@
+CLI SHA256 2562d6ffb4e5827b999005346e7adbacd27621fef51c2fdf83fe94cc1c06368f
+rest status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+shear status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+noInitial status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+order0 status 1 steps [] expected explicit integer order in 1..5
+order6 status 1 steps [] expected explicit integer order in 1..5
+noOrder status 1 steps [] expected explicit integer order in 1..5
+lowOrder status 1 steps [] expected closed stencil
+fluxMethod status 1 steps [] expected closed stencil
+raySearch status 1 steps [] expected normal-ray sampler
+badSurface status 1 steps [] expected surface must be closed or sheet
+central2 status 255 steps [] expected CENTRAL6
+noRank status 1 steps [] expected Visible donor matrix
+wrongTopology status 1 steps [] expected requires open chains
+incomplete status 1 steps [] expected Incomplete triangular pair
+fdWeno status 255 steps [] expected requires StateWENO5 and CENTRAL6
+threeD status 1 steps [] expected requires two active Cartesian directions
+fractional status 1 steps [] expected explicit integer order in 1..5
+shear1 status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+shear2 status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+shear3 status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+shear4 status 0 steps [('1.000000e-05', '1.000000e-05'), ('2.000000e-05', '1.000000e-05'), ('3.000000e-05', '1.000000e-05')] expected None
+rest flat_000000.vts time 0.000000000000e+00 fluid 3232
+  sums 3959.2 0 0 0 818706000.0000002
+  L2 69.64208497740429 0 0 0 14400988.28639896
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.0 max |U| 0.0
+rest flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.2 6.673131277897302e-25 -8.248807558400254e-31 0 818706000.0000002
+  L2 69.64208497740429 4.875172581883459e-15 4.363814163028689e-15 0 14400988.28639896
+  max |delta Q| 0 5.45577643289e-16 5.45510985489e-16 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.0 max |U| 4.453695047261182e-16
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 2.182787284255e-10 14400988.286567 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 2.1821839750419e-10 14400988.286567 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 2.18218465936e-10 14400988.286567 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 2.1815825500905e-10 14400988.286567 max RK4 error 2.46519033e-32
+  IBM ViscousCompatibility: order=5 degree=6 slots=654 minDonors=72 maxGain=812.859 maxConstraint=3.83698e-16 maxReproduction=1.82687e-13
+  first layer (50,5,0) R0 0.0 0.0 0.0 0.0 0.0 rhoU after step 1 -1.360179398397272e-26
+shear flat_000000.vts time 0.000000000000e+00 fluid 3232
+  sums 3959.2 3403.497532496251 0 0 818707962.9341632
+  L2 69.64208497740429 69.34831432307226 0 0 14401022.81432468
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.00000000003 max |U| 1.62221098125
+shear flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.20000000485 3403.415849540179 1.230800468964112e-06 0 818707962.8073497
+  L2 69.64208497748959 69.34578784870483 2.427632991784732e-07 0 14401022.81209402
+  max |delta Q| 1.94051441582e-11 0.000406664209235 1.36085896648e-08 0 0.00064770760946
+  rho min,max 1.2249999999829273 1.2250000000194052 p min,max 101324.99999567302 101325.000016332 max |U| 1.6218809115059416
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 504.52203410928 14401022.814662 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74160017496 14401022.814287 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74194910991 14401022.814289 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 502.96288699985 14401022.813914 max RK4 error 8.27180613e-25
+  IBM ViscousCompatibility: order=5 degree=6 slots=654 minDonors=72 maxGain=812.859 maxConstraint=3.83698e-16 maxReproduction=1.82687e-13
+  first layer (50,5,0) R0 -1.5063505998114124e-11 -1.8770629307252014e-06 -7.967355486471205e-07 0.0 -0.00011335913820983302 rhoU after step 1 0.07964182080002068
+noInitial flat_000001.vts time 1.000000000000e-05 fluid 3232
+  sums 3959.200000001641 3403.470226050023 4.243425033458198e-07 0 818707962.891777
+  L2 69.64208497743316 69.34746958908539 8.210171842123817e-08 0 14401022.8135791
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.2249999999941836 1.2250000000065502 p min,max 101324.99999853237 101325.00000546941 max |U| 1.6221006395794306
+noInitial flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.20000000485 3403.415849540179 1.230800468964112e-06 0 818707962.8073497
+  L2 69.64208497748959 69.34578784870483 2.427632991784732e-07 0 14401022.81209402
+  max |delta Q| 1.28550503575e-11 0.00027065633355 9.0460991082e-09 0 0.00043108034879
+  rho min,max 1.2249999999829273 1.2250000000194052 p min,max 101324.99999567302 101325.000016332 max |U| 1.6218809115059416
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 504.52203410928 14401022.814662 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74160017496 14401022.814287 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74194910991 14401022.814289 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 502.96288699985 14401022.813914 max RK4 error 8.27180613e-25
+  IBM ViscousCompatibility: order=5 degree=6 slots=654 minDonors=72 maxGain=812.859 maxConstraint=3.83698e-16 maxReproduction=1.82687e-13
+  first layer (50,5,0) R0 -1.5063505998114124e-11 -1.8770629307252014e-06 -7.967355486471205e-07 0.0 -0.00011335913820983302 rhoU after step 1 0.07964182080002068
+shear1 flat_000000.vts time 0.000000000000e+00 fluid 3232
+  sums 3959.2 3403.497532496251 0 0 818707962.9341632
+  L2 69.64208497740429 69.34831432307226 0 0 14401022.81432468
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.00000000003 max |U| 1.62221098125
+shear1 flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.200000004846 3403.415823247877 1.239690877580343e-06 0 818707962.8073467
+  L2 69.64208497748952 69.34578784816661 2.427651576621821e-07 0 14401022.81209397
+  max |delta Q| 1.94051441582e-11 0.000406664209235 1.36085896648e-08 0 0.00064770760946
+  rho min,max 1.2249999999829273 1.2250000000194052 p min,max 101324.99999567302 101325.000016332 max |U| 1.6218809115059416
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 504.52204298622 14401022.814662 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74160905316 14401022.814287 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74195798813 14401022.814289 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 502.96289587942 14401022.813914 max RK4 error 8.27180613e-25
+  IBM ViscousCompatibility: order=1 degree=2 slots=642 minDonors=20 maxGain=13.4683 maxConstraint=1.77302e-16 maxReproduction=2.30146e-15
+  first layer (50,5,0) R0 -1.3872636372980198e-09 0.006455246319122694 -2.91494870907627e-06 0.0 -0.0006568217214209916 rhoU after step 1 0.07964175626687553
+shear2 flat_000000.vts time 0.000000000000e+00 fluid 3232
+  sums 3959.2 3403.497532496251 0 0 818707962.9341632
+  L2 69.64208497740429 69.34831432307226 0 0 14401022.81432468
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.00000000003 max |U| 1.62221098125
+shear2 flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.20000000485 3403.415849540179 1.230800489579326e-06 0 818707962.8073497
+  L2 69.64208497748959 69.34578784870483 2.427632991794869e-07 0 14401022.81209402
+  max |delta Q| 1.94051441582e-11 0.000406664209235 1.36085896648e-08 0 0.00064770760946
+  rho min,max 1.2249999999829273 1.2250000000194052 p min,max 101324.99999567302 101325.000016332 max |U| 1.6218809115059416
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 504.52203410928 14401022.814662 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74160017496 14401022.814287 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74194910991 14401022.814289 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 502.96288699985 14401022.813914 max RK4 error 8.27180613e-25
+  IBM ViscousCompatibility: order=2 degree=3 slots=642 minDonors=30 maxGain=39.9598 maxConstraint=1.77302e-16 maxReproduction=6.86337e-15
+  first layer (50,5,0) R0 -1.5063505998114124e-11 -1.8770629849065787e-06 -7.967355486471205e-07 0.0 -0.00011335913820983275 rhoU after step 1 0.07964182080002068
+shear3 flat_000000.vts time 0.000000000000e+00 fluid 3232
+  sums 3959.2 3403.497532496251 0 0 818707962.9341632
+  L2 69.64208497740429 69.34831432307226 0 0 14401022.81432468
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.00000000003 max |U| 1.62221098125
+shear3 flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.20000000485 3403.415849540179 1.230800489579326e-06 0 818707962.8073497
+  L2 69.64208497748959 69.34578784870483 2.427632991806138e-07 0 14401022.81209402
+  max |delta Q| 1.94051441582e-11 0.000406664209235 1.36085896648e-08 0 0.00064770760946
+  rho min,max 1.2249999999829273 1.2250000000194052 p min,max 101324.99999567302 101325.000016332 max |U| 1.6218809115059416
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 504.52203410928 14401022.814662 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74160017496 14401022.814287 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74194910991 14401022.814289 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 502.96288699985 14401022.813914 max RK4 error 8.27180613e-25
+  IBM ViscousCompatibility: order=3 degree=4 slots=642 minDonors=42 maxGain=115.027 maxConstraint=3.34313e-16 maxReproduction=1.32408e-14
+  first layer (50,5,0) R0 -1.5063505998114124e-11 -1.877062950709758e-06 -7.967355486471205e-07 0.0 -0.00011335913820983291 rhoU after step 1 0.07964182080002068
+shear4 flat_000000.vts time 0.000000000000e+00 fluid 3232
+  sums 3959.2 3403.497532496251 0 0 818707962.9341632
+  L2 69.64208497740429 69.34831432307226 0 0 14401022.81432468
+  max |delta Q| 0 0 0 0 0
+  rho min,max 1.225 1.225 p min,max 101325.0 101325.00000000003 max |U| 1.62221098125
+shear4 flat_000003.vts time 3.000000000000e-05 fluid 3232
+  sums 3959.20000000485 3403.415849540179 1.230800496248836e-06 0 818707962.8073497
+  L2 69.64208497748959 69.34578784870483 2.427632991812705e-07 0 14401022.81209402
+  max |delta Q| 1.94051441582e-11 0.000406664209235 1.36085896648e-08 0 0.00064770760946
+  rho min,max 1.2249999999829273 1.2250000000194052 p min,max 101324.99999567302 101325.000016332 max |U| 1.6218809115059416
+  RK4 0 t 0.0 face & directional COPY identical, global=0, L2(local), L2(Q) 504.52203410928 14401022.814662 max RK4 error 0
+  RK4 1 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74160017496 14401022.814287 max RK4 error 0
+  RK4 2 t 5e-06 face & directional COPY identical, global=0, L2(local), L2(Q) 503.74194910991 14401022.814289 max RK4 error 0
+  RK4 3 t 1e-05 face & directional COPY identical, global=0, L2(local), L2(Q) 502.96288699985 14401022.813914 max RK4 error 8.27180613e-25
+  IBM ViscousCompatibility: order=4 degree=5 slots=642 minDonors=56 maxGain=302.417 maxConstraint=3.84803e-16 maxReproduction=5.39531e-14
+  first layer (50,5,0) R0 -1.5063505998114124e-11 -1.8770629902359745e-06 -7.967355486471205e-07 0.0 -0.00011335913820983271 rhoU after step 1 0.07964182080002068
+wall probe separates quadratic from cubic and higher degrees
+writeInitial differences before BC only [0] all 33 prepared checkpoints and 3 VTS identical
+badSurface [SF] Fatal: planeAcceptance/badSurface/models/IBM.yaml/IBM.boundaryReconstruction: surface must be closed or sheet.
+central2 [SF] Fatal workflow compatibility: immersed.ghost: boundary requires active CENTRAL6 viscous diffusion in the compiled balance.
+fdWeno [SF] Fatal workflow compatibility: ViscousCompatibility requires StateWENO5 and CENTRAL6.
+fluxMethod [SF] Fatal: planeAcceptance/fluxMethod/models/IBM.yaml: ViscousCompatibility uses the selected closed stencil. Remove nearWallFlux and nearWallFluxMethod.
+fractional [SF] Fatal: planeAcceptance/fractional/models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+incomplete [SF] Fatal: Incomplete triangular pair on the extruded wall
+lowOrder [SF] Fatal: planeAcceptance/lowOrder/models/IBM.yaml: ViscousCompatibility uses the selected closed stencil. Remove nearWallFlux and nearWallFluxMethod.
+noOrder [SF] Fatal: planeAcceptance/noOrder/models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+noRank [SF] Fatal: ViscousCompatibility order=5 target=(2,20,3) donors=27: Visible donor matrix: numerical rank 45 of 60
+order0 [SF] Fatal: planeAcceptance/order0/models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+order6 [SF] Fatal: planeAcceptance/order6/models/IBM.yaml/IBM.boundaryReconstruction: ViscousCompatibility requires an explicit integer order in 1..5.
+raySearch [SF FATAL] planeAcceptance/raySearch/models/IBM.yaml: normalSearch specifies the legacy normal-ray sampler, incompatible with ViscousCompatibility.
+threeD [SF] Fatal: ViscousCompatibility requires two active Cartesian directions and one empty direction
+wrongTopology [SF] Fatal: ViscousCompatibility: surface=sheet requires open chains, surface=closed requires closed contours

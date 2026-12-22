@@ -1,6 +1,6 @@
 #include <set>
 /// @file SF_turbulence.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 组织湍流模型的配置、字段和流动方程所需的闭合操作。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -158,11 +158,20 @@ std::string Manager::description() const {
 }
 
 void Manager::applyBoundary(const Field& field) {
-    if (model_) model_->applyPhysicalBoundary(field, state_, config_);
+    if (model_) {
+        model_->applyPhysicalBoundary(field, state_, config_);
+        if(field.periodic.axis>=0) {
+            field.copyPeriodicScalar(state_.values(ScalarSlot::K));
+            field.copyPeriodicScalar(state_.values(ScalarSlot::Omega));
+        }
+    }
 }
 
 void Manager::refreshClosure(const Field& field) {
-    if (model_) model_->refreshClosure(field, state_, config_);
+    if (model_) {
+        model_->refreshClosure(field, state_, config_);
+        if(field.periodic.axis>=0) field.copyPeriodicScalar(state_.values(ScalarSlot::EddyMu));
+    }
 }
 FDM::OnceStepTransportData Manager::onceStepTransport() {
     FDM::OnceStepTransportData data;
@@ -184,6 +193,10 @@ double Manager::dynamicViscosity(const Field& field,
     int ii = clampToInterior(i, field.NG(), field.NG() + field.NX() - 1);
     int jj = clampToInterior(j, field.NG(), field.NG() + field.NY() - 1);
     int kk = clampToInterior(k, field.NG(), field.NG() + field.NZ() - 1);
+    if(field.periodic.axis>=0) {
+        int* index[]={&ii,&jj,&kk};
+        *index[field.periodic.axis]=field.periodic.wrap(PeriodicAxis::Index{i,j,k}[field.periodic.axis]);
+    }
     if (wall_ || (viscosityPublished_ && viscosityPublished_())) return laminarMu+state_.EddyMu(ii,jj,kk);
     return laminarMu + std::max(model_->eddyDynamicViscosity(field, state_, config_, ii, jj, kk), 0.0);
 }
@@ -195,6 +208,8 @@ std::vector<std::string> Manager::stageScalarTargets() const {
 FDM::ScalarEquationData Manager::stageScalarData(const Field& field,const std::string& name) const {
     if(stageScalarTargets().empty() || (name!="k" && name!="omega"))throw std::runtime_error("Unsupported stage scalar boundary target.");
     FDM::ScalarEquationData data;data.target=name;
+    // Publish the same active axes used to validate the turbulence stencil.
+    for(int axis=0;axis<3;++axis)data.activeDimensions[axis]=Math::isDirectionActiveIndex(axis);
     const auto& settings=name=="k"?config_.scalars.kBoundary:config_.scalars.omegaBoundary;
     if(settings.empty())throw std::runtime_error("Native stage turbulence requires explicit scalar boundary settings.");
     const int g=field.NG(),shape[3]={field.NX(),field.NY(),field.NZ()};

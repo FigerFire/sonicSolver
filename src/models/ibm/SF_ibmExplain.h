@@ -7,6 +7,9 @@
 /// `ResolvedSimulationSystem` 只聚合 WHAT/ORDER/HOW/RUNTIME 的数学身份；
 /// IBM 的 `explain` 元数据是模型自己的展示信息，由 `ImmersedAlgorithmDescriptor`
 /// 直接派生，因此单独作为 value object 放在 application 快照中。
+///
+/// @par 接口约定
+/// Ghost 提供可读边界状态，forcing、投影以及约束方法另有输入输出。查询或解释一种方法不表示其他 IBM 方法也已执行。
 
 #include "SF_immersedSystem.h"
 

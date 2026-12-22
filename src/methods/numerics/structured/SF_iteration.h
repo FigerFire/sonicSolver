@@ -2,6 +2,9 @@
 
 /// @file SF_iteration.h
 /// @brief 结构网格方向和 cell/face 遍历工具。
+///
+/// @par 接口约定
+/// 索引偏移沿计算坐标方向。选择迭代集合或提取模板时要区分活动求解点、实边界、Ghost 和非活动维度。
 
 #include "core/mesh/SF_dimension.h"
 #include "core/field/SF_field.h"
@@ -49,6 +52,7 @@ inline bool isSolvedFluidCell(const Field& field, int i, int j, int k) {
     return field.CellFlag(i, j, k) == FLUID_CELL;
 }
 
+/// @brief 遍历求解集合中的流体节点。普通代数边界和 IBM Ghost 不推进，绑定为积分行的滑移壁点仍参与 RK。
 template <typename Func>
 inline void forFluidInterior(const Field& field, Func&& body) {
     forSolvedCells(field, [&](int i, int j, int k) {

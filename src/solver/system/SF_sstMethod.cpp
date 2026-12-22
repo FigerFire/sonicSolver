@@ -1,5 +1,9 @@
+/// @file
+/// @brief 把 SST 系数关系的输入、输出与方法参数编译成闭合调用契约。
+
 #include "SF_sstMethod.h"
 #include "core/interfaces/SF_scalarEquationData.h"
+#include "models/turbulence/SF_transportMathematics.h"
 #include <algorithm>
 #include <cmath>
 namespace SF::System {
@@ -9,7 +13,9 @@ CompiledEquationCall compileSstClosure(const ExecutableEquationSystem& system,co
         throw std::runtime_error("SSTCentral2 requires an explicit nonintegrated Step/Stage call with Central2 inputs: "+call.occurrence);
     const std::array<std::string,5> operations={"sst.F1","sst.eddyViscosity","sst.kProduction","sst.omegaProduction","sst.crossDiffusion"};
     CompiledSstClosure contract;
-    CompiledEquationCall result;result.source=call;result.target.symbol=call.target.symbol;result.stageLocal=call.stageScoped;
+    CompiledEquationCall result;
+    result.bindRuntime=SolverAlgorithm::bindSst;
+    result.source=call;result.target.symbol=call.target.symbol;result.stageLocal=call.stageScoped;
     const auto equations=binding.inputs.empty()?std::vector<std::string>{call.equation}:binding.inputs;
     const auto& first=system.registry.at(equations.front());
     contract.eddyViscosity=first.rhs.name()==operations[1];
@@ -79,7 +85,7 @@ CompiledEquationCall compileSstClosure(const ExecutableEquationSystem& system,co
         const auto& state=system.state.at(args[n+4].name());
         if(!state.constantValue || !std::isfinite(*state.constantValue) || *state.constantValue<0 || (i && *state.constantValue==0))
             throw std::runtime_error("SST requires finite explicit viscosity/nonzero closure parameter: "+state.id);
-        parameters[i]=*state.constantValue;result.reads.push_back(state.id);
+        parameters[i]=*state.constantValue;
     }
     for(int i=2;i<4;++i) {
         const auto& scalar=system.state.at(args[i].name());
@@ -88,6 +94,21 @@ CompiledEquationCall compileSstClosure(const ExecutableEquationSystem& system,co
             throw std::runtime_error("SST scalar input needs actual unsliced boundary-prepared backing: "+scalar.id);
     }
     contract.parameters={parameters[0],parameters[1],parameters[2],parameters[3],parameters[4],parameters[5],parameters[6]};
+    if(contract.eddyViscosity && density.id=="rho") {
+        const auto formulas=Turbulence::stageLocalMathematics(system.state.at(contract.outputs.front()).expression());
+        for(const auto& operands:Turbulence::stageDiffusions) {
+            if(!system.registry.contains(operands.target))continue;
+            const auto& actual=system.registry.at(operands.target);
+            if(std::none_of(formulas.begin(),formulas.end(),[&](const auto& expected) {
+                return expected.id==actual.id && canonicalFormula(expected)==canonicalFormula(actual);
+            }))continue;
+            const auto mu=system.state.at("kOmegaSST.laminarMu").constantValue;
+            const auto first=system.state.at(operands.first).constantValue;
+            const auto second=system.state.at(operands.second).constantValue;
+            if(mu && first && second && *mu>=0 && *first>=0 && *second>=0)
+                contract.diffusionBounds.push_back({actual.id,*mu,std::max(*first,*second)});
+        }
+    }
     contract.density=density.id;contract.momentum=momentum.id;contract.targets={args[2].name(),args[3].name()};
     result.equationMethod="SSTCentral2";result.backendProvider="closure.sst-central2";
     result.backendOperation=instanceOperation("closure.evaluate",call.occurrence);result.temporalPublish=instanceOperation("closure.publish",call.occurrence);
@@ -97,7 +118,6 @@ CompiledEquationCall compileSstClosure(const ExecutableEquationSystem& system,co
         result.coefficientVersion=StateVersion::Current;
     }
     result.coefficientProvides={instanceOperation("closure.outputs",call.occurrence)};result.coefficientStates=contract.outputs;
-    for(const auto& read:result.stateUses)result.reads.push_back(read.symbol);
     FieldDataRequirement fields;
     fields.target=contract.outputs.front();
     fields.states=contract.outputs;
@@ -108,7 +128,7 @@ CompiledEquationCall compileSstClosure(const ExecutableEquationSystem& system,co
     result.requiredHaloWidth=1;result.providerContract=std::move(contract);
     for(const auto& op:{result.backendOperation,result.temporalPublish})if(!op.empty())result.operations.push_back({op,"evaluate only declared SST outputs",OperationStage::Prepare,{OperationCapability::ScalarExplicit},{OriginKind::Generated,"SSTCentral2"}});
     result.operatorBindings.push_back(packedGradient?"velocity-gradient.Central2.packed":"velocity-gradient.Central2.sampled");if(!eddy)result.operatorBindings.push_back("scalar-gradient.Central2.sampled");
-    result.requirements={"serial single patch; stationary non-IBM; actual density/velocity and k/omega Current/Working or Stage input backing", "geometry: original metrics/wallDistance; absent physical wall distance uses declared original far-field 1e20 convention", "explicit WHAT constants; only explicitly called outputs are published; production reads the independent viscosity publication; Stage final Current refresh; no temporal integration"};
+    result.requirements={"serial single patch; stationary non-IBM; actual density/velocity and k/omega Current/Working or Stage input backing", "geometry: original metrics and published wallDistance required; missing distance is invalid", "explicit WHAT constants; only explicitly called outputs are published; production reads the independent viscosity publication; Stage final Current refresh; no temporal integration"};
     return result;
 }
 

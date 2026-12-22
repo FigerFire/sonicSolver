@@ -11,6 +11,7 @@ namespace SF {
 class Field;
 class FluxField;
 class Residual;
+namespace Flux { struct FacePlan; }
 namespace FDM {
 struct SolverConfig;
 class ITransportModel;
@@ -24,8 +25,7 @@ struct AssemblyContext {
     const FDM::TermRecipe* diffusion = nullptr;
     const std::vector<SF::System::ConservativeSourceKernel>* sources = nullptr;
     double timeStep = 0.0;
-    FDM::IBMBoundaryScheme ibmBoundary = FDM::IBMBoundaryScheme::LowOrder;
-    int ilwOrder = 0;
+    const Flux::FacePlan* facePlan = nullptr;
     double dynamicViscosity = 0.0;
     double prandtl = 0.72;
     double idealGasGamma = 1.4;

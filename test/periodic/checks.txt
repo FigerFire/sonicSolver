@@ -1,0 +1,26 @@
+identical wing/result/threeElementWing.pvd
+identical wing/result/threeElementWing_000000.vts
+identical wing/result/threeElementWing_000001.vts
+identical wing/result/threeElementWing_000002.vts
+identical wing/result/threeElementWing_000003.vts
+wingAfter profile nodes with replicas 133
+wingAfter profile nodes with replicas 3268
+wingAfter profile nodes with replicas 403
+wingAfter overlap, differing flags, first-row body nodes 0 0 0
+subsonicCascade profile nodes with replicas 369
+subsonicCascade overlap, differing flags, first-row body nodes 0 0 5
+transonicCascade profile nodes with replicas 612
+transonicCascade overlap, differing flags, first-row body nodes 0 0 3
+uniform 0.0 density L2 / Linf 0.0 0.0 max row 0 delta [0. 0. 0. 0. 0.]
+uniform 3.706430195292e-06 density L2 / Linf 0.0 0.0 max row 0 delta [0. 0. 0. 0. 0.]
+uniform 7.412860390584e-06 density L2 / Linf 0.0 0.0 max row 0 delta [0. 0. 0. 0. 0.]
+uniform 1.111929058588e-05 density L2 / Linf 0.0 0.0 max row 0 delta [0. 0. 0. 0. 0.]
+advection 0.0 density L2 / Linf 0.0 0.0 max row 60 delta [0. 0. 0. 0. 0.]
+advection 0.0001173944504883 density L2 / Linf 5.260836461180539e-09 8.110441873654395e-09 max row 61 delta [ 0.0000000e+00 -1.9949802e-16  0.0000000e+00  0.0000000e+00
+  0.0000000e+00]
+advection 0.0002347889756313 density L2 / Linf 1.1006234092734497e-08 1.7613469349697652e-08 max row 62 delta [ 0.00000000e+00 -1.95327741e-16  0.00000000e+00  0.00000000e+00
+  0.00000000e+00]
+advection 0.0003521836172394 density L2 / Linf 1.7276965699913272e-08 2.7465542506988072e-08 max row 0 delta [0.00000000e+00 8.46659326e-17 0.00000000e+00 0.00000000e+00
+ 0.00000000e+00]
+advection 0.0004695781580649 density L2 / Linf 2.40807564158201e-08 3.77682984886718e-08 max row 1 delta [0.00000000e+00 1.12330525e-16 0.00000000e+00 0.00000000e+00
+ 0.00000000e+00]

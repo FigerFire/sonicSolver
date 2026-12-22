@@ -1,5 +1,5 @@
 /// @file SF_RAS.cpp
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief 在 RAS 模型的已有输运标量和场上更新初始化数据与闭合量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

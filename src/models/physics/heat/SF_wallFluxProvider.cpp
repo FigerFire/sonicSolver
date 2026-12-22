@@ -1,3 +1,6 @@
+/// @file
+/// @brief 将所选壁面热通量接入源项计算。
+
 #include "SF_wallFluxProvider.h"
 #include "SF_wallHeatSource.h"
 

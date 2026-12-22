@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>无滑移 Ghost · 从几何到首层残差</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:980px;padding:4vw;background:#f6f5f0;color:#153845;font:17px/1.7 system-ui,sans-serif}
+article{background:white;border:1px solid #d5dad9;border-radius:16px;padding:3%;margin:24px 0}h1,h2{line-height:1.35}h1{font-size:clamp(26px,4vw,40px)}h2{font-size:22px;margin-top:0}small,strong{color:#006e68}label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}input{flex:1;min-width:120px;accent-color:#007d75}output{font:bold 17px monospace}svg{display:block;width:100%;margin:16px 0;font:17px system-ui}p{margin:8px 0}.math{background:#eef6f4;border-left:4px solid #007d75;padding:12px;font-variant-numeric:tabular-nums}button{border:1px solid #20766e;background:white;color:#13625c;border-radius:8px;padding:8px 16px;cursor:pointer}footer{font-size:14px}
+input[type=radio]{flex:none;min-width:auto;width:17px;height:17px;margin:0}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:12px}
+fieldset{border:1px solid #c9dcd8;border-radius:10px;padding:8px 18px 12px;margin:0}
+fieldset label{cursor:pointer}legend{font-size:15px;color:#36505d;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid #dae2e3;padding:8px 4px}
+th:first-child,td:first-child{text-align:left}th{font-weight:550;color:#42636a}
+math,output{font-variant-numeric:tabular-nums}a{color:#006e68}footer{margin-top:16px}
+@media(max-width:550px){body{font-size:16px;padding:3vw}article{padding:14px}h2{font-size:19px}th,td{font-size:13px}}
+</style>
+<small>SONICSOLVER　/　ILW 学习手记</small>
+<h1>无滑移 Ghost，从镜像到分侧重构</h1>
+<p>前两图用解析例子解释速度和曲率。后两图演示薄板分侧，并展示 1～5 阶局部模板实测结果。</p>
+<article><h2>01　平壁 · 为什么镜像差了 0.02？</h2>
+<p>横轴是法向坐标 y，纵轴是切向速度 u。壁面 B 在原点，左侧是固体。取 u(y) = y − y²。</p>
+<label>离壁距离 d <input id="d" type="range" min="0.03" max="0.25" step=".01" value=".1"><output id="dv"></output></label>
+<svg id="flat" viewBox="0 0 680 385" role="img" aria-label="抛物线延拓与镜像点的差异"></svg>
+<div id="numbers" class="math" aria-live="polite"></div>
+<p>把 d 减半，镜像误差缩小到四分之一。刚才漏掉的正是 d²u″，这里 u″ = −2。</p></article>
+<article><h2>02　圆柱 · 为什么切平面上的零速度还不够？</h2>
+<p>取圆柱顶部为 B，x 沿切线，y 朝流体。选一个满足真实壁面零值的示例速度分量 w = r − R。移动供体 P，比较两种局部拟合。</p>
+<label>圆柱半径 R <input id="r" type="range" min="1" max="5" step=".1" value="2"><output id="rv"></output></label>
+<label>切向偏移 x <input id="x" type="range" min="0" max=".9" step=".01" value=".6"><output id="xv"></output></label>
+<svg id="curve" viewBox="0 0 680 320" role="img" aria-label="真实曲壁与切平面上的离壁距离"></svg>
+<div id="comparison" class="math" aria-live="polite"></div>
+<p>把 P 移到 x = 0，两种近似就会重合。拟合时即便 Ghost 在法线上，偏轴供体依然会把曲率信息带进来。</p></article>
+<article>
+<h2>03　薄板 · 同一个坐标可以读出两个压力吗？</h2>
+<p>这里把法向 y 画成横轴，从左到右分别是板下方和板上方。两侧选用不同的 Stokes 场。点一下读点方向，再看箭头第一次碰到的壁面。</p>
+<div class="choices">
+<fieldset><legend>板与网格</legend>
+<label><input name="shape" type="radio" value="node" checked>壁面经过节点</label>
+<label><input name="shape" type="radio" value="thin">两点之间的薄板</label>
+</fieldset>
+<fieldset><legend>本次从哪边读</legend>
+<label><input name="reader" type="radio" value="lo" checked>下侧 A 出发</label>
+<label><input name="reader" type="radio" value="hi">上侧 B 出发</label>
+</fieldset>
+</div>
+<svg id="sides" viewBox="0 0 680 230" role="img" aria-label="从流体读点沿模板方向到壁面的首次截交和虚拟点"></svg>
+<div id="trace" class="math" aria-live="polite"></div>
+<p>样本属于读点所在侧。切换方向后，另一个读点的物理状态保持不变。若流体侧提供的信息不足，求解器会报告矩阵缺秩。</p>
+<small>壁面点上的两个压力取自独立内核记录。有限厚度时的值按同一组 Stokes 解析式计算。薄板内部没有网格节点。</small>
+</article>
+
+<article>
+<h2>04　阶数 · 网格加密后，首层残差有多准？</h2>
+<p>固定平板位置 y = 0，在上下两侧最靠壁的点与解析导数比较。向右一格，网格间距减半。向下一条横线，误差减小十倍。</p>
+<label>局部目标阶 <input id="order" type="range" min="1" max="5" step="1" value="5"><output id="orderValue"></output></label>
+<div id="budget" class="math" aria-live="polite"></div>
+<svg id="rates" viewBox="0 0 680 400" role="img" aria-label="五档网格间距下的平板首层残差误差，纵轴为对数坐标"></svg>
+<table>
+<thead><tr><th>空间项</th><th>h = 0.005 最大误差</th><th>最后一段观测阶</th></tr></thead>
+<tbody id="measures"></tbody>
+</table>
+<p id="reading"></p>
+<small>图中使用局部制造解的未归一化绝对误差。各物理项尺度不同，比较同一条线加密前后的斜率才有意义。这里不含 RK4 时间误差。</small>
+</article>
+<button id="reset" type="button">恢复初始参数</button>
+<footer>圆柱图只说明几何关系。局部测量来自 2026-12-16 独立验收。<br><a href="../test/ghost1216/README.md">逐例设置</a> · <a href="../test/ghost1216/kernel.txt">原始误差数据</a> · <a href="ILW-no-slip-lesson.md">推导与代码</a></footer>
+<script>
+const $=id=>document.getElementById(id),teal='#007c70',orange='#c45320',ink='#244454',gray='#9baeb0'
+const line=(x,y,a,b,c=gray,w=1,dash='')=>'<line x1="'+x+'" y1="'+y+'" x2="'+a+'" y2="'+b+'" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+dash+'"/>'
+const txt=(x,y,s,c=ink)=>'<text x="'+x+'" y="'+y+'" fill="'+c+'">'+s+'</text>'
+const point=(x,y,c)=>'<circle cx="'+x+'" cy="'+y+'" r="5" fill="'+c+'"/>'
+const plot=(f,c)=>'<polyline points="'+Array.from({length:301},(_,i)=>f(i/300).join(',')).join(' ')+'" fill="none" stroke="'+c+'" stroke-width="3"/>'
+// Local manufactured solution. Columns are h and three pairs of |R-Rexact| and observed order.
+// Extracted from the RHS rows of test/ghost1216/kernel.txt, 2026-12-16.
+const samples=[
+ [[0.08,0.0678718796977,0,0.117517874722,0,0.0321077793419,0],[0.04,0.0102161186499,2.73196678312,0.0684189851897,0.780411599596,0.0148151409119,1.11585053962],[0.02,0.00859011541216,0.250097765821,0.0370113626265,0.886428454286,0.00667592540118,1.15003260954],[0.01,0.00600943130765,0.515449044371,0.0192611246414,0.942276308077,0.00212309696089,1.65279757369],[0.005,0.00320314175538,0.907740824246,0.00982675652353,0.970904727506,0.000517371371843,2.03689812854]],
+ [[0.08,0.0188574336968,0,0.0228335350397,0,0.15386333127,0],[0.04,0.00468287541437,2.00966679193,0.00688262725421,1.73012294741,0.00675042424035,4.51052746582],[0.02,0.00117754889798,1.99160768703,0.00189397768441,1.86154004682,0.000891539885409,2.9206069261],[0.01,0.000282646832622,2.05871453416,0.000497071817777,1.92989311753,0.000108408025411,3.03982777921],[0.005,0.0000685559114205,2.04364755325,0.000127343696823,1.96472675809,0.0000123920538173,3.12898434305]],
+ [[0.08,0.00840080800578,0,0.00410669414206,0,0.0166236999346,0],[0.04,0.000786310881567,3.41735637099,0.000643240931206,2.67454638519,0.000758534037221,4.45388378899],[0.02,0.0000820325927047,3.26083068783,0.0000902349632962,2.83360076488,0.0000272110293152,4.80095048333],[0.01,0.00000914119637027,3.16574232867,0.00001195655664,2.91588457347,0.0000027347961132,3.3146863455],[0.005,0.00000107262975549,3.09123081252,0.00000153903828726,2.95770094095,1.7127114079e-7,3.99707929732]],
+ [[0.08,0.00238223473107,0,0.000707995067853,0,0.0383295785922,0],[0.04,0.0000974251920873,4.61187689359,0.0000576272937457,3.61891513446,0.00081150385031,5.56171638666],[0.02,0.00000464049849329,4.39194317438,0.000004124338288,3.8045176945,0.0000312948308412,4.69660165671],[0.01,2.48121279893e-7,4.22516241432,2.76102182561e-7,3.90088847338,4.56780355375e-7,6.09827996139],[0.005,1.44594993032e-8,4.10095597065,1.78765485748e-8,3.94906216495,1.66818959404e-8,4.77514543723]],
+ [[0.08,0.000463720544096,0,0.000122796178838,0,0.0170996496154,0],[0.04,0.00000865201266542,5.74407605604,0.0000051307625506,4.58094859771,0.000820564909343,4.38120549319],[0.02,2.10714755093e-7,5.35967253111,1.8593665152e-7,4.78629017477,0.0000292523996393,4.80999057797],[0.01,5.87051987317e-9,5.16565926163,6.25819407407e-9,4.89292097072,5.0368008392e-7,5.85990348047],[0.005,1.74338105584e-10,5.07352842606,2.12978745751e-10,4.87696503021,1.7973662634e-8,4.80855135314]]
+]
+const centred=(x,y,s,c=ink)=>'<text text-anchor="middle" x="'+x+'" y="'+y+'" fill="'+c+'">'+s+'</text>'
+function drawPlate(){
+ const thin=document.querySelector('input[name=shape]:checked').value==='thin'
+ const above=document.querySelector('input[name=reader]:checked').value==='hi'
+ const a=thin?-.037:-.1,b=thin ? .063 : .1,half=thin ? .01 : 0
+ const left=104,right=576
+ const scale=y=>left+(y-a)/(b-a)*(right-left)
+ const src=above?b:a,target=thin?(above?a:b):0
+ const hit=above?half:-half,sgn=above?2:-1
+ const u=scale(src),v=scale(target),wall=scale(hit),dir=above?-1:1
+ const p0=5+.6*sgn,p=p0-.12*.25*sgn*(target-hit)
+ const other=above?4.4+.03*(a+half):6.2-.06*(b-half)
+ let shape=thin?'<rect x="'+scale(-half)+'" y="12" width="'+(scale(half)-scale(-half))+'" height="198" fill="#efe9dd"/>':''
+ shape+=line(32,128,650,128)+txt(646,117,'y')
+ for(const y of thin?[-half,half]:[0]) shape+=line(scale(y),12,scale(y),thin?210:168,ink,2)
+ shape+=line(u,75,wall,75,teal,3)
+ if(thin) shape+=line(wall,75,v,75,orange,3,'7 4')
+ shape+=line(v,75,v-10*dir,68,orange,3)+line(v,75,v-10*dir,82,orange,3)
+ shape+=line(u,81,u,126,teal,2,'4 4')+line(v,81,v,126,orange,2,'4 4')
+ shape+=centred(u,46,'流体读点',teal)+centred(v,46,'虚拟样本 G',orange)
+ shape+=point(left,128,above?gray:teal)+point(right,128,above?teal:gray)+point(wall,128,ink)+point(v,75,orange)
+ shape+=centred(left,158,'A　'+a.toFixed(3))+centred(right,158,'B　+'+b.toFixed(3))
+ shape+=centred(scale(0),192,thin?'厚 0.02':'壁面 y = 0')
+ $('sides').innerHTML=shape
+ $('trace').innerHTML=thin
+   ? '从 '+(above?'B':'A')+' 读到 '+(above?'A':'B')+' 的坐标。第一次碰壁在 y = '+hit.toFixed(2)+'。<br>沿本侧延拓的 p<sub>G</sub> = <b>'+p.toFixed(5)+'</b>，目标坐标原有的流体压力是 '+other.toFixed(5)+'。'
+   : '目标都是 y = 0，此次读到的压力为 <b>'+p0.toFixed(1)+'</b>，速度为 0。<br>下侧 p = 4.4，上侧 p = 6.2。两个虚拟样本同时存在。'
+}
+function drawOrders(){
+ const r=+$('order').value,m=r+1,rows=samples[r-1],last=rows[rows.length-1]
+ $('orderValue').value=r+' 阶'
+ $('budget').innerHTML='使用 <b>'+m+' 次</b>多项式，每个量有 '+((m+1)*(m+2)/2)+' 项。<br>样本误差目标 O(h<sup>'+(r+2)+'</sup>)，经过二阶导数后为 O(h<sup>'+r+'</sup>)。'
+ const X=i=>91+137*i,Y=e=>32-29.5*Math.log10(e)
+ let chart=txt(15,17,'最大绝对误差'),table=''
+ for(let i=0;i<=10;i++) chart+=line(76,32+i*29.5,655,32+i*29.5,'#dfe8e7')+txt(13,38+i*29.5,i?'1e−'+i:'1')
+ rows.forEach((v,i)=>{chart+=centred(X(i),356,v[0])})
+ chart+=centred(365,390,'局部网格间距 h')
+ const colors=[teal,orange,'#57479c']
+ const labels=['黏性动量','黏性能量','对流']
+ labels.forEach((label,j)=>{
+   const c=colors[j],a=1+2*j
+   rows.forEach((v,i)=>{
+     if(i) chart+=line(X(i-1),Y(rows[i-1][a]),X(i),Y(v[a]),c,2.4)
+     chart+=point(X(i),Y(v[a]),c)
+   })
+   table+='<tr><th style="color:'+c+'">● '+label+'</th><td>'+last[a].toExponential(3)+'</td><td>'+last[a+1].toFixed(3)+'</td></tr>'
+ })
+ $('rates').innerHTML=chart
+ $('measures').innerHTML=table
+ $('reading').textContent=r===5
+   ? '测到的 5.074、4.877 和 4.809 都是平板首层的空间观测阶。它们不能直接说明整场或圆柱也有五阶。'
+   : '曲线对应第 '+r+' 阶壁面设置。对流一直用 StateWENO5，黏性一直用 Central6。改变的是它们在跨壁位置读到的样本。'
+}
+function draw(){
+ drawPlate()
+ drawOrders()
+ const d=+$('d').value,R=+$('r').value,x=+$('x').value
+ $('dv').value=d.toFixed(2);$('rv').value=R.toFixed(1);$('xv').value=x.toFixed(2)
+ const X=z=>340+1020*z,Y=z=>155-610*z,F=z=>z-z*z,I=F(d),G=F(-d)
+ $('flat').innerHTML='<rect x="20" y="12" width="320" height="355" fill="#f3f0e9"/>'+line(24,155,656,155)+line(340,12,340,370)+txt(36,38,'固体延拓区')+txt(606,38,'流体')+txt(350,27,'u')+txt(645,145,'y')+txt(350,177,'B')+
+ plot(t=>{let z=.56*t-.28;return [X(z),Y(F(z))]},teal)+line(X(d),Y(I),X(-d),Y(-I),orange,2,'6 4')+line(X(-d),Y(-I),X(-d),Y(G),orange,3)+point(X(d),Y(I),teal)+point(X(-d),Y(-I),orange)+point(X(-d),Y(G),teal)+txt(X(d)-9,Y(I)-12,'I',teal)+txt(X(-d)-40,Y(-I)-13,'镜像',orange)+txt(X(-d)-46,Y(G)+25,'真实 G',teal)
+ $('numbers').innerHTML='供体 u(d) = '+I.toFixed(4)+'　镜像 = '+(-I).toFixed(4)+'<br>修正后 u(−d) = '+(-I).toFixed(4)+' − '+(2*d*d).toFixed(4)+' = <b>'+G.toFixed(4)+'</b>'
+ const A=z=>340+300*z,B=z=>93-300*z,W=z=>Math.sqrt(R*R-z*z)-R,h=.12
+ $('curve').innerHTML=line(30,93,650,93,orange,2,'6 4')+line(340,10,340,290)+txt(352,25,'y')+txt(643,83,'x')+txt(282,81,'B')+txt(50,67,'切平面',orange)+plot(t=>{let z=1.96*t-.98;return[A(z),B(W(z))]},teal)+txt(220,265,'圆柱内部')+line(A(x),B(h),A(x),B(W(x)),gray,2,'4 3')+point(A(x),B(h),teal)+txt(A(x)+9,B(h)-8,'P',teal)+point(A(x),B(W(x)),teal)
+ $('comparison').innerHTML='P = ('+x.toFixed(2)+', 0.12)　精确 w = '+(Math.hypot(R+h,x)-R).toFixed(5)+'<br>平面近似 y = 0.12000　曲率修正 y + x²/(2R) = <b>'+(h+x*x/(2*R)).toFixed(5)+'</b>'
+}
+document.querySelectorAll('input').forEach(e=>e.oninput=draw)
+$('reset').onclick=()=>{$('d').value=.1;$('x').value=.6;$('r').value=2;$('order').value=5
+ document.querySelector('input[name=reader][value=lo]').checked=true
+ document.querySelector('input[name=shape][value=node]').checked=true
+ draw()}
+draw()
+</script></html>

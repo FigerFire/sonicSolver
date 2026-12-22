@@ -6,6 +6,8 @@
 namespace SF::System::OpIds {
 
 inline constexpr const char* PressurePrepare = "pressure.prepare";
+inline constexpr const char* ProjectionStageBegin = "pressure.stage.begin";
+inline constexpr const char* ProjectionStageEnd = "pressure.stage.end";
 inline constexpr const char* PressureStepBegin = "pressure.step.begin";
 inline constexpr const char* PressureIterationBegin = "pressure.iteration.begin";
 inline constexpr const char* MomentumAssemble = "momentum.assemble";

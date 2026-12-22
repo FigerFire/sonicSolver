@@ -1,5 +1,5 @@
 /// @file SF_massTransfer.cpp
-/// @brief 双欧拉相间力、热或质量传递闭式模型实现。
+/// @brief 计算双欧拉相间质量交换及其关联贡献。
 
 #include "SF_interphase.h"
 

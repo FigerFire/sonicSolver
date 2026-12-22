@@ -32,6 +32,8 @@ struct BoundaryMetadata {
     std::map<std::string, BCType> faceMarkers;
     std::vector<int> cellType;
     std::vector<unsigned char> solverMask;
+    /// Signed Cartesian outward direction, encoded as ±(axis+1). Zero is not an integrated slip node.
+    std::vector<signed char> slipWallNormals;
     std::vector<unsigned char> communicationHaloMask;
     /// @brief interior 点对应的全局 Eulerian 自由度；ghost 默认为 -1。
     std::vector<int> globalDofId;

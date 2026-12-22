@@ -1,0 +1,16 @@
+# Authoritative EOS and transport properties. mu is dynamic viscosity [Pa s].
+SonicFile:
+  object: models
+  type: thermoDynamics
+thermoDynamics:
+  equationOfState: perfectGas
+  thermo: hConst
+  transport: sutherland
+properties:
+  equationOfState:
+    gamma: 1.4016427921223478
+    R: 287.697668448209
+  transport:
+    As: 1.512e-6
+    Ts: 120
+    Pr: 0.75

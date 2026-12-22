@@ -1,0 +1,14 @@
+{
+  "SonicFile": {
+    "object": "models",
+    "type": "registry"
+  },
+  "thermoDynamics": {
+    "type": "thermoDynamics",
+    "file": "models/thermoDynamics.yaml"
+  },
+  "turbulence": {
+    "type": "turbulence",
+    "file": "models/turbulence.yaml"
+  }
+}

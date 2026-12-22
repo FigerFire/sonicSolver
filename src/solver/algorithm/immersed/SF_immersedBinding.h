@@ -1,3 +1,6 @@
+/// @file
+/// @brief 把 IBM 约束和边界准备所需的运行资源接到计划已选的操作。
+
 #pragma once
 #include "core/interfaces/SF_solverStepper.h"
 #include "solver/run/SF_planExecutor.h"

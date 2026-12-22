@@ -1,3 +1,6 @@
+/// @file
+/// @brief 按 WHICH 已选方法查找数值实现并核对所需能力。
+
 #include "core/system/SF_operationIds.h"
 #include "SF_providerCatalog.h"
 
@@ -59,8 +62,6 @@ ProviderCatalog ProviderCatalog::builtIn() {
     catalog.add({"closure.sst-nonlocal",{OperationCapability::ScalarExplicit}});
     catalog.add({"flow.homogeneous",{OperationCapability::ConservativeExplicit,OperationCapability::PhysicalTimeCommit}});
     catalog.add({"interface.level-set",{OperationCapability::LevelSetExecution}});
-    catalog.add({"flow.turbulence-closure",{OperationCapability::SingleFluidTurbulenceClosure}});
-    catalog.add({"flow.turbulence",{OperationCapability::SingleFluidTurbulenceTransport}});
     catalog.add({"flow.conservative",{
         OperationCapability::PhysicalTimeCommit,
         OperationCapability::ConservativeExplicit,
@@ -88,7 +89,7 @@ ProviderCatalog ProviderCatalog::builtIn() {
         OperationCapability::PhysicalTimeCommit,
         OperationCapability::EulerianPhaseExecution,
         OperationCapability::PressureLinearSolve}});
-    catalog.add({"ibm.constraint",{OperationCapability::ImmersedConstraint}});
+
     return catalog;
 }
 } // namespace SF::System

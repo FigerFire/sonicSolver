@@ -33,8 +33,8 @@ int executeSingle(
             caseConfig,initialOutputOnly,localBlockId);
     }
     const auto run=[&](State::StateBundle& state,FDM::SolverServices services,
-                       const Time::DriverCallbacks& callbacks) {
-        return executeEquations(solverConfig,system,state,std::move(services),caseConfig.time,callbacks);
+                       const Time::DriverCallbacks& callbacks,const std::function<bool()>& afterBind={}) {
+        return executeEquations(system,state,std::move(services),caseConfig.time,callbacks,afterBind);
     };
     const int packed=System::requiredPackedComponents(system.executableSystem.state,plan.compiledProgram,"conservative");
     const auto* pressure=System::requiredPressureInputs(System::programOf(system));
@@ -74,7 +74,7 @@ int execute(const System::ResolvedSimulationSystem& system,
             const RunRequest& request) {
     if (env.domain == DomainKind::DistributedMultiPatch) {
         if (system.executableSystem.immersed
-            && system.executableSystem.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic)
+            && system.executableSystem.immersed->wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip)
             throw std::runtime_error("stationaryNoSlipAdiabatic requires a single physical patch; composite/distributed wall ports are Unsupported.");
         return executeMulti(
             env.parallelMesh, *env.writer, *env.parallel, env.compositeIBM,

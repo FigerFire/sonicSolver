@@ -1,18 +1,14 @@
-add_library(SF_guiGeometry STATIC
-    SF_editor.cpp
-    SF_editor.h
-    SF_Geometry.h
-    SF_GeometryPanel.cpp
-    SF_GeometryPanel.h
+# Geometry and Mesh share the native block editor and preview widgets.
+add_library(SF_guiBlockWorkspace STATIC
+    SF_blockPage.cpp
+    SF_blockPage.h
+    SF_sketchModel.cpp
+    SF_sketchModel.h
+    SF_sketchWorkspace.cpp
+    SF_sketchWorkspace.h
+    SF_blockMeshWorkspace.cpp
+    SF_blockMeshWorkspace.h
 )
-
-target_include_directories(SF_guiGeometry PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
-
-target_link_libraries(SF_guiGeometry PUBLIC
-    Qt${QT_VERSION_MAJOR}::Widgets
-    SF_guiIO
-)
-
-set_lib_output(SF_guiGeometry gui)
+target_include_directories(SF_guiBlockWorkspace PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(SF_guiBlockWorkspace PUBLIC SF_guiWorkspace SF_guiVTKView)
+set_lib_output(SF_guiBlockWorkspace gui)

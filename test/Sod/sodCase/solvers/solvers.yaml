@@ -17,9 +17,3 @@ equations:
 state:
   type: stateRegistry
   file: solvers/state.yaml
-equationRegistry:
-  type: equationRegistry
-  file: solvers/equationRegistry.yaml
-execution:
-  type: algorithmRegistry
-  file: solvers/execution.yaml

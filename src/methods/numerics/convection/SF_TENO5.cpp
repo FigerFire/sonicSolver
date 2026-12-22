@@ -1,5 +1,5 @@
 /// @file SF_TENO5.cpp
-/// @brief WENO/TENO/对流重建数值格式实现。
+/// @brief 用五点模板和 TENO 光滑度选择计算标量重构值。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

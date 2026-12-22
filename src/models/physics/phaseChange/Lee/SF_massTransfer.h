@@ -10,6 +10,9 @@
 ///   冷凝 (T < Tsat): mdot = Cc * alpha_v * rho_v * (Tsat - T) / Tsat
 ///
 /// 调用 numerics 和 math 模块进行状态检查和迭代。
+///
+/// @par 接口约定
+/// 先用 patch 或位置选择实际支撑，再计算热量或相间质量贡献。不能把 patch 选择器的输出当作已装配的源项。
 
 #pragma once
 

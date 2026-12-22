@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_denseLU.h
 /// @brief 小型稠密矩阵的带部分主元 LU；奇异时报告错误，不修改主元。
+///
+/// @par 接口约定
+/// factor 接受按行排列的方阵并保存带主元的分解，solve 对同维右端项返回解向量，可复用同一次分解。
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -9,6 +12,7 @@
 namespace SF::Math {
 class DenseLU {
 public:
+    /// @brief 接收 n×n 的行主序矩阵，替换本对象内的 LU 和主元序列；奇异主元报错。
     void factor(std::vector<double> values,int n) {
         if(n<=0 || values.size()!=static_cast<size_t>(n*n))
             throw std::runtime_error("DenseLU invalid dimensions.");
@@ -30,6 +34,7 @@ public:
             }
         }
     }
+    /// @brief 对长度为 n 的右端项应用已保存的分解并返回解，不改变因子。
     std::vector<double> solve(std::vector<double> x) const {
         if(n_<=0 || x.size()!=static_cast<size_t>(n_))
             throw std::runtime_error("DenseLU invalid right-hand side.");

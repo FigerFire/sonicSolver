@@ -3,6 +3,9 @@
 /// @file SF_transformation.h
 /// @brief RawEquationSystem 到 ExecutableEquationSystem 的统一 transformation contract。
 ///        Transformation IR（descriptor/match/record）也在此声明。
+///
+/// @par 接口约定
+/// 变换读写方程系统描述后生成可执行数学。应用变换不等于运行由该数学编译出来的求解步骤。
 
 #include "core/system/SF_transformationTypes.h"
 #include "core/system/SF_solveProgram.h"

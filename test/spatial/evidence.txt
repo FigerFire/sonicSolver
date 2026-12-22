@@ -1,0 +1,50 @@
+box
+[SF] IBM STL loaded: 16 triangle(s), watertight=true, normals=outward
+[SF] IBM exact distance seeds: 726
+[SF] IBM Eikonal sweep cycles: 2
+[SF] IBM fluid cells: 3327
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=5274 minDonors=144 maxGain=8.58809 maxConstraint=3.61858e-16 maxReproduction=9.75041e-15 single=5265 edges=9 corners=0 geometryTolerance=1e-10 normalJumpBound=0
+[SF] IBM side-specific face stencils: 1380
+[SF] IBM disconnected faces: 0
+0 3327 sums 4075.574999999787 0.0 0.0 0.0 842770687.5000001 maxU 0.0 L2 0.0 rho 1.225 1.225 p 101325.0 101325.0
+1 3327 sums 4075.574999999787 2.6634670207785543e-18 -1.0341779422448354e-18 -1.4996962982747519e-18 842770687.5000001 maxU 3.3382493932017387e-19 L2 4.908869785707146e-18 rho 1.225 1.225 p 101325.0 101325.0
+sheet
+[SF] IBM STL loaded: 2 triangle(s), watertight=false, normals=outward
+[SF] IBM exact distance seeds: 442
+[SF] IBM Eikonal sweep cycles: 2
+[SF] IBM fluid cells: 3375
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=2072 minDonors=324 maxGain=7.83769 maxConstraint=3.6125e-16 maxReproduction=9.70891e-15 single=2072 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0
+[SF] IBM side-specific face stencils: 552
+[SF] IBM disconnected faces: 16
+0 3375 sums 4134.374999999797 0.0 0.0 0.0 854929687.5000001 maxU 0.0 L2 0.0 rho 1.225 1.225 p 101325.0 101325.0
+1 3375 sums 4134.374999999797 2.54607112803024e-18 -1.7266195576813216e-18 -1.3646278870018655e-18 854929687.5000001 maxU 3.3382493851747275e-19 L2 4.978510974666921e-18 rho 1.225 1.225 p 101325.0 101325.0
+cylinder
+[SF] IBM STL loaded: 200 triangle(s), watertight=true, normals=outward
+[SF] IBM exact distance seeds: 610
+[SF] IBM Eikonal sweep cycles: 2
+[SF] IBM fluid cells: 3335
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=4320 minDonors=293 maxGain=7.6899 maxConstraint=1.04178e-15 maxReproduction=7.75549e-15 single=4320 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.209546
+[SF] IBM side-specific face stencils: 1307
+[SF] IBM disconnected faces: 0
+0 3335 sums 4085.3749999997863 0.0 0.0 0.0 844797187.5000001 maxU 0.0 L2 0.0 rho 1.225 1.225 p 101325.0 101325.0
+1 3335 sums 4085.3749999997863 3.08596266870456e-18 -1.2619387879801832e-18 -1.1587965982736697e-18 844797187.5000001 maxU 3.3382493851746996e-19 L2 4.930758190297678e-18 rho 1.225 1.225 p 101325.0 101325.0
+wing
+[SF] IBM STL loaded: 200 triangle(s), watertight=true, normals=outward
+[SF] IBM exact distance seeds: 597
+[SF] IBM Eikonal sweep cycles: 2
+[SF] IBM fluid cells: 3355
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=3974 minDonors=306 maxGain=11.0812 maxConstraint=9.20516e-16 maxReproduction=5.89778e-15 single=3974 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.0570539
+[SF] IBM side-specific face stencils: 1140
+[SF] IBM disconnected faces: 4
+0 3355 sums 4109.87499999979 0.0 0.0 0.0 849863437.5000001 maxU 0.0 L2 0.0 rho 1.225 1.225 p 101325.0 101325.0
+1 3355 sums 4109.87499999979 2.407582947599507e-18 -1.796927965752191e-18 -1.1594422264710483e-18 849863437.5000001 maxU 3.338249385174727e-19 L2 4.94851364405136e-18 rho 1.225 1.225 p 101325.0 101325.0
+sphere
+[SF] IBM STL loaded: 128 triangle(s), watertight=true, normals=outward
+[SF] IBM exact distance seeds: 467
+[SF] IBM Eikonal sweep cycles: 2
+[SF] IBM fluid cells: 3350
+[SF] IBM ViscousCompatibility: order=1 degree=2 slots=2942 minDonors=289 maxGain=5.62048 maxConstraint=8.69708e-16 maxReproduction=4.21885e-15 single=2942 edges=0 corners=0 geometryTolerance=1e-10 normalJumpBound=0.132262
+[SF] IBM side-specific face stencils: 1099
+[SF] IBM disconnected faces: 0
+0 3350 sums 4103.749999999788 0.0 0.0 0.0 848596875.0000001 maxU 0.0 L2 0.0 rho 1.225 1.225 p 101325.0 101325.0
+1 3350 sums 4103.749999999788 2.6198952713266895e-18 -1.749098944870681e-18 -1.0519466652031497e-18 848596875.0000001 maxU 3.3382493851747266e-19 L2 4.954303623593364e-18 rho 1.225 1.225 p 101325.0 101325.0

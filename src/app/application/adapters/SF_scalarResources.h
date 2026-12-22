@@ -1,4 +1,5 @@
 #pragma once
+/// @file
 /// @brief 持有命名标量的唯一物理数组及边界端口；不持有 clock、stage workspace 或执行循环。
 #include "core/field/SF_scalarField.h"
 #include "core/interfaces/SF_scalarEquationData.h"

@@ -43,9 +43,6 @@ void requirePositiveState(
     double secondFloor,
     int i, int j, int k);
 
-void buildWallDistance(
-    const Physics::PhaseSystems::PhaseSystem& system,
-    const FDM::TurbulenceConfig& config,
-    PhaseEquationState& state);
+
 
 } // namespace SF::Turbulence::ModelOps

@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_pressureConfigTypes.h
 /// @brief 压力基耦合算法配置值对象。
+///
+/// @par 接口约定
+/// 配置查询返回已选的边界或算法类型。名称转换供配置和显示使用；实际是否可执行还依赖编译结果及运行资源。
 
 #include "core/config/types/SF_linearSolverConfigTypes.h"
 
@@ -33,10 +36,6 @@ inline const char* toString(PhaseConvectionScheme scheme) {
 
 /// @brief 压力基工作流和各方程线性求解配置。
 struct PressureCouplingConfig {
-    PressureCouplingPreset preset = PressureCouplingPreset::PIMPLE;
-    int outerCorrectors = 1;
-    int pressureCorrectors = 1;
-    int nonOrthogonalCorrectors = 0;
     double momentumRelaxation = 1.0;
     double pressureRelaxation = 1.0;
 };
@@ -77,9 +76,7 @@ struct PressureCorrectionConfig {
 /// @param config 待校验的压力基工作流配置。
 inline void validatePressureCorrectionConfig(const PressureCorrectionConfig& config) {
     const auto& coupling = config.coupling;
-    if (coupling.outerCorrectors <= 0 || coupling.pressureCorrectors <= 0
-        || coupling.nonOrthogonalCorrectors < 0
-        || !std::isfinite(coupling.momentumRelaxation)
+    if (!std::isfinite(coupling.momentumRelaxation)
         || coupling.momentumRelaxation <= 0.0
         || coupling.momentumRelaxation > 1.0
         || !std::isfinite(coupling.pressureRelaxation)
@@ -93,18 +90,8 @@ inline void validatePressureCorrectionConfig(const PressureCorrectionConfig& con
         || !std::isfinite(config.absoluteTolerance)
         || config.absoluteTolerance < 0.0) {
         throw std::invalid_argument(
-            "Registered pressure configuration has invalid corrector or relaxation controls.");
+            "Registered pressure configuration has invalid relaxation or tolerance controls.");
     }
-    if (coupling.preset == PressureCouplingPreset::PISO
-        && coupling.outerCorrectors != 1)
-        throw std::invalid_argument(
-            "PISO does not define an outer fixed-point iteration; "
-            "use PIMPLE for outerCorrectors > 1.");
-    if (coupling.preset == PressureCouplingPreset::SIMPLE
-        && coupling.pressureCorrectors != 1)
-        throw std::invalid_argument(
-            "SIMPLE uses one pressure correction per outer iteration; "
-            "use PIMPLE for multiple inner pressure corrections.");
     if (config.reference.referenceCell < 0
         || !std::isfinite(config.reference.referencePressure)) {
         throw std::invalid_argument(

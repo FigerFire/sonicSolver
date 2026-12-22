@@ -3,6 +3,9 @@
 /// @file SF_numericalSystem.h
 /// @brief WHICH — 数学 term 到 built-in numerical recipe 的冻结绑定。
 ///        NumericalCompiler 的冻结输出；不持有 Field、MPI 或执行循环。
+///
+/// @par 接口约定
+/// 算子绑定要定位到具体方程中的出现位置；相同算子名可以在不同位置使用不同的方法。
 
 #include "core/config/SF_configTypes.h"
 #include "core/system/SF_equationIR.h"
@@ -14,6 +17,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,14 +56,18 @@ struct PhaseNumericalConfig {
 };
 
 
-/// @brief Frozen inputs for constant-density pressure operations.
-/// rhoConst remains in CompiledStateRealization; this value contains only numerical inputs.
+/// @brief 压力校正的数值输入。主变量、密度、边界及校正操作由各自的绑定提供。
 struct PressureNumericalConfig {
     double velocityRelaxation = 1.0;
     double pressureRelaxation = 1.0;
 
     FDM::PressureReference reference;
     FDM::LinearSolverConfig pressureLinear;
+
+    static PressureNumericalConfig from(const FDM::PressureCorrectionConfig& config) {
+        return {config.coupling.momentumRelaxation,config.coupling.pressureRelaxation,
+                config.reference,config.linear.pressure};
+    }
 };
 
 /// @brief A frozen Equation AST occurrence bound to its spatial provider.
@@ -81,11 +89,13 @@ struct CompiledSpatialBinding {
     std::string provider;
     std::string providerOwner;
     bool compiledDataAvailable = false;
-    PrimitiveMomentumSource primitiveSource;
+    CompiledAcceleration primitiveSource;
     ConservativeSourceKernel conservativeSource;
     StageConservativeSource stageSource;
     FieldSource fieldSource;
     PrimitiveMomentumSpatialTerm primitiveSpatial = nullptr;
+    /// @brief Cell 动量的黏性公式。边界和面牵引工作区消费同一份编译结果。
+    std::optional<FDM::ViscousForm> viscousForm;
     double coefficient=1.0;
     /// @brief 实际应力系数输入；空值使用已编译常量。
     std::string coefficientState;double constantCoefficient=1;
@@ -98,7 +108,7 @@ struct CompiledSpatialBinding {
               std::optional<FDM::TermRecipe> boundRecipe,
               std::string providerId, std::string owner,
               bool dataAvailable,
-              PrimitiveMomentumSource sourceEvaluator = {},
+              CompiledAcceleration sourceEvaluator = {},
               ConservativeSourceKernel conservativeEvaluator = {},
               PrimitiveMomentumSpatialTerm spatialEvaluator = nullptr)
         : formulaId(std::move(formula)),
@@ -124,16 +134,31 @@ struct CompiledRecipeBinding {
     std::string consumerId;
 };
 
-/// @brief 守恒空间装配的静态输入；动态 EOS/物性仍从已绑定模型读取。
-struct ConservativeExecutionInputs {
-    FDM::IBMBoundaryScheme ibmBoundary;
+/// @brief 空间支撑的共同选择。外边界、浸入几何和共享面策略不要求守恒量存储。
+/// @details 联立求值的方程、物性和发布点由 BoundaryClosureContract 声明。
+struct BoundaryExecutionInputs {
+    FDM::BoundaryConfig exteriorBoundary;
+    FDM::GhostReconstruction ghostReconstruction;
     FDM::InterfaceFluxPolicy interfaceFlux;
-    int ilwOrder;
+};
+/// @brief 仅守恒空间装配需要的近壁通量和物性输入。动态 EOS/物性仍从已绑定模型读取。
+struct ConservativeExecutionInputs {
+    FDM::IBMNearWallFlux ibmBoundary;
+    std::optional<FDM::FluxSplitter> nearWallFlux;
     double molecularViscosity,prandtl,caloricGamma,gasConstant;
     std::string origin;
+    /// @brief 仅当守恒量校正实际绑定到压力操作时存在。独立 U,p 的响应由 pressureOperator 绑定。
+    std::optional<PressureNumericalConfig> pressureCorrection;
 };
 struct CompiledNumericalSystem {
+    std::optional<BoundaryExecutionInputs> boundary;
     std::optional<ConservativeExecutionInputs> conservative;
+
+    /// @return 空间编译后由本系统持有的选择。缺少编译结果时禁止回读 case 默认值。
+    const BoundaryExecutionInputs& boundaryInputs() const {
+        if(!boundary) throw std::logic_error("Boundary execution inputs were not resolved at composition");
+        return *boundary;
+    }
 
     std::shared_ptr<const SF::ThermophysicalContract> thermophysical;
     FDM::NumericalRecipeSet recipes;
@@ -143,6 +168,10 @@ struct CompiledNumericalSystem {
     std::optional<CompiledFaceFlux> facePrediction;
     std::optional<PressureNumericalConfig> pressureOperator;
     std::optional<PhaseNumericalConfig> phaseOperator;
+    /// @brief 已选的速度响应、面预测和压力约束需要在每个显式阶段投影。具体调用与作用域由 HOW 编译核对。
+    bool projectedStages() const {
+        return pressureOperator && facePrediction && time.recipe.stageCount()>1;
+    }
     std::vector<CompiledSpatialBinding> operators;
     std::vector<CompiledRecipeBinding> recipeBindings;
     int requiredHaloWidth = 0;

@@ -2,6 +2,9 @@
 
 /// @file SF_canonicalFace.h
 /// @brief 结构网格唯一有向面的几何、索引和 owner-neighbour 符号契约。
+///
+/// @par 接口约定
+/// 面度量包含方向和面积信息。用 cofactor 投影得到的通量不能再按单位法向通量重复乘面积。
 
 #include "SF_field.h"
 
@@ -115,6 +118,15 @@ inline Geometry geometry(
             result.cofactor[(size_t)axis]/result.area;
     }
     return result;
+}
+
+/// @brief 给定面速度与 lower→upper 面积向量的点积 [m³/s]，不插值相邻点。
+/// @param[in] velocity 按全局笛卡尔分量读取已经发布的面速度 [m/s]。
+template<class Read>
+inline double volumeFlux(const std::array<double,3>& area,Read velocity) {
+    double flux=0.;
+    for(int c=0;c<3;++c) flux+=velocity(c)*area[c];
+    return flux;
 }
 
 /// @brief 将 lower->upper 通量转换为指定相邻单元的外向通量。

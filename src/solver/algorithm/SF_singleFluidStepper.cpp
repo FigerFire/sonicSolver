@@ -1,3 +1,6 @@
+/// @file
+/// @brief 接入借用的状态、操作表及已编译计划，通过执行器推进单流体计算。
+
 #include "SF_singleFluidStepper.h"
 #include "SF_singleFluidBinding.h"
 #include "core/system/SF_operationIds.h"
@@ -5,24 +8,14 @@
 #include <stdexcept>
 #include <utility>
 namespace SF::SolverAlgorithm {
-SingleFluidStepper::SingleFluidStepper(const FDM::SolverConfig& config,
-    const System::ExecutableEquationSystem& equations,const System::CompiledNumericalSystem& numerics,
-    const System::CompiledSolvePlan& plan,const System::RuntimeRequirements& runtime)
-    :pressureGamma_(0.0),executable_(equations),numerics_(numerics),solve_(plan),runtime_(runtime) {
-    // Constant-density boundaries belong to the selected PressureOperators;
-    // the conservative Applicator/corrector inputs have no consumer there.
-    if(!System::requiredPressureInputs({equations,numerics,plan,runtime})) {
-        boundaries_=config.boundaries;pressure_=config.pressure;
-        pressureGamma_=config.numerics.idealGasGamma;
-    }
-}
+SingleFluidStepper::SingleFluidStepper(System::Program program) : program_(program) {}
 
 void SingleFluidStepper::bindServices(FDM::SolverServices services) {
     if (servicesBound_) throw std::runtime_error("SingleFluidStepper services are already bound for this lifecycle.");
     services_=services;servicesBound_=true;
 }
 void SingleFluidStepper::bindSolvePlan(const System::CompiledSolvePlan& plan) {
-    if (solvePlanBound_ || &plan!=&solve_) throw std::runtime_error("SingleFluidStepper requires its unbound resolved plan.");
+    if (solvePlanBound_ || &plan!=&program_.solve) throw std::runtime_error("SingleFluidStepper requires its unbound resolved plan.");
     solvePlanBound_=true;
 }
 void SingleFluidStepper::prepare(FDM::SolverState& state) {
@@ -33,10 +26,9 @@ void SingleFluidStepper::prepare(FDM::SolverState& state) {
     boundPatchIdentities_=state_->patches;
     maximumTimeStep_=state.maximumTimeStep;
     if (services_.executionRuntime) services_.executionRuntime->attachState(*state_);
-    realizedState_=System::realizeState(executable_.state,runtime_,*state_,solve_.compiledProgram.stateViews);
-    bindSingleFluidOperations(operations_,boundaries_,pressure_,pressureGamma_,executable_,numerics_,solve_,runtime_,
-                             *state_,services_,realizedState_,maximumTimeStep_);
-    for (const auto& binding:runtime_.operationBindings) {
+    realizedState_=System::realizeState(program_.state,program_.runtime,*state_,program_.solve.compiledProgram.stateViews);
+    bindSingleFluidOperations(operations_,program_,*state_,services_,realizedState_,maximumTimeStep_);
+    for (const auto& binding:program_.runtime.operationBindings) {
         if (binding.operation!=System::OpIds::TimeCommit) continue;
         if (binding.status!=System::BindingStatus::Resolved)
             throw std::runtime_error("Physical clock commit has no frozen provider binding.");
@@ -44,7 +36,7 @@ void SingleFluidStepper::prepare(FDM::SolverState& state) {
             state_->time+=state_->dt;++state_->step;emitTimeStep();
         });
     }
-    Run::PlanExecutor::sealBindings(solve_,operations_);
+    Run::PlanExecutor::sealBindings(program_.solve,operations_);
     prepared_=true;
 }
 void SingleFluidStepper::emitTimeStep() {
@@ -82,7 +74,7 @@ FDM::StepResult SingleFluidStepper::advance(FDM::SolverState& state) {
         throw std::runtime_error("Participating patch identities changed after immutable runtime binding.");
     maximumTimeStep_=state.maximumTimeStep;
     const Run::PlanTraceContext trace{state_->step,state_->time,&state_->dt};
-    Run::PlanExecutor::execute(solve_,operations_,&trace);
+    Run::PlanExecutor::execute(program_.solve,operations_,&trace);
     result.accepted=true;result.dt=state_->dt;result.time=state_->time;result.step=state_->step;
     return result;
 }

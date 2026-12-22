@@ -42,18 +42,31 @@ FDM::ScalarEquationData boundaryData(const Field& field,const Model::FieldDescri
     if(cellVolume) {
         for(const auto& item:descriptor.boundaries.items()) {
             const auto type=item.value().at("type").get<std::string>();
+            if(item.value().contains("timeDerivative"))
+                throw std::invalid_argument("Cell boundary has no time-dependent data port: "+descriptor.symbol+"/"+item.key());
             if(type=="empty")continue;
-            if(type!="fixedValue" && type!="zeroGradient")throw std::runtime_error("Cell boundary supports fixedValue/zeroGradient only: "+descriptor.symbol);
-            FDM::CellBoundaryData bc;bc.kind=type=="fixedValue"?FDM::ScalarBoundaryKind::FixedValue:FDM::ScalarBoundaryKind::ZeroGradient;
+            const bool stationary=descriptor.symbol=="U" && components==3 && (type=="noSlip" || type=="noSlipWall");
+            if(!stationary && type!="fixedValue" && type!="zeroGradient")
+                throw std::runtime_error("Cell boundary supports fixedValue/zeroGradient and stationary noSlip for U only: "+descriptor.symbol);
+            FDM::CellBoundaryData bc;
+            bc.patch=item.key();
+            bc.kind=type=="zeroGradient"?FDM::ScalarBoundaryKind::ZeroGradient:FDM::ScalarBoundaryKind::FixedValue;
             bc.cells=field.getSet(item.key());
             if(type=="fixedValue")bc.value=fieldValue(item.value().at("value"),components,"fields/"+descriptor.name+"/"+item.key());
+            if(stationary) {
+                Model::Schema{{{"type","string",true},{"value","array",false}},false}.validate(
+                    item.value(),"fields/"+descriptor.name+"/"+item.key());
+                if(item.value().contains("value") && item.value().at("value")!=Model::Parameters::array({0.,0.,0.}))
+                    throw std::invalid_argument("Cell noSlip requires stationary zero velocity: "+item.key());
+                bc.value.assign(3,0.);
+            }
             data.cellBoundary.push_back(std::move(bc));
         }
         return data;
     }
     for(const auto& item:descriptor.boundaries.items()) {
         const auto source="fields/"+descriptor.name+"/boundaries/"+item.key();
-        Model::Schema{{{"type","string",true},{"value","any"}},false}.validate(item.value(),source);
+        Model::Schema{{{"type","string",true},{"value","any"},{"timeDerivative","any"},{"q","number"}},false}.validate(item.value(),source);
         const auto type=item.value().at("type").get<std::string>();
         if(type=="empty") {
             const auto set=field.getAllSets().find(item.key());
@@ -64,10 +77,31 @@ FDM::ScalarEquationData boundaryData(const Field& field,const Model::FieldDescri
                 if(!inactive)throw std::runtime_error(source+": empty may only label an inactive dimension face");
             }continue;
         }
-        if(type!="fixedValue" && type!="zeroGradient")throw std::runtime_error(source+": native scalar provider supports fixedValue/zeroGradient only.");
-        const auto kind=type=="fixedValue"?FDM::ScalarBoundaryKind::FixedValue:FDM::ScalarBoundaryKind::ZeroGradient;
-        if(type=="fixedValue" && !item.value().contains("value"))throw std::runtime_error(source+": fixedValue requires value.");
-        const auto value=type=="fixedValue"?fieldValue(item.value().at("value"),components,source):std::vector<double>(components,0);
+        using Kind=FDM::ScalarBoundaryKind;
+        const bool noSlip=type=="noSlipWall" || type=="noSlip";
+        std::optional<ThermalBCType> thermal;
+        if(type=="fixedTemperature") thermal=ThermalBCType::FixedTemperature;
+        if(type=="adiabatic") thermal=ThermalBCType::Adiabatic;
+        if(type=="heatFlux") thermal=ThermalBCType::HeatFlux;
+        if (thermal && components!=1) throw std::runtime_error(source+": thermal boundary needs scalar STATE.");
+        if (noSlip && components!=3) throw std::runtime_error(source+": noSlipWall needs velocity STATE.");
+        const bool fixed=type=="fixedValue" || noSlip || thermal==ThermalBCType::FixedTemperature;
+        if (!fixed && !thermal && type!="zeroGradient" && type!="symmetry")
+            throw std::runtime_error(source+": unsupported nodal boundary "+type);
+        const auto kind=fixed?Kind::FixedValue:type=="symmetry"?Kind::Symmetry:Kind::ZeroGradient;
+        if((!fixed || noSlip) && item.value().contains("timeDerivative"))
+            throw std::runtime_error(source+": timeDerivative requires time-prescribed Dirichlet data.");
+        if (fixed && !noSlip && !item.value().contains("value"))
+            throw std::runtime_error(source+": prescribed value is required.");
+        const auto value=kind==Kind::FixedValue && item.value().contains("value")
+            ? fieldValue(item.value().at("value"),components,source) : std::vector<double>(components,0.);
+        if (noSlip && std::any_of(value.begin(),value.end(),[](double part){return part!=0.;}))
+            throw std::runtime_error(source+": noSlipWall has zero prescribed velocity.");
+        const auto rate=item.value().contains("timeDerivative")
+            ? fieldValue(item.value().at("timeDerivative"),components,source+"/timeDerivative")
+            : std::vector<double>(components,0.);
+        const auto flux=thermal==ThermalBCType::HeatFlux
+            ? finiteValue(item.value().at(item.value().contains("q")?"q":"value"),source+"/q") : 0.;
         const auto found=field.getAllSets().find(item.key());
         if(found==field.getAllSets().end())throw std::runtime_error(source+": mesh boundary set absent.");
         std::set<int> physical,covered;
@@ -81,9 +115,15 @@ FDM::ScalarEquationData boundaryData(const Field& field,const Model::FieldDescri
             if(face.size()!=static_cast<std::size_t>(shape[(axis+1)%3])*shape[(axis+2)%3])continue;
             auto& bc=data.boundary[2*axis+side];
             if(bc.kind!=FDM::ScalarBoundaryKind::Unspecified)throw std::runtime_error(source+": overlapping scalar boundary face.");
-            bc.kind=kind;if(kind==FDM::ScalarBoundaryKind::FixedValue) {
-                if(components==1)bc.value=[value](double,double,double,double){return value[0];};
-                else bc.componentValue=[value](double,double,double,double,int c){return value.at(c);};
+            bc.kind=kind;
+            bc.patch=item.key();
+            bc.thermal=thermal;
+            bc.heatFlux=flux;
+            bc.stationaryNoSlip=noSlip;
+            if(kind==Kind::FixedValue) {
+                bc.timeDerivative=rate;
+                if(components==1)bc.value=[v=value[0],r=rate[0]](double,double,double,double t){return v+r*t;};
+                else bc.componentValue=[value,rate](double,double,double,double t,int c){return value.at(c)+rate.at(c)*t;};
             }
             covered.insert(face.begin(),face.end());
         }
@@ -123,6 +163,8 @@ ScalarResources bindScalarResources(Field& geometry,State::StateBundle& state,
         if(symbol.fieldInput)return symbol.fieldInput->boundaries;
         std::vector<BCSetting<double>> result;
         for(const auto& item:descriptor(id).boundaries.items()) {
+            if(item.value().contains("timeDerivative"))
+                throw std::runtime_error("Algebraic/metric scalar boundary cannot consume timeDerivative: "+id+"/"+item.key());
             const auto type=item.value().at("type").get<std::string>();
             const auto law=type=="fixedValue"?FIXED_VALUE:type=="zeroGradient"?ZERO_GRADIENT:type=="symmetry"?SYMMETRY:type=="empty"?EMPTY:
                 throw std::runtime_error("Unsupported set scalar boundary: "+id+" / "+type);
@@ -168,7 +210,7 @@ ScalarResources bindScalarResources(Field& geometry,State::StateBundle& state,
             }
             if(symbol.fieldInput)FDM::Scalar::applyInitialConditions(geometry,*physical,symbol.fieldInput->initialConditions);
             if(options) {
-                FDM::Scalar::applyBoundaryConditions(geometry,*physical,settings(id,c),options->ilw,options->order);
+                FDM::Scalar::applyBoundaryConditions(geometry,*physical,settings(id,c),options->reconstruction);
                 FDM::Scalar::applyBounds(geometry,*physical,options->bounds);
             }
             if(symbol.fieldInput && symbol.fieldInput->positiveInitial)Math::forInterior(geometry,[&](int i,int j,int k){
@@ -184,11 +226,26 @@ ScalarResources bindScalarResources(Field& geometry,State::StateBundle& state,
         const bool spatialInput=std::any_of(system.solvePlan.compiledProgram.steps.begin(),system.solvePlan.compiledProgram.steps.end(),[&](const auto& call){return std::any_of(call.physicalResources.begin(),call.physicalResources.end(),[&](const auto& port){return port.fields && std::find(port.fields->boundaries.begin(),port.fields->boundaries.end(),id)!=port.fields->boundaries.end();});});
         if((metricInput || spatialInput) && !cellInput && !symbol.fieldInput) {
             (void)boundaryData(geometry,descriptor(id),symbol.components);
-            std::vector<std::vector<BCSetting<double>>> boundary;for(int c=0;c<symbol.components;++c)boundary.push_back(settings(id,c));
-            view.prepareSpatial=[&geometry,&state,storage=symbol.storageKey,components,boundary](double){
-                for(std::size_t c=0;c<components.size();++c)FDM::Scalar::applyBoundaryConditions(geometry,*components[c],boundary[c]);
-                state.distributed.markModified(storage);
-            };
+            if(std::any_of(descriptor(id).boundaries.begin(),descriptor(id).boundaries.end(),[](const auto& bc) {
+                    const auto type=bc.value("type",std::string{});
+                    return bc.contains("timeDerivative") || type=="fixedTemperature"
+                        || type=="adiabatic" || type=="heatFlux" || type=="noSlip" || type=="noSlipWall";
+                }) && metricInput)
+                throw std::runtime_error("Metric spatial input requires its supported constant algebraic boundary: "+id);
+            const bool algebraic=std::all_of(descriptor(id).boundaries.begin(),descriptor(id).boundaries.end(),[](const auto& bc) {
+                const auto type=bc.value("type",std::string{});
+                return !bc.contains("timeDerivative") &&
+                    (type=="fixedValue" || type=="zeroGradient" || type=="symmetry" || type=="empty");
+            });
+            if (algebraic) {
+                std::vector<std::vector<BCSetting<double>>> boundary;
+                for(int c=0;c<symbol.components;++c)boundary.push_back(settings(id,c));
+                view.prepareSpatial=[&geometry,&state,storage=symbol.storageKey,components,boundary](double){
+                    for(std::size_t c=0;c<components.size();++c)
+                        FDM::Scalar::applyBoundaryConditions(geometry,*components[c],boundary[c]);
+                    state.distributed.markModified(storage);
+                };
+            }
         }
         pending.push_back(std::move(view));
     };
@@ -231,7 +288,8 @@ ScalarResources bindScalarResources(Field& geometry,State::StateBundle& state,
             if(size<=1 || !port->activeDimensions[axis])continue;
             for(int side=0;side<2;++side) {
                 const auto& bc=port->boundary[2*axis+side];
-                if(bc.kind!=FDM::ScalarBoundaryKind::FixedValue && bc.kind!=FDM::ScalarBoundaryKind::ZeroGradient)
+                if(bc.kind!=FDM::ScalarBoundaryKind::FixedValue && bc.kind!=FDM::ScalarBoundaryKind::ZeroGradient
+                    && bc.kind!=FDM::ScalarBoundaryKind::Symmetry)
                     throw std::runtime_error("Missing scalar boundary backing: "+need.target);
                 if(bc.kind==FDM::ScalarBoundaryKind::FixedValue && !(system.executableSystem.state.at(need.target).components==1?bool(bc.value):bool(bc.componentValue)))
                     throw std::runtime_error("Missing component-correct fixedValue callback: "+need.target);

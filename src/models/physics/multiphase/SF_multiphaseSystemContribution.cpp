@@ -1,8 +1,14 @@
+/// @file
+/// @brief 向求解系统声明均质、混合及热平衡所需的场和方程。
+
 #include "SF_multiphaseSystemContribution.h"
 #include "core/interfaces/SF_scalarEquationData.h"
+#include "core/system/SF_how.h"
 #include <stdexcept>
 #include <algorithm>
 #include <map>
+#include <optional>
+#include <utility>
 namespace SF::Physics::Multiphase {
 namespace {
 using E=System::FormulaExpr;
@@ -29,13 +35,31 @@ void addState(System::SystemContribution& system,const std::string& name,
     state.storageBinding=storage=="conservative" ? System::StorageBinding::PackedDistributed : System::StorageBinding::NamedDistributed;
     state.signature=signature(name);state.restartEligible=false;system.addState(std::move(state));
 }
-void addBalance(System::SystemContribution& system,const std::string& id,const std::string& unknown,
-        const std::string& flux,const std::string& method,const std::vector<std::string>& members,int order,E source=E::constantValue(0.0)) {
-    system.addEquation(System::Equation{id,E::add(E::op(Math::Op::Ddt,{symbol(unknown)}),E::op(Math::Op::Div,{symbol(flux)})),
-        std::move(source),{}});
-    System::ExecutionScope call;call.kind=System::ExecutionKind::EquationCall;call.order=order;
-    call.step={id,{unknown}};system.addExecution(std::move(call));system.bindNumerics({id,method,members});
+System::Equation conservativeBalance(std::string id,E quantity,E flux,E source=E::constantValue(0)) {
+    return {std::move(id),E::op(Math::Op::Ddt,{std::move(quantity)})+E::op(Math::Op::Div,{std::move(flux)}),
+        std::move(source)};
 }
+
+System::Equation thermalBalance(E temperature,std::optional<E> velocity,std::optional<E> diffusivity) {
+    auto lhs=E::op(Math::Op::Ddt,{temperature});
+    if(velocity)lhs=std::move(lhs)+E::op(Math::Op::Div,{std::move(*velocity),temperature});
+    auto rhs=diffusivity?E::op(Math::Op::Diffusion,{std::move(*diffusivity),temperature}):E::constantValue(0);
+    return {"thermalTemperature",std::move(lhs),std::move(rhs)};
+}
+
+System::Equation mixtureBalance(E mass,std::optional<E> flux,std::optional<E> diffusivity,E source) {
+    auto lhs=E::op(Math::Op::Ddt,{mass});
+    if(flux)lhs=std::move(lhs)+E::op(Math::Op::Div,{std::move(*flux)});
+    if(diffusivity)lhs=std::move(lhs)+E::op(Math::Op::Diffusion,{std::move(*diffusivity),mass});
+    return {mass.name(),std::move(lhs),std::move(source)};
+}
+
+void bindHomogeneousBalance(System::SystemContribution& system,const std::string& id,
+        const std::string& unknown,const std::vector<std::string>& members,int order) {
+    system.addExecution(System::How::call({id,{unknown}},order));
+    system.bindNumerics({id,"HomogeneousBalance",members});
+}
+
 }
 void contributeHomogeneous(System::SystemContribution& system,const MultiPhaseConfig& config) {
     system.recordContribution("model.homogeneousMultiphase","partial-density conservative equation bundle");
@@ -67,21 +91,25 @@ void contributeHomogeneous(System::SystemContribution& system,const MultiPhaseCo
     auto members=components;members.push_back("rhoU");members.push_back("rhoE");
     for (std::size_t index=0;index<components.size();++index) {
         addState(system,components[index],"conservative",(int)index,1,true);
-        addBalance(system,components[index],components[index],"componentFlux."+components[index],"HomogeneousBalance",members,10+(int)index,transferSigns.count(components[index]) ?
-            E::multiply(E::constantValue(transferSigns.at(components[index])),E::op(Math::Op::Source,{symbol("phaseChangeMdot")})) : E::constantValue(0.0));
+        const auto& component=components[index];
+        auto source=transferSigns.count(component)
+            ? E::constantValue(transferSigns.at(component))*E::op(Math::Op::Source,{symbol("phaseChangeMdot")})
+            : E::constantValue(0);
+        system.addEquation(conservativeBalance(component,symbol(component),symbol("componentFlux."+component),std::move(source)));
+        bindHomogeneousBalance(system,component,component,members,10+(int)index);
     }
     addState(system,"rhoU","conservative",(int)components.size(),3,true);
     addState(system,"rhoE","conservative",(int)components.size()+3,1,true);
-    addBalance(system,"momentum","rhoU","momentumFlux","HomogeneousBalance",members,1000);
-    addBalance(system,"energy","rhoE","energyFlux","HomogeneousBalance",members,1001);
+    system.addEquation(conservativeBalance("momentum",symbol("rhoU"),symbol("momentumFlux")));
+    bindHomogeneousBalance(system,"momentum","rhoU",members,1000);
+    system.addEquation(conservativeBalance("energy",symbol("rhoE"),symbol("energyFlux")));
+    bindHomogeneousBalance(system,"energy","rhoE",members,1001);
     system.requireState("U");system.requireState("p");system.requireState("T");
     system.addClosure("rho is the sum of partialDensity components; phase masses and alpha are derived, not independently transported");
     system.addClosure("shared p/T/U from the configured component equations of state");
     if (config.phaseChange.enabled) system.addClosure("phase-transfer ledger contributes opposite component mass sources and conservative energy mapping; native source lowering pending");
-    System::ExecutionScope commit;commit.kind=System::ExecutionKind::Commit;commit.id="physicalStep.commit";commit.order=1000000;
-    system.addExecution(std::move(commit));
 }
-void contributeThermal(System::SystemContribution& system,const MultiPhaseConfig& config,bool ilw,int order) {
+void contributeThermal(System::SystemContribution& system,const MultiPhaseConfig& config,FDM::ExteriorReconstruction reconstruction) {
     const auto& t=config.temperature;
     if (!t.enabled) throw std::runtime_error("Thermal equation requires an enabled transported temperature.");
     system.recordContribution("model.thermal","independent transported temperature; does not replace EOS T");
@@ -92,12 +120,11 @@ void contributeThermal(System::SystemContribution& system,const MultiPhaseConfig
     input->initialConditions=t.initialConditions;input->boundaries=t.boundaryConditions;temperature.fieldInput=std::move(input);
     system.addState(std::move(temperature));
     if(t.transportEnabled)system.requireState("U");
-    auto lhs=E::op(Math::Op::Ddt,{symbol("thermal.T")});
-    if (t.transportEnabled) lhs=E::add(std::move(lhs),E::op(Math::Op::Div,{symbol("U"),symbol("thermal.T")}));
-    auto rhs=t.diffusionEnabled ? E::op(Math::Op::Diffusion,{E::constantValue(t.diffusivity,Math::signature(0,{0,2,-1,0,0,0,0})),symbol("thermal.T")}) : E::constantValue(0);
-    system.addEquation(System::Equation{"thermalTemperature",std::move(lhs),std::move(rhs),{}});
-    System::ExecutionScope call;call.kind=System::ExecutionKind::EquationCall;call.order=20;
-    call.step={"thermalTemperature",{"thermal.T"}};system.addExecution(std::move(call));
+    std::optional<E> velocity,diffusivity;
+    if(t.transportEnabled)velocity=symbol("U");
+    if(t.diffusionEnabled)diffusivity=E::constantValue(t.diffusivity,Math::signature(0,{0,2,-1,0,0,0,0}));
+    system.addEquation(thermalBalance(symbol("thermal.T"),std::move(velocity),std::move(diffusivity)));
+    system.addExecution(System::How::call({"thermalTemperature",{"thermal.T"}},20));
     const auto mode=normalizeModelType(t.boundMode);
     const double boundMode=(mode=="none" || mode=="off") ? 0. :
         (mode=="diagnose" || mode=="warn" || mode.empty()) ? 1. :
@@ -106,7 +133,7 @@ void contributeThermal(System::SystemContribution& system,const MultiPhaseConfig
     System::NumericalBinding binding{"thermalTemperature","ScalarMetricUpwindCentral2"};
     binding.parameters={{"bounded",t.bounded?1.:0.},{"lower",t.lowerBound},{"upper",t.upperBound},
         {"boundMode",boundMode},
-        {"ilw",ilw?1.:0.},{"ilwOrder",(double)order}};
+        {"ilw",reconstruction.usesTaylor()?1.:0.},{"ilwOrder",(double)reconstruction.accuracy()}};
     system.bindNumerics(std::move(binding));
     System::CallInputs inputs;inputs.call="thermalTemperature";inputs.reads={{"thermal.T",System::StateVersion::Stage}};
     if(t.transportEnabled)inputs.reads.push_back({"U",System::StateVersion::Current});
@@ -118,12 +145,13 @@ void contributeMixture(System::SystemContribution& system,const MultiPhaseConfig
     system.recordContribution("model.mixture","tracked conservative phase mass, derived alpha and thermal closure");
     system.requireProvider("equation.mixture","bind tracked phase-mass state and closure ports");
     addState(system,mass,mass,0,1,false);
-    auto lhs=E::op(Math::Op::Ddt,{symbol(mass)});
-    if (config.alpha.transportEnabled) lhs=E::add(std::move(lhs),E::op(Math::Op::Div,{symbol("phaseMassFlux."+config.alpha.phaseName)}));
-    if (config.alpha.diffusionEnabled) lhs=E::add(std::move(lhs),E::op(Math::Op::Diffusion,{symbol("phaseMassDiffusivity"),symbol(mass)}));
-    system.addEquation(System::Equation{mass,std::move(lhs),config.phaseChange.enabled ? E::op(Math::Op::Source,{symbol("phaseMassTransfer")}) : E::constantValue(0.0),{}});
-    System::ExecutionScope call;call.kind=System::ExecutionKind::EquationCall;call.order=70;call.step={mass,{mass}};
-    system.addExecution(std::move(call));system.bindNumerics({mass,"MixtureBalance"});
+    std::optional<E> flux,diffusivity;
+    if(config.alpha.transportEnabled)flux=symbol("phaseMassFlux."+config.alpha.phaseName);
+    if(config.alpha.diffusionEnabled)diffusivity=symbol("phaseMassDiffusivity");
+    auto source=config.phaseChange.enabled?E::op(Math::Op::Source,{symbol("phaseMassTransfer")}):E::constantValue(0);
+    system.addEquation(mixtureBalance(symbol(mass),std::move(flux),std::move(diffusivity),std::move(source)));
+    system.addExecution(System::How::call({mass,{mass}},70));
+    system.bindNumerics({mass,"MixtureBalance"});
     system.addClosure("alpha = phaseMass/rho_tracked; alpha is a derived cache, never a second integrated quantity");
     if (config.temperature.enabled) system.addClosure("T is refreshed from conservative energy and phaseMass after stage/commit; no independent temperature advancement for mixture");
 }

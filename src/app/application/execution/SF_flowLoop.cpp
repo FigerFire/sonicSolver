@@ -36,10 +36,9 @@
 
 namespace SF::Application::Execution {
 
-int executeEquations(const FDM::SolverConfig& config,
-        const System::ResolvedSimulationSystem& system,State::StateBundle& bundle,
+int executeEquations(const System::ResolvedSimulationSystem& system,State::StateBundle& bundle,
         FDM::SolverServices services,const Time::RunControl& control,
-        const Time::DriverCallbacks& callbacks) {
+        const Time::DriverCallbacks& callbacks,const std::function<bool()>& afterBind) {
     System::validate(system);
     if (system.runtime.report.status!=System::RuntimeStatus::Runnable)
         throw std::runtime_error("Equation execution unsupported: "+system.runtime.report.reason);
@@ -47,14 +46,16 @@ int executeEquations(const FDM::SolverConfig& config,
         throw std::runtime_error("RunControl startTime must match authoritative StateBundle time.");
     if (callbacks.advance)
         throw std::runtime_error("Application callbacks cannot replace compiled equation advance.");
-    SolverAlgorithm::SingleFluidStepper host(config,system.executableSystem,
-        system.numericalSystem,system.solvePlan,system.runtime);
+    SolverAlgorithm::SingleFluidStepper host(System::programOf(system));
     host.bindServices(services);
     FDM::SolverState state;state.bundle=&bundle;
     const auto operations=System::SolvePlanner::requiredOperations(system.solvePlan);
     if(std::find(operations.begin(),operations.end(),System::OpIds::TimeCommit)==operations.end()) {
         // An algebraic HOW has no physical-time evolution. Execute the same plan once.
-        host.bindSolvePlan(system.solvePlan);host.prepare(state);const auto result=host.advance(state);
+        host.bindSolvePlan(system.solvePlan);
+        host.prepare(state);
+        if(afterBind && afterBind()) return 0;
+        const auto result=host.advance(state);
         if(!result.accepted)throw std::runtime_error(result.message);
         if(control.writeByStep){if(callbacks.saveStep)callbacks.saveStep(bundle.step);}
         else if(callbacks.saveTime)callbacks.saveTime(bundle.time);
@@ -62,7 +63,7 @@ int executeEquations(const FDM::SolverConfig& config,
     }
     return flowLoop(host,state,system.solvePlan,control,"EquationSystem",
         callbacks.saveStep,callbacks.saveTime,callbacks.report,callbacks.globallyFinished,
-        [](const FDM::StepResult& result) {return result.message;});
+        [](const FDM::StepResult& result) {return result.message;},afterBind);
 }
 
 int flowLoop(
@@ -75,7 +76,8 @@ int flowLoop(
         std::function<void(double)> saveTime,
         std::function<void(int, const Time::AdvanceResult&)> report,
         std::function<bool(bool)> globallyFinished,
-        std::function<std::string(const FDM::StepResult&)> formatDetail) {
+        std::function<std::string(const FDM::StepResult&)> formatDetail,
+        const std::function<bool()>& afterBind) {
     if (!formatDetail) {
         throw std::runtime_error("flowLoop requires a detail formatter.");
     }
@@ -88,6 +90,7 @@ int flowLoop(
     // Resolve all mathematical unknowns against stable storage before the
     // first timestep so missing state/workspace is an initialization error.
     stepper.prepare(state);
+    if(afterBind && afterBind()) return 0;
 
     Time::Driver(control).run({
         [&](double limit, int currentStep) {
