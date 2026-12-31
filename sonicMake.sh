@@ -141,14 +141,16 @@ install_solver_command() {
     SONIC_COMMAND_INSTALLED=1
     echo "--- 终端命令已安装: $command_path -> $solver_path ---"
 
-    local completion_dir="${SONIC_COMPLETION_DIR:-${HOME}/.local/share/sonicSolver/completions}"
-    mkdir -p "$completion_dir"
-    cp "${SCRIPT_DIR}/scripts/sonicSolver-completion.bash" \
-        "${completion_dir}/sonicSolver-completion.bash"
-    cp "${SCRIPT_DIR}/scripts/_sonicSolver" \
-        "${completion_dir}/_sonicSolver"
-    SONIC_COMPLETION_DIR_INSTALLED="$completion_dir"
-    echo "--- shell 自动补全已安装: $completion_dir ---"
+    if [ -f "${SCRIPT_DIR}/scripts/sonicSolver-completion.bash" ] && [ -f "${SCRIPT_DIR}/scripts/_sonicSolver" ]; then
+        local completion_dir="${SONIC_COMPLETION_DIR:-${HOME}/.local/share/sonicSolver/completions}"
+        mkdir -p "$completion_dir"
+        cp "${SCRIPT_DIR}/scripts/sonicSolver-completion.bash" \
+            "${completion_dir}/sonicSolver-completion.bash"
+        cp "${SCRIPT_DIR}/scripts/_sonicSolver" \
+            "${completion_dir}/_sonicSolver"
+        SONIC_COMPLETION_DIR_INSTALLED="$completion_dir"
+        echo "--- shell 自动补全已安装: $completion_dir ---"
+    fi
 
     case ":${PATH}:" in
         *":${command_dir}:"*) ;;
@@ -180,8 +182,10 @@ print_cli_commands() {
     echo "  ${command} steps N [CASE]"
     echo "  ${command} explainModel MODEL"
 
-    echo "终端环境与自动补全（将此行加入 ~/.bashrc 或 ~/.zshrc）："
-    echo "  source \"${SCRIPT_DIR}/etc/bashrc\""
+    if [ -f "${SCRIPT_DIR}/etc/bashrc" ]; then
+        echo "终端环境与自动补全（将此行加入 ~/.bashrc 或 ~/.zshrc）："
+        echo "  source \"${SCRIPT_DIR}/etc/bashrc\""
+    fi
     if [ -n "$SONIC_COMPLETION_DIR_INSTALLED" ]; then
         echo "也可单独加载自动补全："
         echo "  Bash: source \"${SONIC_COMPLETION_DIR_INSTALLED}/sonicSolver-completion.bash\""

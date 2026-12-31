@@ -252,6 +252,8 @@ if(BUILD_TESTS)
     if(TARGET sonicSolver AND Python3_Interpreter_FOUND)
         add_test(NAME nativeEquationClosure COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/test/nativeEquationClosure/run_suite.py)
         set_tests_properties(nativeEquationClosure PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/test/nativeEquationClosure" TIMEOUT 180)
+    endif()
+    if(TARGET sonicSolver AND Python3_Interpreter_FOUND AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tools")
         add_test(NAME nativeInterfaceNumericalIO
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_native_interface.py
                 --solver $<TARGET_FILE:sonicSolver> --root ${CMAKE_SOURCE_DIR})
@@ -313,7 +315,7 @@ if(BUILD_TESTS)
                 --case ${CMAKE_SOURCE_DIR}/test/pressure/constantDensityPiso)
     endif()
 
-    if(Python3_Interpreter_FOUND)
+    if(Python3_Interpreter_FOUND AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tools")
         add_test(NAME resolvedSystemConsumerScope
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_SOURCE_DIR}/tools/check_program_decomposition.py
@@ -332,7 +334,7 @@ if(BUILD_TESTS)
     add_executable(test_viscousImmersedWall test/test_viscousImmersedWall.cpp)
     target_link_libraries(test_viscousImmersedWall PRIVATE SF_solverSystem SF_ibm SF_turbulence SF_run SF_solverAlgorithm)
     add_test(NAME viscousImmersedWall COMMAND test_viscousImmersedWall)
-    if(Python3_Interpreter_FOUND AND BUILD_CLI)
+    if(Python3_Interpreter_FOUND AND BUILD_CLI AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tools")
         add_test(NAME viscousSSTNativeSchedule
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_viscous_immersed_wall.py
                 --solver $<TARGET_FILE:sonicSolver> --root ${CMAKE_SOURCE_DIR})
@@ -418,7 +420,7 @@ if(BUILD_TESTS)
         add_test(NAME distributedPressureFailStop
             COMMAND mpirun -np 2 $<TARGET_FILE:test_distributedPressure> --fail-on-one-rank)
         set_tests_properties(distributedPressureFailStop PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
-        if(TARGET sonicSolver AND Python3_Interpreter_FOUND)
+        if(TARGET sonicSolver AND Python3_Interpreter_FOUND AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tools")
 
             add_test(NAME distributedPressureRegression
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_distributed_pressure.py

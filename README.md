@@ -72,4 +72,4 @@ SonicFile:
 - **文件身份**由注册键决定。子文件头的 `type` 必须与键 `boundaries` 逐字一致。注册项里的 `boundary` 表示读取角色。
 - **所属对象**与注册表保持一致。`mesh/`、`fields/`、`models/` 使用同名对象，只有 `solvers/` 使用单数 `object: solver`。所有求解配置直接放在 `solvers/` 下。
 
-进一步阅读可参阅[四轴配置示例](docs/four-axis-guide.md)和[求解器架构](src/ARCHITECTURE.md)。
+更多设计说明见[求解器架构](src/ARCHITECTURE.md)。

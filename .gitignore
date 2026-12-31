@@ -18,19 +18,12 @@ src/src.tar.gz
 ._*
 .git.backup-*
 .git.badinit-*
-tools/
-!tools/
-tools/*
-!tools/check_single_fluid_turbulence.py
 SonicSolver_*
-docs/*
-!/docs/four-axis-guide.md
 library/
 
 !test/test_nativeEulerian.cpp
 !test/eulerianEulerianCase/
 test/eulerianEulerianCase/result/
-!tools/check_eulerian_native.py
 !test/test_eulerianAssembly.cpp
 
 !test/test_eulerianTurbulence.cpp
@@ -39,7 +32,6 @@ test/eulerianEulerianCase/result/
 !test/turbulence/euleriankEpsilon/
 test/turbulence/euleriankOmegaSST/result/
 test/turbulence/euleriankEpsilon/result/
-!tools/check_eulerian_turbulence.py
 
 !test/test_nativeImmersed.cpp
 
@@ -59,8 +51,6 @@ test/IBM/*
 !test/IBM/cylinderFlowFictitiousDomainCrossingMPI4/
 test/IBM/cylinderFlowFictitiousDomainCrossingMPI2/result/
 test/IBM/cylinderFlowFictitiousDomainCrossingMPI4/result/
-!tools/check_ibm_operator_checkpoints.py
-!tools/check_ibm_volume_diagnostics.py
 
 !test/SF_surfaceMomentFixture.h
 !test/test_surfaceMoments.cpp
@@ -89,7 +79,6 @@ test/IBM/*Linear*/mesh/*.vtm
 !test/interface/
 test/interface/*
 !test/interface/nativeLevelSet/
-!tools/check_native_interface.py
 !test/interface/nativeLevelSet/mesh.sfm
 
 # Stationary viscous Ghost/SST inputs and contract regression; outputs remain local.
@@ -103,7 +92,6 @@ test/IBM/cylinderFlowSSTGhost/result/
 test/IBM/cylinderFlowSSTGhostAuthored/result/
 test/IBM/*Ghost*/mesh/*.vts
 test/IBM/*Ghost*/mesh/*.vtm
-!tools/check_viscous_immersed_wall.py
 !test/IBM/cylinderFlowViscousGhost/mesh/mesh.sfm
 !test/IBM/cylinderFlowSSTGhost/mesh/mesh.sfm
 !test/IBM/cylinderFlowSSTGhostAuthored/mesh/mesh.sfm
@@ -115,8 +103,6 @@ test/IBM/*Ghost*/mesh/*.vtm
 !test/test_*.cpp
 !test/SF_*.h
 !test/thermophysical_fixture.py
-!tools/check_*.py
-!tools/architecture_allowlist.json
 
 # Local environments, Python caches, editor backups and source archives.
 .venv/
@@ -529,3 +515,9 @@ test/nativeEquationClosure/*
 test/nativeEquationClosure/cases/**/result/
 test/nativeEquationClosure/cases/**/reference/
 **/._*
+
+# Local-only resources
+/scripts/
+/tools/
+/etc/
+/docs/
