@@ -1,5 +1,5 @@
 /// @file SF_geometry.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 由水平集梯度构造法向，再由法向散度计算曲率。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

@@ -1,5 +1,5 @@
 /// @file SF_eulerianEulerian.cpp
-/// @brief PhaseSystem 状态、边界、源项与双欧拉物理实现。
+/// @brief 建立双欧拉相状态、共享压力及相方程使用的属性和源项。
 
 #include "SF_eulerianEulerian.h"
 

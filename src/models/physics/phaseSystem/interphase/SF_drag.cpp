@@ -1,5 +1,5 @@
 /// @file SF_drag.cpp
-/// @brief 双欧拉相间力、热或质量传递闭式模型实现。
+/// @brief 计算连续相与分散相间的曳力交换。
 
 #include "SF_interphase.h"
 

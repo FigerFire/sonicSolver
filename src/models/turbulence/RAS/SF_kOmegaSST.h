@@ -1,5 +1,5 @@
 /// @file SF_kOmegaSST.h
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief 由 k、ω 及近壁信息计算 SST 闭合。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -64,8 +64,6 @@ public:
                                 const ScalarFields& state,
                                 const FDM::TurbulenceConfig& config,
                                 int i, int j, int k) const override;
-    FDM::TransportStageCoefficients stageCoefficients(const Field&,const FDM::TransportStageSamples&,
-        const FDM::TurbulenceConfig&,int,int,int) const override;
 private:
     const FDM::IImmersedTurbulenceBoundary* wall_;
 };

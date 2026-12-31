@@ -30,6 +30,20 @@ void LocalRuntime::finalize(const OperatorContract& contract) {
     }
 }
 
+void LocalRuntime::routeEntities(const std::vector<int>& destinationBlocks, int components,
+                                 std::vector<std::int64_t>& ids, std::vector<double>& values) {
+    // 串行块号按 StateBundle 的 patch 顺序解释。所有记录均留在本地，无需重排。
+    if (components <= 0 || ids.size() != destinationBlocks.size()
+        || values.size() % components != 0 || values.size() / components != ids.size())
+        throw std::runtime_error("Local entity routing requires one destination and a fixed positive width per record.");
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const int block = destinationBlocks[i];
+        if (ids[i] < 0 || (block != -1 && (!state_ || block < 0
+            || static_cast<std::size_t>(block) >= state_->patches.size() || !state_->patches[block])))
+            throw std::runtime_error("Local entity routing requires a nonnegative ID and a bound patch or the output destination -1.");
+    }
+}
+
 bool LocalRuntime::ownsCanonicalEntity(std::int64_t entityId) const {
     if (entityId < 0) {
         throw std::runtime_error("Local runtime received an invalid canonical entity id.");

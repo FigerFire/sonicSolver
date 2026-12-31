@@ -19,6 +19,7 @@ namespace Flux {
 namespace RoeFlux {
 
 /// @brief 计算单个面上的Roe数值通量。
+/// @param[in] gamma 理想气体比热比。
 /// @param qL 左侧守恒状态 [rho,rho*u,rho*v,rho*w,E]。
 /// @param qR 右侧守恒状态 [rho,rho*u,rho*v,rho*w,E]。
 /// @param normal 面单位法向，方向从左状态指向右状态。
@@ -27,7 +28,9 @@ void flux(const double qL[5], const double qR[5],
           const double normal[3], double flux[5], double gamma = 1.4);
 
 /// @brief 计算指定半网格面的Roe通量并写入FluxField。
-/// @param field 结构网格场，内部面通量数组会被写入。
+/// @param[in,out] fluxField 由调用者提供的有向面数组，选定方向的面通量写回这里。
+/// @param[in] gamma 理想气体比热比。
+/// @param field 提供网格几何及当前守恒状态。
 /// @param i 面左侧单元的i索引。
 /// @param j 面左侧单元的j索引。
 /// @param k 面左侧单元的k索引。
@@ -36,7 +39,10 @@ void storeFaceFlux(FluxField& fluxField, Field& field, int i, int j, int k, Math
                    double gamma = 1.4);
 
 /// @brief 计算全场三个方向的Roe通量。
-/// @param field 结构网格场，内部面通量数组会被写入并装配到残差缓存。
+/// @param[in,out] fluxField 由调用者提供的有向面数组，选定方向的面通量写回这里。
+/// @param[in] gamma 理想气体比热比。
+/// @param[in,out] residual 本次装配写入的方程残差工作区。
+/// @param field 提供网格几何及当前守恒状态。
 void computeAllFluxes(Field& field, FluxField& fluxField, Residual& residual,
                       double gamma = 1.4);
 

@@ -261,7 +261,9 @@ enum class PlanFailure {
     None,
     FluidSamples,
     Curvature,
-    Fit
+    Fit,
+    MissingTangentialSupport,
+    MissingRequestedFit
 };
 
 const char* planFailureName(PlanFailure failure) {
@@ -269,35 +271,11 @@ const char* planFailureName(PlanFailure failure) {
         case PlanFailure::None: return "None";
         case PlanFailure::FluidSamples: return "FluidSamples";
         case PlanFailure::Curvature: return "Curvature";
-        case PlanFailure::Fit: return "Fit";
+        case PlanFailure::Fit: return "invalid wall geometry or rank-deficient wall fit";
+        case PlanFailure::MissingTangentialSupport: return "missing second tangential support for 3D";
+        case PlanFailure::MissingRequestedFit: return "no full-rank candidate at the requested degree";
     }
     return "Unknown";
-}
-
-void printRuntimePlanFailure(const Field& field,
-                             const Storage& storage,
-                             const IBMGeometry& geometry,
-                             int ibmI, int ibmJ, int ibmK,
-                             int requestedOrder,
-                             PlanFailure failure) {
-    static int emitted = 0;
-    if (emitted >= 12) return;
-    ++emitted;
-
-    std::cerr << "[SF ILW] runtime plan build failed at ("
-              << ibmI << "," << ibmJ << "," << ibmK
-              << "): reason=" << planFailureName(failure)
-              << ", flag=" << field.CellFlag(ibmI, ibmJ, ibmK)
-              << ", requestedTaylorOrder=" << requestedOrder
-              << ", fluidSamples="
-              << storage.fluidCount((size_t)field.getIdx(ibmI, ibmJ, ibmK))
-              << ", normalSamples="
-              << storage.normalCount((size_t)field.getIdx(ibmI, ibmJ, ibmK))
-              << ", hasGeometry="
-              << (geometry.hasGeometry(ibmI, ibmJ, ibmK) ? 1 : 0)
-              << ", hasPrecomputedPlan="
-              << (storage.hasPlan((size_t)field.getIdx(ibmI, ibmJ, ibmK)) ? 1 : 0)
-              << std::endl;
 }
 
 bool hasTangentialSpread(const std::vector<PlanSampleGeometry>& samples,
@@ -1583,8 +1561,7 @@ bool buildPrecomputedPlanForCell(const Field& field,
         timingStats->planSpacingSeconds += secondsSince(phaseStart);
     }
 
-    const int maxOrder =
-        std::max(1, std::min(requestedMaxOrder, kMaxSupportedTaylorOrder));
+    const int maxOrder = requestedMaxOrder;
     bool useT2 = false;
     phaseStart = Clock::now();
     if (!useTwoDimensionalILW &&
@@ -1601,6 +1578,11 @@ bool buildPrecomputedPlanForCell(const Field& field,
     }
     if (timingStats) {
         timingStats->planProbeSeconds += secondsSince(phaseStart);
+    }
+
+    if (!useTwoDimensionalILW && !useT2) {
+        failure = PlanFailure::MissingTangentialSupport;
+        return false;
     }
 
     IBMILWFitCandidate wallFit;
@@ -1651,20 +1633,19 @@ bool buildPrecomputedPlanForCell(const Field& field,
 
     phaseStart = Clock::now();
     for (int derivativeOrder = 2; derivativeOrder <= maxOrder; ++derivativeOrder) {
-        bool hasCandidate = false;
-        if (useTwoDimensionalILW) {
-            hasCandidate = appendStructured2DWENOFitCandidates(
+        const bool hasCandidate = useT2
+            ? appendRanked3DWENOFitCandidates(fitSamples, localSpacing,
+                derivativeOrder, maxOrder, plan.higherFits)
+            : appendStructured2DWENOFitCandidates(
                 fitSamples, derivativeOrder, maxOrder, plan.higherFits);
-        } else if (useT2) {
-            hasCandidate = appendRanked3DWENOFitCandidates(
-                fitSamples, localSpacing, derivativeOrder, maxOrder,
-                plan.higherFits);
-        } else {
-            hasCandidate = appendStructured2DWENOFitCandidates(
-                fitSamples, derivativeOrder, maxOrder, plan.higherFits);
+        if (!hasCandidate || std::none_of(plan.higherFits.begin(), plan.higherFits.end(),
+                [&](const auto& fit) {
+                    return fit.derivativeOrder == derivativeOrder
+                        && fit.polynomialOrder == maxOrder;
+                })) {
+            failure = PlanFailure::MissingRequestedFit;
+            break;
         }
-
-        if (!hasCandidate) break;
         plan.maxOrder = derivativeOrder;
     }
     if (timingStats) {
@@ -1744,10 +1725,8 @@ bool solveSlipWallFirstDerivative(const IBMILWPointPlan& plan,
     const double rho = wallState[LRHO];
     const double relUt1 = wallState[LUT1] - wallVelocity[LUT1];
     const double relUt2 = wallState[LUT2] - wallVelocity[LUT2];
-    const double pressureNormal = -rho * (
-        plan.curvatureK11 * relUt1 * relUt1
-        + 2.0 * plan.curvatureK12 * relUt1 * relUt2
-        + plan.curvatureK22 * relUt2 * relUt2);
+    const double pressureNormal = Math::Euler::slipWallPressureNormal(rho,relUt1,relUt2,
+        plan.curvatureK11,plan.curvatureK12,plan.curvatureK22);
 
     derivative[LP] = pressureNormal;
     derivative[LRHO] =
@@ -1892,6 +1871,7 @@ bool buildHigherDerivativeFromFits(const Field& field,
                                    Primitive& derivative) {
     Primitive weightedCharacteristic{};
     double alphaSum = 0.0;
+    bool hasRequestedFit = false;
 
     for (const auto& fit : plan.higherFits) {
         if (fit.derivativeOrder != derivativeOrder) continue;
@@ -1912,10 +1892,7 @@ bool buildHigherDerivativeFromFits(const Field& field,
             beta = tan3DSmoothnessIndicator(fit, characteristicValues,
                                             fit.localSpacing);
         }
-        const double linearWeight = (fit.linearWeight > 0.0)
-            ? fit.linearWeight
-            : ((fit.polynomialOrder == targetOrder) ? 1.0 : 0.25);
-        const double alpha = linearWeight
+        const double alpha = fit.linearWeight
             / std::pow(kWenoExtrapolationEpsilon + beta,
                        kWenoExtrapolationPower);
         if (!std::isfinite(alpha) || alpha <= 0.0) continue;
@@ -1927,9 +1904,10 @@ bool buildHigherDerivativeFromFits(const Field& field,
                 alpha * candidate[(size_t)v];
         }
         alphaSum += alpha;
+        if (fit.polynomialOrder == targetOrder) hasRequestedFit = true;
     }
 
-    if (alphaSum <= 0.0) return false;
+    if (!hasRequestedFit || !std::isfinite(alphaSum) || alphaSum <= 0.0) return false;
 
     Primitive characteristicDerivative{};
     for (int v = 0; v < 5; ++v) {
@@ -1949,9 +1927,8 @@ bool buildTensorILWDerivativesFromPlan(const Field& field,
     derivatives.clear();
     if (!plan.valid) return false;
 
-    const int targetOrder =
-        std::max(1, std::min(requestedOrder, kMaxSupportedTaylorOrder));
-    if (plan.maxOrder < targetOrder) return false;
+    const int targetOrder = requestedOrder;
+    if (targetOrder < 1 || targetOrder > plan.maxOrder) return false;
 
     const LocalFrame frame = frameFromPlan(plan);
     auto derivativeBuilder =
@@ -1989,12 +1966,8 @@ bool buildTaylorGhostState(const std::vector<Primitive>& localDerivatives,
                            double ghostDistance,
                            double gamma,
                            double qGhost[5]) {
-    const int order = std::min(requestedOrder,
-                               (int)localDerivatives.size() - 1);
-    if (order < 0) return false;
-
     Primitive localGhost = Math::Taylor::evaluate1D<5>(
-        localDerivatives, ghostDistance, order);
+        localDerivatives, ghostDistance, requestedOrder);
     if (!std::isfinite(localGhost[LRHO]) || localGhost[LRHO] <= 0.0 ||
         !std::isfinite(localGhost[LP]) || localGhost[LP] <= 0.0) {
         return false;
@@ -2033,15 +2006,12 @@ void printTaylorFailure(int ibmI, int ibmJ, int ibmK,
     if (emitted >= 8) return;
     ++emitted;
 
-    const int order = std::min(requestedOrder,
-                               (int)derivatives.size() - 1);
     Primitive localGhost = Math::Taylor::evaluate1D<5>(
-        derivatives, plan.targetDistance, order);
+        derivatives, plan.targetDistance, requestedOrder);
 
     std::cerr << "[SF ILW] Taylor ghost state invalid at ("
               << ibmI << "," << ibmJ << "," << ibmK
               << "), requestedOrder=" << requestedOrder
-              << ", usedOrder=" << order
               << ", distance=" << plan.targetDistance
               << ", maxOrder=" << plan.maxOrder
               << ", useT2=" << plan.useT2
@@ -2056,7 +2026,7 @@ void printTaylorFailure(int ibmI, int ibmJ, int ibmK,
     }
     int fitPrinted = 0;
     for (const auto& fit : plan.higherFits) {
-        if (fit.derivativeOrder != order) continue;
+        if (fit.derivativeOrder != requestedOrder) continue;
         if (fitPrinted >= 12) break;
         std::cerr << "  fit[" << fitPrinted
                   << "]: derivativeOrder=" << fit.derivativeOrder
@@ -2108,56 +2078,6 @@ bool buildFluidVisibleBoundaryGeometry(const Field& field,
     return true;
 }
 
-/// @brief 高阶 ILW ghost 状态构造。
-bool highOrderGhostStateForCell(const Field& field,
-                                const Storage& storage,
-                                const IBMGeometry& geometry,
-                                int ibmI, int ibmJ, int ibmK,
-                                Math::Dir d,
-                                int requestedOrder,
-                                const IBMRuntimeConfig& config,
-                                double qGhost[5]) {
-    (void)d;
-
-    IBMILWPointPlan localPlan;
-    const IBMILWPointPlan* planPtr = nullptr;
-    const size_t cell = (size_t)field.getIdx(ibmI, ibmJ, ibmK);
-    if (storage.hasPlan(cell)) {
-        planPtr = &storage.plan(cell);
-    } else {
-        PlanFailure failure = PlanFailure::None;
-        if (!buildPrecomputedPlanForCell(field, storage, geometry,
-                                         ibmI, ibmJ, ibmK,
-                                         requestedOrder,
-                                         config,
-                                         localPlan, failure, false)) {
-            printRuntimePlanFailure(field, storage, geometry,
-                                    ibmI, ibmJ, ibmK,
-                                    requestedOrder, failure);
-            return false;
-        }
-        planPtr = &localPlan;
-    }
-    const IBMILWPointPlan& plan = *planPtr;
-    const LocalFrame frame = frameFromPlan(plan);
-
-    std::vector<Primitive> derivatives;
-    if (!buildTensorILWDerivativesFromPlan(field, plan,
-                                           requestedOrder, config.gamma,
-                                           derivatives)) {
-        ilwFail("precomputed ILW derivative construction failed");
-        return false;
-    }
-
-    if (!buildTaylorGhostState(derivatives, frame, requestedOrder,
-                               plan.targetDistance, config.gamma, qGhost)) {
-        printTaylorFailure(ibmI, ibmJ, ibmK, plan,
-                           requestedOrder, derivatives);
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════
@@ -2173,41 +2093,29 @@ PreprocessStats preprocessIBMGeometry(const Field& field,
     PreprocessStats stats;
     storage.clearPlans();
 
-    const int maxOrder =
-        std::max(1, std::min(requestedMaxOrder, kMaxSupportedTaylorOrder));
+    if (requestedMaxOrder < 1 || requestedMaxOrder > kMaxSupportedTaylorOrder)
+        throw std::invalid_argument("Unsupported Euler Ghost Taylor order=" + std::to_string(requestedMaxOrder));
+    stats.requestedOrder = requestedMaxOrder;
     for (int k = field.NG(); k < field.NG() + field.NZ(); ++k) {
         for (int j = field.NG(); j < field.NG() + field.NY(); ++j) {
             for (int i = field.NG(); i < field.NG() + field.NX(); ++i) {
                 if (field.CellFlag(i, j, k) != IBM_GHOST_CELL) continue;
-                if (!geometry.hasGeometry(i, j, k)) continue;
-
                 ++stats.candidates;
-                ++stats.ghostCandidates;
                 IBMILWPointPlan plan;
                 PlanFailure failure = PlanFailure::None;
-
-                if (!buildPrecomputedPlanForCell(field, storage, geometry,
-                                                 i, j, k,
-                                                 maxOrder, config,
-                                                 plan, failure,
-                                                 minimizeWallFitAmplification,
-                                                 &stats)) {
-                    if (failure == PlanFailure::FluidSamples) {
-                        ++stats.insufficientFluidSamples;
-                    } else if (failure == PlanFailure::Curvature) {
-                        ++stats.curvatureFailures;
-                    } else {
-                        ++stats.fitFailures;
-                    }
-                    continue;
-                }
-
-                if (plan.maxOrder < 2) ++stats.maxOrderLessThanTwo;
-                if (plan.maxOrder < 4) ++stats.maxOrderLessThanFour;
-                if (plan.maxOrder < 6) ++stats.maxOrderLessThanSix;
-                if (plan.maxOrder < 8) ++stats.maxOrderLessThanEight;
-                storage.setPlan((size_t)field.getIdx(i, j, k), plan);
-                ++stats.directBuiltPlans;
+                const bool ready = buildPrecomputedPlanForCell(field, storage, geometry,
+                    i, j, k, requestedMaxOrder, config, plan, failure,
+                    minimizeWallFitAmplification, &stats);
+                const auto cell = (size_t)field.getIdx(i,j,k);
+                if (!ready || plan.maxOrder != requestedMaxOrder)
+                    throw std::runtime_error("IBM Euler ILW at (" + std::to_string(i) + ","
+                        + std::to_string(j) + "," + std::to_string(k)
+                        + "): requested Taylor order=" + std::to_string(requestedMaxOrder)
+                        + ", available order=" + std::to_string(plan.valid ? plan.maxOrder : -1)
+                        + ", reason=" + planFailureName(failure)
+                        + ", fluid samples=" + std::to_string(storage.fluidCount(cell))
+                        + ", normal samples=" + std::to_string(storage.normalCount(cell)));
+                storage.setPlan(cell, plan);
                 ++stats.built;
             }
         }
@@ -2216,17 +2124,22 @@ PreprocessStats preprocessIBMGeometry(const Field& field,
     return stats;
 }
 
-bool buildGhostStateForCell(const Field& field,
-                            const Storage& storage,
-                            const IBMGeometry& geometry,
-                            int ibmI, int ibmJ, int ibmK,
-                            Math::Dir d,
-                            int requestedOrder,
-                            const IBMRuntimeConfig& config,
-                            double qGhost[5]) {
-    return highOrderGhostStateForCell(field, storage, geometry,
-                                      ibmI, ibmJ, ibmK,
-                                      d, requestedOrder, config, qGhost);
+bool buildGhostStateForCell(const Field& field, const Storage& storage,
+                            int i, int j, int k,
+                            int requestedOrder, double gamma, double qGhost[5]) {
+    const auto cell = (size_t)field.getIdx(i,j,k);
+    if (!storage.hasPlan(cell))
+        return ilwFail("Euler Ghost ILW requires a precomputed full-order plan");
+    const auto& plan = storage.plan(cell);
+    const auto frame = frameFromPlan(plan);
+    std::vector<Primitive> derivatives;
+    if (!buildTensorILWDerivativesFromPlan(field, plan, requestedOrder, gamma, derivatives))
+        return ilwFail("Euler Ghost derivative evaluation failed: invalid input or missing usable requested fit");
+    if (!buildTaylorGhostState(derivatives, frame, requestedOrder, plan.targetDistance, gamma, qGhost)) {
+        printTaylorFailure(i,j,k,plan,requestedOrder,derivatives);
+        return false;
+    }
+    return true;
 }
 
 } // namespace GhostILW

@@ -2,6 +2,9 @@
 
 /// @file SF_transportModel.h
 /// @brief 黏性、湍流及界面物性向求解器提供的统一输运闭合接口。
+///
+/// @par 接口约定
+/// 调用方在所需阶段读取输运系数，并在准备阶段施加输运边界。使用系数的一方不得隐式推进输运场。
 
 #include "core/field/SF_field.h"
 #include "core/state/SF_valueTypes.h"
@@ -15,13 +18,6 @@
 
 namespace SF::FDM {
 
-/// @brief 求解器可见的有效输运闭合接口。
-struct TransportStageCoefficients {
-    double dynamicViscosity=0;
-    std::array<double,2> diffusivity{},production{},sink{};
-    double crossSource=0,blending1=0,blending2=0;
-};
-using TransportStageSamples=std::array<std::function<double(int,int,int)>,2>;
 /// @brief 原位两标量输运的局部物理闭合；无dt、无状态写回或时间循环。
 struct TransportCellClosure {
     double density=0;
@@ -41,6 +37,7 @@ struct OnceStepTransportData {
 class ITransportModel {
 public:
     virtual ~ITransportModel() = default;
+    /// @brief 把模型的输运场边界准备到与给定流场相容的状态，输出在模型持有的数组中。
     virtual void applyBoundary(const Field& field) = 0;
     /// @brief 刷新代数闭合，不积分输运变量。
     virtual void refreshClosure(const Field&) {
@@ -48,20 +45,22 @@ public:
     }
     /// @brief optional原位两标量端口；空端口不授权数值推进。
     virtual OnceStepTransportData onceStepTransport() { return {}; }
+    /// @brief 按当前节点、场及分子黏度返回黏性装配使用的动力黏度，单位 Pa·s。
     virtual double dynamicViscosity(const Field& field,
                                     int i, int j, int k,
                                     double laminarMu) const = 0;
 
+    /// @brief 以节点分子热导率 [W/(m K)] 为基值，返回本模型贡献后的热导率。未贡献热流的模型保持原值。
+    virtual double thermalConductivity(const Field&,int,int,int,double molecular) const {return molecular;}
+
+    /// @brief 是否已连接可供守恒黏性消费者读取的阶段发布。
+    virtual bool hasStageViscosityPublication() const { return false; }
+
     /// @brief 只提供指定 stage 的闭合，不积分输运未知量。
     virtual std::vector<std::string> stageScalarTargets() const {return {};}
-    virtual TransportStageCoefficients stageCoefficients(const Field&,const TransportStageSamples&,int,int,int) const {
-        throw std::runtime_error("Transport model has no stage coefficient implementation.");
-    }
+    /// @brief 按目标符号取得本次标量输运所借用的端口；缺少对应实现时不能推进目标。
     virtual ScalarEquationData stageScalarData(const Field&,const std::string&) const {
         throw std::runtime_error("Transport model has no stage scalar boundary port.");
-    }
-    virtual void publishStageViscosity(const Field&,const std::vector<double>&) {
-        throw std::runtime_error("Transport model has no stage viscosity publication.");
     }
     /// @brief 输运/闭合前需要新鲜 halo 的模型自管字段。
     virtual std::vector<std::string> distributedReadFields() const {

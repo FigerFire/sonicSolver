@@ -27,45 +27,57 @@ if(SONIC_QT_RCC_EXECUTABLE AND TARGET Qt${QT_VERSION_MAJOR}::rcc)
     )
 endif()
 
-find_package(VTK QUIET COMPONENTS
-    CommonCore
-    CommonDataModel
-    FiltersCore
-    FiltersGeometry
-    GUISupportQt
-    InteractionStyle
-    IOGeometry
-    IOXML
-    RenderingAnnotation
-    RenderingCore
-    RenderingOpenGL2
-)
+set(SONIC_GUI_APPS "sonicGui;sonicGeometry;sonicMesh;sonicSolverEditor;sonicSetting"
+    CACHE STRING "GUI application targets to configure (semicolon separated)")
+set(_sonic_gui_choices sonicGui sonicGeometry sonicMesh sonicSolverEditor sonicSetting)
+if(NOT SONIC_GUI_APPS)
+    message(FATAL_ERROR "SONIC_GUI_APPS must list at least one GUI application")
+endif()
+foreach(app IN LISTS SONIC_GUI_APPS)
+    if(NOT app IN_LIST _sonic_gui_choices)
+        message(FATAL_ERROR "Unknown GUI application: ${app}. Choose from: ${_sonic_gui_choices}")
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES SONIC_GUI_APPS)
 
-if(VTK_FOUND)
-    set(SONIC_GUI_VTK_FOUND ON)
-    message(STATUS "sonicGui: VTK preview enabled")
-else()
-    set(SONIC_GUI_VTK_FOUND OFF)
-    message(STATUS "sonicGui: VTK not found; building without 3D preview")
+set(SONIC_GUI_VTK_FOUND OFF)
+set(SONIC_GUI_HAS_BLOCK OFF)
+if("sonicGui" IN_LIST SONIC_GUI_APPS OR "sonicGeometry" IN_LIST SONIC_GUI_APPS
+        OR "sonicMesh" IN_LIST SONIC_GUI_APPS)
+    set(SONIC_GUI_HAS_BLOCK ON)
+endif()
+if(SONIC_GUI_HAS_BLOCK OR "sonicSetting" IN_LIST SONIC_GUI_APPS)
+    find_package(VTK QUIET COMPONENTS
+        CommonCore CommonDataModel FiltersCore FiltersGeometry
+        GUISupportQt InteractionStyle IOGeometry IOXML
+        RenderingAnnotation RenderingCore RenderingOpenGL2
+    )
+    if(VTK_FOUND)
+        set(SONIC_GUI_VTK_FOUND ON)
+        message(STATUS "Sonic desktop: VTK preview enabled")
+    else()
+        message(WARNING "Sonic desktop: VTK not found; 3D preview is unavailable")
+    endif()
 endif()
 
 add_subdirectory(IO)
-add_subdirectory(Geometry)
-add_subdirectory(ViewerControls)
-add_subdirectory(VTKView)
+add_subdirectory(Workspace)
 add_subdirectory(Resources)
 add_subdirectory(hotKey)
+if(SONIC_GUI_HAS_BLOCK OR "sonicSetting" IN_LIST SONIC_GUI_APPS)
+    add_subdirectory(ViewerControls)
+    add_subdirectory(VTKView)
+endif()
+if(SONIC_GUI_HAS_BLOCK)
+    add_subdirectory(Geometry)
+endif()
+if("sonicGui" IN_LIST SONIC_GUI_APPS OR "sonicSolverEditor" IN_LIST SONIC_GUI_APPS)
+    add_subdirectory(Solver)
+endif()
+if("sonicGui" IN_LIST SONIC_GUI_APPS OR "sonicSetting" IN_LIST SONIC_GUI_APPS)
+    add_subdirectory(Setting)
+endif()
 add_subdirectory(GUI)
 add_subdirectory(Controller)
 add_subdirectory(Splash)
-
-add_library(SF_gui INTERFACE)
-target_sources(SF_gui INTERFACE SF_gui.h)
-target_include_directories(SF_gui INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
-target_link_libraries(SF_gui INTERFACE
-    SF_guiController
-)
-
 add_subdirectory(Application)

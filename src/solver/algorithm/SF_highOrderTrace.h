@@ -1,11 +1,19 @@
+/// @file SF_highOrderTrace.h
+/// @brief 读取阶段状态、残差和面数组以追踪高阶离散与界面发布的首次差异。
+///
+/// @par 接口约定
+/// 跟踪读取已有数据，按物理步、阶段与点位对齐。诊断输出不构成下一步的状态发布。
+
 #pragma once
 
 // 临时高阶回归追踪：只读现有 state/workspace，默认关闭（SF_HIGH_ORDER_TRACE=1）。
 
 #include "core/field/SF_field.h"
 #include "core/flux/SF_flux.h"
+#include "core/interfaces/SF_equationCoupling.h"
 #include "core/residual/SF_residual.h"
 #include "solver/algorithm/SF_patchWorkspace.h"
+#include "solver/system/SF_compiledTimeRecipe.h"
 #include "methods/numerics/structured/SF_structured.h"
 #include "core/state/SF_fluidStateModel.h"
 
@@ -25,6 +33,42 @@
 #include <vector>
 
 namespace SF::SolverAlgorithm::HighOrderTrace {
+
+/// @brief 若配置界面追踪，读取刚发布的 phi。stageTime 保留 RHS 求值时刻，outputTime
+/// 是所写状态的配方时刻（秒）。此处只借用登记场，不触发 halo 或改变状态代次。
+inline void levelSetStage(const std::vector<Field*>& fields, const State::StateBundle& state,
+                          FDM::IEquationSystemCoupling* equations, int stage,
+                          const System::CompiledTimeRecipe& recipe) {
+    const char* directory = std::getenv("SF_LEVEL_SET_CHECKPOINT_DIR");
+    if (!directory) return;
+    static unsigned long long sequence = 0;
+    const char* rank = std::getenv("OMPI_COMM_WORLD_RANK");
+    const double rhsTime = state.time + recipe.stage(stage).abscissa * state.dt;
+    const double outputTime = state.time + recipe.outputAbscissa(stage) * state.dt;
+    std::ofstream out(std::string(directory) + "/stage-" + std::to_string(getpid())
+                      + "-" + std::to_string(sequence++) + ".csv");
+    if (!out) throw std::runtime_error("Cannot write registered scalar stage checkpoint.");
+    out << std::setprecision(17)
+        << "step,stage,time,stageTime,patch,rank,id,ownerRank,owner,i,j,k,x,y,z,phi,outputTime\n";
+    for (Field* field : fields) {
+        if (!field) continue;
+        const auto* registry = equations ? equations->variables(*field) : nullptr;
+        if (!registry && fields.size() == 1) registry = &state.transported;
+        if (!registry) continue;
+        for (const auto& variable : registry->variables()) {
+            if (variable.descriptor.name != "phi") continue;
+            const auto& phi = *variable.value;
+            Math::forInterior(*field, [&](int i, int j, int k) {
+                out << state.step << ',' << stage << ',' << state.time << ',' << rhsTime << ','
+                    << reinterpret_cast<std::uintptr_t>(field) << ',' << (rank ? rank : "0") << ','
+                    << field->globalDofId(i,j,k) << ',' << field->globalDofOwnerRank(i,j,k) << ','
+                    << field->isGlobalDofOwner(i,j,k) << ',' << i << ',' << j << ',' << k << ','
+                    << field->X(i,j,k) << ',' << field->Y(i,j,k) << ',' << field->Z(i,j,k) << ','
+                    << phi(i,j,k) << ',' << outputTime << '\n';
+            });
+        }
+    }
+}
 
 inline bool enabled() {
     static const bool value = [] {
@@ -111,6 +155,10 @@ struct Statistics {
 
 inline void printStatistics(const char* label, int component,
                             const Statistics& values) {
+    if (!values.count) {
+        printPrefix(std::cout)<<label<<" component="<<component<<" count=0 (no samples)\n";
+        return;
+    }
     printPrefix(std::cout << std::setprecision(17))
               << label << " component=" << component
               << " count=" << values.count
@@ -223,7 +271,7 @@ inline void flux(const char* checkpoint, const std::vector<Field*>& fields,
         const Field* field = fields[patch];
         const PatchWorkspace* workspace = workspaces[patch];
         if (!field || !workspace) continue;
-        const FluxField& flux = workspace->convectiveFlux;
+        const FluxField& flux = workspace->faceFlux;
         if(pointEnabled()) {
             auto out=pointOutput(checkpoint);out<<"dir,x,y,z";
             for(int v=0;v<flux.variableCount();++v)out<<",F"<<v;out<<'\n';
@@ -276,6 +324,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
         if(pointEnabled()) {
             auto out=pointOutput(checkpoint);out<<"x,y,z,id,owner,hasGlobal";
             for(int v=0;v<field->NVar();++v)out<<",RX"<<v<<",RY"<<v<<",RZ"<<v;
+            if(residual.hasBoundaryFlux())for(int v=0;v<field->NVar();++v)out<<",Rwall"<<v;
             if(local)for(int v=0;v<field->NVar();++v)out<<",RL"<<v;
             if(global)for(int v=0;v<field->NVar();++v)out<<",RG"<<v;
             out<<'\n';
@@ -284,6 +333,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
                 out<<field->X(i,j,k)<<','<<field->Y(i,j,k)<<','<<field->Z(i,j,k)<<','
                    <<field->globalDofId(i,j,k)<<','<<field->isGlobalDofOwner(i,j,k)<<','<<hasGlobal;
                 for(int v=0;v<field->NVar();++v)out<<','<<residual.x(i,j,k,v)<<','<<residual.y(i,j,k,v)<<','<<residual.z(i,j,k,v);
+                if(residual.hasBoundaryFlux())for(int v=0;v<field->NVar();++v)out<<','<<residual.boundaryFlux(i,j,k,v);
                 if(local)for(int v=0;v<field->NVar();++v)out<<','<<residual.local(i,j,k,v);
                 if(global)for(int v=0;v<field->NVar();++v)out<<','<<(hasGlobal?residual.global(i,j,k,v):0.);
                 out<<'\n';
@@ -292,6 +342,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
         std::vector<Statistics> x(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> y(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> z(static_cast<std::size_t>(field->NVar()));
+        std::vector<Statistics> wall(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> localValues(static_cast<std::size_t>(field->NVar()));
         std::vector<Statistics> globalValues(static_cast<std::size_t>(field->NVar()));
         std::size_t globalMask = 0;
@@ -301,6 +352,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
                 x[static_cast<std::size_t>(v)].add(residual.x(i, j, k, v), point);
                 y[static_cast<std::size_t>(v)].add(residual.y(i, j, k, v), point);
                 z[static_cast<std::size_t>(v)].add(residual.z(i, j, k, v), point);
+                if (residual.hasBoundaryFlux()) wall[v].add(residual.boundaryFlux(i,j,k,v),point);
                 if (local) localValues[static_cast<std::size_t>(v)].add(
                     residual.local(i, j, k, v), point);
                 if (global && residual.hasGlobal(i, j, k)) {
@@ -312,6 +364,7 @@ inline void residual(const char* checkpoint, const std::vector<Field*>& fields,
         });
         std::cout << "[SF TRACE] " << checkpoint << " patch=" << patch << '\n';
         for (int v = 0; v < field->NVar(); ++v) {
+            if (residual.hasBoundaryFlux()) printStatistics("residual-wall",v,wall[v]);
             printStatistics("residual-XI", v, x[static_cast<std::size_t>(v)]);
             printStatistics("residual-ETA", v, y[static_cast<std::size_t>(v)]);
             printStatistics("residual-ZETA", v, z[static_cast<std::size_t>(v)]);
@@ -404,7 +457,7 @@ inline void workspaceAfterClear(const Field& field,
                                 std::size_t patch) {
     if (!enabled()) return;
 
-    const FluxField& flux = workspace.convectiveFlux;
+    const FluxField& flux = workspace.faceFlux;
     const Residual& residual = workspace.residual;
     ZeroStatistics fluxValues;
     ZeroStatistics residualValues;
@@ -432,6 +485,8 @@ inline void workspaceAfterClear(const Field& field,
                         point + ",ETA" + component);
                     residualValues.add(residual.z(i, j, k, variable),
                         point + ",ZETA" + component);
+                    if (residual.hasBoundaryFlux())
+                        residualValues.add(residual.boundaryFlux(i,j,k,variable),point+",boundaryFlux"+component);
                     residualValues.add(residual.source(i, j, k, variable),
                         point + ",source" + component);
                     residualValues.add(residual.local(i, j, k, variable),
@@ -474,15 +529,14 @@ inline void workspaceAfterClear(const Field& field,
     }
 }
 
-inline void gamma(const FDM::SolverConfig& config,
-                  const Physics::FluidStateModel::Model& equations) {
+inline void gamma(const Physics::FluidStateModel::Model& equations) {
     if (!enabled()) return;
     const auto equationGamma = equations.perfectGasGamma();
     printPrefix(std::cout << std::setprecision(17))
-              << "thermodynamics config-gamma=" << config.numerics.idealGasGamma
+              << "thermodynamics bound-model-gamma=" << (equationGamma ? *equationGamma : -1.0)
               << " equation-gamma=" << (equationGamma ? *equationGamma : -1.0)
               << " selected-divDispatch-gamma="
-              << (equationGamma ? *equationGamma : config.numerics.idealGasGamma) << '\n';
+              << (equationGamma ? *equationGamma : -1.0) << '\n';
 }
 
 } // namespace SF::SolverAlgorithm::HighOrderTrace

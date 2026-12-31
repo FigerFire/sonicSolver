@@ -15,7 +15,10 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -86,16 +89,24 @@ struct HypreSolverSession::Impl {
     std::int64_t firstRow = -1;
     std::int64_t lastRow = -1;
     std::int64_t globalSize = -1;
-    std::vector<std::vector<std::int64_t>> pattern;
+    std::vector<std::vector<HYPRE_BigInt>> pattern;
+    std::vector<HYPRE_BigInt> ownedRows;
+    std::vector<double> zeroGuess;
     ReuseStatistics statistics;
     bool forceRebuild = true;
+    MatrixRevision uploadedRevision;
 
-    bool samePattern(const SparseSystem& system) const {
+    bool samePattern(const SparseSystem& system, MatrixRevision revision) const {
         if (!objects || forceRebuild || firstRow != system.firstRow
             || lastRow != system.lastRow || globalSize != system.globalSize
             || pattern.size() != system.rows.size()) return false;
-        for (size_t row = 0; row < pattern.size(); ++row) {
-            if (pattern[row] != system.rows[row].columns) return false;
+        // 固定结构会话只有失效后才允许修改列。动态调用仍逐行核对列序。
+        if (!revision || !uploadedRevision) {
+            for (size_t row = 0; row < pattern.size(); ++row) {
+                const auto& columns = system.rows[row].columns;
+                if (!std::equal(pattern[row].begin(), pattern[row].end(),
+                                columns.begin(), columns.end())) return false;
+            }
         }
         const int interval = config.structureRebuildInterval;
         return interval <= 0 || statistics.solves == 0
@@ -195,13 +206,20 @@ struct HypreSolverSession::Impl {
     }
 
     void rebuild(const SparseSystem& system) {
+        if (system.globalSize > std::numeric_limits<HYPRE_BigInt>::max())
+            throw std::runtime_error("Global linear system exceeds the HYPRE index range.");
         objects = std::make_unique<Objects>();
         firstRow = system.firstRow;
         lastRow = system.lastRow;
         globalSize = system.globalSize;
         pattern.clear();
         pattern.reserve(system.rows.size());
-        for (const auto& row : system.rows) pattern.push_back(row.columns);
+        ownedRows.resize(system.rows.size());
+        for (std::size_t i = 0; i < system.rows.size(); ++i) {
+            const auto& row = system.rows[i];
+            ownedRows[i] = static_cast<HYPRE_BigInt>(row.globalRow);
+            pattern.emplace_back(row.columns.begin(), row.columns.end());
+        }
 
         const HYPRE_BigInt first = static_cast<HYPRE_BigInt>(firstRow);
         const HYPRE_BigInt last = static_cast<HYPRE_BigInt>(lastRow);
@@ -232,15 +250,11 @@ struct HypreSolverSession::Impl {
     void updateMatrix(const SparseSystem& system) {
         requireHypre(HYPRE_IJMatrixInitialize(objects->matrix),
                      "IJMatrixInitialize(update)");
-        for (const SparseRow& source : system.rows) {
-            HYPRE_Int count = static_cast<HYPRE_Int>(source.columns.size());
-            std::vector<HYPRE_BigInt> columns(source.columns.begin(),
-                                              source.columns.end());
-            const HYPRE_BigInt row =
-                static_cast<HYPRE_BigInt>(source.globalRow);
+        for (std::size_t i = 0; i < system.rows.size(); ++i) {
+            HYPRE_Int count = static_cast<HYPRE_Int>(pattern[i].size());
             requireHypre(HYPRE_IJMatrixSetValues(
-                             objects->matrix, 1, &count, &row,
-                             columns.data(), source.values.data()),
+                             objects->matrix, 1, &count, &ownedRows[i],
+                             pattern[i].data(), system.rows[i].values.data()),
                          "IJMatrixSetValues(update)");
         }
         requireHypre(HYPRE_IJMatrixAssemble(objects->matrix),
@@ -248,51 +262,69 @@ struct HypreSolverSession::Impl {
         ++statistics.coefficientUpdates;
     }
 
-    std::vector<HYPRE_BigInt> updateVectors(const SparseSystem& system) {
-        const HYPRE_BigInt first =
-            static_cast<HYPRE_BigInt>(system.firstRow);
+    void updateVectors(const SparseSystem& system) {
         const size_t localSize = system.rhs.size();
-        std::vector<HYPRE_BigInt> rows(localSize);
-        std::vector<double> guess(localSize, 0.0);
-        for (size_t n = 0; n < localSize; ++n) {
-            rows[n] = first + static_cast<HYPRE_BigInt>(n);
-            if (!system.initialGuess.empty()) guess[n] = system.initialGuess[n];
-        }
+        if (system.initialGuess.empty()) zeroGuess.resize(localSize, 0.0);
+        const auto& guess = system.initialGuess.empty() ? zeroGuess : system.initialGuess;
         requireHypre(HYPRE_IJVectorInitialize(objects->rhs),
                      "IJVectorInitialize(rhs update)");
         requireHypre(HYPRE_IJVectorInitialize(objects->solution),
                      "IJVectorInitialize(solution update)");
         requireHypre(HYPRE_IJVectorSetValues(
                          objects->rhs, static_cast<HYPRE_Int>(localSize),
-                         rows.data(), system.rhs.data()),
+                         ownedRows.data(), system.rhs.data()),
                      "IJVectorSetValues(rhs update)");
         requireHypre(HYPRE_IJVectorSetValues(
                          objects->solution, static_cast<HYPRE_Int>(localSize),
-                         rows.data(), guess.data()),
+                         ownedRows.data(), guess.data()),
                      "IJVectorSetValues(solution update)");
         requireHypre(HYPRE_IJVectorAssemble(objects->rhs),
                      "IJVectorAssemble(rhs update)");
         requireHypre(HYPRE_IJVectorAssemble(objects->solution),
                      "IJVectorAssemble(solution update)");
         ++statistics.rhsUpdates;
-        return rows;
     }
 
-    SolveResult run(const SparseSystem& system) {
+    SolveResult run(const SparseSystem& system, MatrixRevision revision, std::exception_ptr error) {
         initializeHypre();
-        const bool zeroRightHandSide = std::all_of(
+        // 用非零的进程号加一报告准备错误，和矩阵更新决策共用原归约。任何错误均早于零解或缓存复用。
+        int failed = 0;
+        if (error) {
+            MPI_Comm_rank(MPI_COMM_WORLD,&failed);
+            ++failed;
+        }
+        const bool zeroRightHandSide = !error && std::all_of(
             system.rhs.begin(), system.rhs.end(),
             [](double value) { return value == 0.0; });
-        const bool zeroInitialGuess = system.initialGuess.empty()
+        const bool zeroInitialGuess = !error && (system.initialGuess.empty()
             || std::all_of(
                 system.initialGuess.begin(), system.initialGuess.end(),
-                [](double value) { return value == 0.0; });
-        // 分布式系统中零 RHS 只能在所有 rank 同时确认后短路。否则某个
-        // 约束行 rank 会提前返回，而其它 rank 进入 HYPRE 集合调用并死锁。
-        int globallyZero = (zeroRightHandSide && zeroInitialGuess) ? 1 : 0;
-        MPI_Allreduce(
-            MPI_IN_PLACE, &globallyZero, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
-        if (globallyZero != 0) {
+                [](double value) { return value == 0.0; }));
+        // 有效输入仍按“任一分区需要”更新矩阵结构、系数或向量。
+        // 此处仅协商，精确零解或初猜满足容差时仍不上传、不推进矩阵缓存代次。
+        enum : int { VectorsOnly, Coefficients, Structure };
+        const int requested = error || !samePattern(system, revision) ? Structure
+            : revision && revision == uploadedRevision ? VectorsOnly : Coefficients;
+        int decision[4]{!zeroRightHandSide,!zeroInitialGuess,requested,failed};
+        MPI_Allreduce(MPI_IN_PLACE,decision,4,MPI_INT,MPI_MAX,MPI_COMM_WORLD);
+        if (decision[3]) {
+            std::array<char,768> message{};
+            if (failed == decision[3]) {
+                try {
+                    std::rethrow_exception(error);
+                } catch (const std::exception& e) {
+                    std::snprintf(message.data(),message.size(),"%s",e.what());
+                } catch (...) {
+                    std::snprintf(message.data(),message.size(),"Unknown local preparation failure.");
+                }
+            }
+            const int origin = decision[3]-1;
+            MPI_Bcast(message.data(),static_cast<int>(message.size()),MPI_CHAR,origin,MPI_COMM_WORLD);
+            throw std::runtime_error("HYPRE input on rank "+std::to_string(origin)+": "+message.data());
+        }
+        if (!revision) uploadedRevision.reset();
+        const bool globallyZeroGuess = decision[1]==0;
+        if (decision[0]==0 && globallyZeroGuess) {
             // A*0=0 是精确解。部分 HYPRE/AMG 组合会把这个情况报告为
             // 0 iterations、residual=1 且 converged=false；在后端调用前
             // 解析识别精确零系统，既不放宽容差，也不替换算法。
@@ -307,21 +339,17 @@ struct HypreSolverSession::Impl {
         const bool ownsWholeSystem =
             system.firstRow == 0
             && system.lastRow + 1 == system.globalSize;
-        int globallyZeroGuess = zeroInitialGuess ? 1 : 0;
-        MPI_Allreduce(MPI_IN_PLACE,&globallyZeroGuess,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD);
         if (ownsWholeSystem || globallyZeroGuess) {
             const size_t count = system.rhs.size();
-            std::vector<double> guess(count, 0.0);
-            if (!system.initialGuess.empty()) guess = system.initialGuess;
             double residualSquared = 0.0;
             double rhsSquared = 0.0;
             for (size_t local = 0; local < count; ++local) {
                 double product = 0.0;
                 const SparseRow& row = system.rows[local];
                 for (size_t entry = 0;
-                     !globallyZeroGuess && entry < row.columns.size(); ++entry) {
+                     !zeroInitialGuess && entry < row.columns.size(); ++entry) {
                     product += row.values[entry]
-                        * guess[(size_t)row.columns[entry]];
+                        * system.initialGuess[(size_t)row.columns[entry]];
                 }
                 const double residual = product - system.rhs[local];
                 residualSquared += residual * residual;
@@ -343,7 +371,8 @@ struct HypreSolverSession::Impl {
                 // 完整串行矩阵或全局零初值可直接计算真实初始残差。
                 // 所有 rank 使用同一用户容差和全局范数决定是否返回。
                 SolveResult result;
-                result.solution = std::move(guess);
+                if (system.initialGuess.empty()) result.solution.assign(count, 0.0);
+                else result.solution = system.initialGuess;
                 result.iterations = 0;
                 result.relativeResidual =
                     rhsNorm > 0.0 ? residualNorm / rhsNorm : 0.0;
@@ -352,10 +381,16 @@ struct HypreSolverSession::Impl {
                 return result;
             }
         }
-        const bool rebuilt = !samePattern(system);
-        if (rebuilt) rebuild(system);
-        updateMatrix(system);
-        const auto rows = updateVectors(system);
+        // 任一持有者改变系数时所有分区一起装配。只有完成上传才记录该代次。
+        const int update = decision[2];
+        const bool rebuilt = update == Structure;
+        if (update != VectorsOnly) {
+            uploadedRevision.reset();
+            if (rebuilt) rebuild(system);
+            updateMatrix(system);
+            uploadedRevision = revision;
+        }
+        updateVectors(system);
 
         HYPRE_ParCSRMatrix matrix = nullptr;
         HYPRE_ParVector rhs = nullptr;
@@ -445,7 +480,7 @@ struct HypreSolverSession::Impl {
         result.solution.resize(system.rhs.size(), 0.0);
         requireHypre(HYPRE_IJVectorGetValues(
                          objects->solution,
-                         static_cast<HYPRE_Int>(rows.size()), rows.data(),
+                         static_cast<HYPRE_Int>(ownedRows.size()), ownedRows.data(),
                          result.solution.data()),
                      "IJVectorGetValues(solution)");
         ++statistics.solves;
@@ -468,12 +503,13 @@ HypreSolverSession::HypreSolverSession(HypreSolverSession&&) noexcept = default;
 HypreSolverSession& HypreSolverSession::operator=(
     HypreSolverSession&&) noexcept = default;
 
-SolveResult HypreSolverSession::solve(const SparseSystem& system) {
-    return impl_->run(system);
+SolveResult HypreSolverSession::solve(const SparseSystem& system, MatrixRevision revision, std::exception_ptr error) {
+    return impl_->run(system, revision,error);
 }
 
 void HypreSolverSession::invalidateStructure() {
     impl_->forceRebuild = true;
+    impl_->uploadedRevision.reset();
 }
 
 const ReuseStatistics& HypreSolverSession::statistics() const {

@@ -3,9 +3,13 @@
 /// @file SF_transformation.h
 /// @brief RawEquationSystem 到 ExecutableEquationSystem 的统一 transformation contract。
 ///        Transformation IR（descriptor/match/record）也在此声明。
+///
+/// @par 接口约定
+/// 变换读写方程系统描述后生成可执行数学。应用变换不等于运行由该数学编译出来的求解步骤。
 
 #include "core/system/SF_transformationTypes.h"
 #include "core/system/SF_solveProgram.h"
+#include "SF_pressureCoupling.h"
 
 #include <memory>
 #include <string>
@@ -68,7 +72,7 @@ public:
 };
 
 /// @brief Builtin pressure-constraint transformer；applicability 只检查数学 contract。
-std::unique_ptr<IEquationSystemTransformer> makePressureConstraintTransformer(std::string momentumTarget);
+std::unique_ptr<IEquationSystemTransformer> makePressureConstraintTransformer(PressureCouplingInputs inputs,bool fixedTime);
 
 /// @brief Eulerian shared-pressure constraint 使用相同 registry/pipeline。
 std::unique_ptr<IEquationSystemTransformer> makeSharedPressureTransformer();

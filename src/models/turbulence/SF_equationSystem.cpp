@@ -1,5 +1,5 @@
 /// @file SF_equationSystem.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 组合活动的湍流输运方程、模型状态及对动量和能量的系数输出。
 
 #include "SF_equationSystem.h"
 
@@ -71,29 +71,16 @@ EquationSystem::EquationSystem(FDM::TurbulenceConfig config)
 
 void EquationSystem::initialize(
         const Physics::PhaseSystems::PhaseSystem& system) {
-    active_ = config_.enabled
-        && config_.family != FDM::TurbulenceFamily::None;
-    if (!active_ || config_.family == FDM::TurbulenceFamily::DNS) return;
+    const auto model=config_.selectedModel();
+    active_ = model!=FDM::TurbulenceModelKind::None;
+    if (!active_ || model==FDM::TurbulenceModelKind::DNS) return;
     if (config_.phaseNames.empty()) {
         throw std::runtime_error(
             "Eulerian turbulence requires explicit phases (...) in "
             "constant/turbulenceProperties.");
     }
-    const bool kEpsilon =
-        config_.family == FDM::TurbulenceFamily::RAS
-        && config_.model == FDM::TurbulenceModelKind::kEpsilon;
-    const bool kOmegaSST =
-        config_.family == FDM::TurbulenceFamily::RAS
-        && config_.model == FDM::TurbulenceModelKind::kOmegaSST;
-    const bool smagorinsky =
-        config_.family == FDM::TurbulenceFamily::LES
-        && config_.model == FDM::TurbulenceModelKind::Smagorinsky;
-    if (!kEpsilon && !kOmegaSST && !smagorinsky) {
-        throw std::runtime_error(
-            "Eulerian turbulence supports RAS/kEpsilon, RAS/kOmegaSST, "
-            "LES/Smagorinsky, and DNS; the requested combination is not "
-            "implemented and will not be substituted.");
-    }
+    const bool kEpsilon=model==FDM::TurbulenceModelKind::kEpsilon;
+    const bool kOmegaSST=model==FDM::TurbulenceModelKind::kOmegaSST;
     const Field& geometry = system.geometry();
     for (const std::string& name : config_.phaseNames) {
         PhaseEquationState state;
@@ -121,7 +108,6 @@ void EquationSystem::initialize(
             applyInitial(
                 geometry, config_.scalars.omegaInitial,
                 state.specificDissipation.variable);
-            ModelOps::buildWallDistance(system, config_, state);
         }
         states_.push_back(std::move(state));
     }
@@ -246,7 +232,7 @@ double EquationSystem::momentumEddyViscosity(
 
 double EquationSystem::energyEddyDiffusivity(
         size_t phase, int cell) const {
-    if (!config_.coupleEnergy) return 0.0;
+    if (!config_.coupleEnergy.value_or(true)) return 0.0;
     if (!std::isfinite(config_.turbulentPrandtl)
         || config_.turbulentPrandtl <= 0.0) {
         throw std::runtime_error(

@@ -1,5 +1,5 @@
 /// @file SF_SchnerrSauer.cpp
-/// @brief 相变模型、饱和性质与守恒传递实现。
+/// @brief 用 Schnerr–Sauer 空化关系计算相间质量传递率。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

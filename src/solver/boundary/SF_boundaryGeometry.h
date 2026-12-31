@@ -6,6 +6,9 @@
 
 /// @file SF_boundaryGeometry.h
 /// @brief 边界 EMPTY 维度配置；中立网格几何位于 core/mesh。
+///
+/// @par 接口约定
+/// 方向和面编号属于结构网格索引。构造物理法向时使用实际节点坐标和活动维度；不能用分量编号代替物理面法向。
 
 #include "core/mesh/SF_meshBoundaryGeometry.h"
 #include "core/mesh/SF_dimension.h"

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SF_configTypes.h"
+#include "core/config/types/SF_haloWidths.h"
 
 /// @file SF_meshConfig.h
 /// @brief 网格加载、校验和分解使用的只读运行配置。
@@ -17,9 +18,8 @@ struct MeshRuntimeConfig {
     FDM::InitialConditionConfig initialConditions;
     double idealGasGamma = 1.4;
     double idealGasConstant = 287.05;
-    int requiredGhostLayers = 1;
+    FDM::HaloWidths halo{1,0}; ///< 空间模板的两类支撑。容量取最大值。
     std::string convectionScheme = "WENO5";
-    int ilwOrder = 0;
     bool parallelEnabled = false;
     int parallelProcessCount = 1;
     bool automaticPartition = false;

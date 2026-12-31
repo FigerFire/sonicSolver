@@ -1,49 +1,53 @@
 #pragma once
 
 /// @file SF_pressureCoupling.h
-/// Pressure coupling contributes mathematics, generic HOW and independent WHICH.
-/// Single-fluid counts/order live only in HOW. Eulerian shared pressure retains
-/// an explicit Legacy compatibility fragment until its own migration.
+/// @brief Pressure coupling contributes mathematics, generic HOW and independent WHICH.
+/// Single-fluid and Eulerian counts/order live only in their native HOW.
 
-#include "SF_couplingStatus.h"
-#include "SF_equationContribution.h"
+#include "SF_couplingPreset.h"
+#include "core/system/SF_solveProgram.h"
 #include "core/config/types/SF_pressureConfigTypes.h"
 
 #include <string>
 #include <vector>
 
 namespace SF::System {
+struct CompiledNumericalSystem;
+struct CompiledSolvePlan;
 
-/// @brief 既有 conservative Corrector 的数学关系；同一描述用于注册与 provider 验证。
-std::vector<Equation> conservativePressureRelations();
+/// @brief 以一次完整的预测、校正和可选松弛作为阶段内的约束求解。
+/// @param[in,out] program 保留用户 HOW 与原始调用顺序，写入由现有计划执行器读取的 temporalRoot。
+/// @param[in] numerics 已编译的响应、压力算子及唯一时间配方。时钟和物理步快照位于阶段循环外。
+void compileProjectionStages(CompiledExecutionProgram& program,const CompiledNumericalSystem& numerics);
 
-/// @brief 匹配 requirements，不做任何 contribution。
-CouplingReport matchPressureCoupling(
-    const CouplingPresetRequest& request,
-    const RawEquationSystem& raw);
+/// @brief 恒密度压力的过程/资源能力；消费已编译数学，不遍历动量 AST 或重选离散。
+std::string validatePressureProgram(const ExecutableEquationSystem&,
+    const CompiledNumericalSystem&,const CompiledSolvePlan&);
 
-/// @brief 把 active preset 的 formulation/plan 贡献写入 composition。
-///
-/// 只有 status==Active 时才写入 transformation 请求；shared Eulerian 另有 Legacy policy；
-/// inactive/invalid/unsupported 一律不写，并由调用方按状态报告或 fail。
-/// @return 同一个 report（带上 derived operations/equations/providers）。
-CouplingReport contributePressureCoupling(
-    SystemCompositionBuilder& system,
-    const CouplingPresetRequest& request,
-    const RawEquationSystem& raw);
+/// @brief 已有预测器的表示；不从 equation/occurrence 名称推断存储或算法。
+enum class PressurePredictorKind { Velocity, ConservativeMomentum };
+/// @brief 方法输入引用同一 WHAT/HOW 对象；只在 composition 时使用，不拥有状态。
+struct PressureCouplingInputs {
+    EquationCall predictor;
+    PressurePredictorKind representation=PressurePredictorKind::Velocity;
+    Target predictorTarget;
+    std::string predictorOccurrence;
+    std::string constraint;
+    std::vector<EquationCall> fusedBalances;
+    EquationCall fluxPrediction,correction,velocityUpdate,pressureUpdate,fluxUpdate,publication;
+    EquationCall relaxation,fluxConsistency,convergence;
+};
+/// @brief 内置方案的声明默认；显式 C++ 组装可以提供其他 equation/occurrence 引用。
+PressureCouplingInputs pressureCouplingInputs(EquationCall predictor,PressurePredictorKind);
 
-/// @brief 从 case 输入解析 coupling preset 请求。
-CouplingPresetRequest couplingRequestFrom(
-    const FDM::PressureCouplingConfig& coupling,
-    bool explicitlyRegistered);
 
 /// Single-fluid coupling contributes HOW directly. The
 /// EquationMethods, not this tree, supply equation-level numerical leaves.
 void applyPressureExecution(ExecutionProgram& program,
                             const CouplingPresetRequest& request,
-                            std::string_view momentumTarget = "U");
+                            const PressureCouplingInputs& inputs);
 /// Independent WHICH contribution; never mutates HOW.
 std::vector<NumericalBinding> pressureNumerics(const CouplingPresetRequest& request,
-    std::string_view momentumTarget = "U");
+    const PressureCouplingInputs& inputs);
 
 } // namespace SF::System

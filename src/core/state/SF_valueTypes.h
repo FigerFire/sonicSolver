@@ -25,7 +25,7 @@ using Math::norm;
 using Math::normalize;
 
 /// @brief 代数边界条件类型。
-enum BCType { FIXED_VALUE, ZERO_GRADIENT, SYMMETRY, EMPTY };
+enum BCType { FIXED_VALUE, ZERO_GRADIENT, SYMMETRY, EMPTY, SLIP_WALL };
 
 /// @brief 求解域单元分类。
 enum CellType { FLUID_CELL = 0, IBM_GHOST_CELL = 1, SOLID_CELL = 2 };

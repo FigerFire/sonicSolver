@@ -1,87 +1,67 @@
-/// @file SF_lowOrder.cpp
-/// @brief 可压缩通量或 Riemann 数值格式实现。
-
-/*--------------Sonic Fluid-------------------*/
-/*---------copyright by Li Pengfei------------*/
-/*----------code by LPF, 2026.03.23-----------*/
+/// @file
+/// @brief 由相邻守恒态及所选流体侧斜率计算有向面通量并写入面数组。
 
 #include "SF_lowOrder.h"
 
+#include "SF_hllc.h"
 #include "SF_lxF.h"
 #include "SF_roe.h"
+#include "SF_rusanovEOS.h"
 #include "SF_sw.h"
 
 #include <stdexcept>
 
-namespace SF {
-namespace Flux {
-namespace LowOrderFlux {
-
-Method fallbackFor(FDM::FluxSplitter method) {
-    switch (method) {
-        case FDM::FluxSplitter::LaxFriedrichs:
-            return Method::FirstOrderLaxFriedrichs;
-        case FDM::FluxSplitter::StegerWarming:
-            return Method::FirstOrderStegerWarming;
-        case FDM::FluxSplitter::Rusanov:
-            return Method::FirstOrderRusanov;
-        case FDM::FluxSplitter::Roe:
-        case FDM::FluxSplitter::LaxWendroff:
-            return Method::FirstOrderRoe;
-        case FDM::FluxSplitter::UpwindAdvection:
-            throw std::invalid_argument(
-                "Primitive advective upwind is not a compressible Riemann fallback.");
-    }
-    throw std::invalid_argument("Unknown low-order numerical flux method.");
-}
-
-void flux(const double qL[5], const double qR[5],
-          const double normal[3],
-          Method method,
-          double fluxOut[5],
-          double gamma) {
-    if (method == Method::FirstOrderRusanov) {
-        throw std::invalid_argument(
-            "FirstOrderRusanov requires the active FluidStateModel; use the "
-            "FluidStateModel-aware storeFaceFlux overload.");
-    }
-    if (method == Method::FirstOrderRoe) {
-        RoeFlux::flux(qL, qR, normal, fluxOut, gamma);
-        return;
-    }
-
-    double fPos[5], fNeg[5], unused[5];
-    if (method == Method::FirstOrderLaxFriedrichs) {
-        LaxFriedrichsFlux::split(qL, normal, fPos, unused, gamma);
-        LaxFriedrichsFlux::split(qR, normal, unused, fNeg, gamma);
-    } else {
-        StegerWarmingFlux::split(qL, normal, fPos, unused, gamma);
-        StegerWarmingFlux::split(qR, normal, unused, fNeg, gamma);
-    }
-
-    for (int v = 0; v < 5; ++v) fluxOut[v] = fPos[v] + fNeg[v];
-}
+namespace SF::Flux::LowOrderFlux {
 
 void storeFaceFlux(FluxField& fluxField, Field& field, int i, int j, int k,
-                   Math::Dir d, Method method,
-                   double gamma) {
-    int di, dj, dk;
-    Math::dirOffset(d, di, dj, dk);
-    if (SF::IBM::isIbmNonFluidCell(field, i, j, k)
-        && SF::IBM::isIbmNonFluidCell(field, i + di, j + dj, k + dk)) {
-        double zero[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
-        Math::storeFlux(fluxField, field, i, j, k, d, zero);
-        return;
+                   Math::Dir direction, FDM::FluxSplitter method, double gamma,
+                   const Physics::FluidStateModel::Model& thermodynamics,
+                   bool upstream, bool downstream) {
+    int di = 0, dj = 0, dk = 0;
+    Math::dirOffset(direction, di, dj, dk);
+    const FaceGeometry geometry = makeFaceGeometry(field, i, j, k, direction);
+    double left[5], right[5], faceFlux[5];
+    loadConservative(field, i, j, k, left);
+    loadConservative(field, i + di, j + dj, k + dk, right);
+    if (upstream || downstream) {
+        double before[5], after[5];
+        if (upstream) loadConservative(field, i - di, j - dj, k - dk, before);
+        if (downstream) loadConservative(field, i + 2*di, j + 2*dj, k + 2*dk, after);
+        const auto minmod = [](double a, double b) {
+            if (a > 0 && b > 0) return std::min(a,b);
+            if (a < 0 && b < 0) return std::max(a,b);
+            return 0.0;
+        };
+        // At the fluid edge both endpoints borrow the same fluid-side slope.
+        for (int v=0; v<5; ++v) {
+            const double jump = right[v]-left[v];
+            const double back = upstream ? left[v]-before[v] : after[v]-right[v];
+            const double ahead = downstream ? after[v]-right[v] : back;
+            left[v] += 0.5*minmod(back,jump);
+            right[v] -= 0.5*minmod(jump,ahead);
+        }
     }
-
-    const FaceGeometry geom = makeFaceGeometry(field, i, j, k, d);
-    double qL[5], qR[5], faceFlux[5];
-    loadConservative(field, i, j, k, qL);
-    loadConservative(field, i + di, j + dj, k + dk, qR);
-    flux(qL, qR, geom.normal, method, faceFlux, gamma);
-    storePhysicalFlux(fluxField, field, i, j, k, d, geom, faceFlux);
+    switch (method) {
+    case FDM::FluxSplitter::LaxFriedrichs:
+        LaxFriedrichsFlux::flux(left, right, geometry.normal, faceFlux, gamma);
+        break;
+    case FDM::FluxSplitter::Roe:
+        RoeFlux::flux(left, right, geometry.normal, faceFlux, gamma);
+        break;
+    case FDM::FluxSplitter::HLLC:
+        HLLCFlux::flux(left, right, geometry.normal, faceFlux, gamma);
+        break;
+    case FDM::FluxSplitter::StegerWarming:
+        StegerWarmingFlux::flux(left, right, geometry.normal, faceFlux, gamma);
+        break;
+    case FDM::FluxSplitter::Rusanov:
+        Numerics::RusanovEOS::faceFlux(thermodynamics, left, right,
+            {geometry.normal[0], geometry.normal[1], geometry.normal[2]}, faceFlux, 5);
+        break;
+    default:
+        throw std::runtime_error("Missing first-order IBM flux implementation.");
+    }
+    storePhysicalFlux(fluxField, field, i, j, k, direction, geometry, faceFlux);
 }
 
-} // namespace LowOrderFlux
-} // namespace Flux
-} // namespace SF
+} // namespace SF::Flux::LowOrderFlux

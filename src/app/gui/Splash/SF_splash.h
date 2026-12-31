@@ -1,5 +1,8 @@
 /// @file SF_splash.h
 /// @brief GUI 启动画面资源与动画控制。
+///
+/// @par 接口约定
+/// 这些控件属于 GUI 生命周期，调用者按 Qt 父子关系管理其寿命。
 
 #pragma once
 

@@ -2,6 +2,9 @@
 
 /// @file SF_eulerian.h
 /// @brief Eulerian 压力步进器内部结构网格算子。
+///
+/// @par 接口约定
+/// 算子按给定几何、系数及实际字段取样。注意返回的是值、面通量或其散度；后续装配不能重复施加度量因子。
 
 #include "core/mesh/SF_dimension.h"
 #include "SF_canonicalFace.h"
@@ -75,6 +78,19 @@ inline double inverseCellVolume(
         throw std::runtime_error(
             "Eulerian operator found non-positive cell inverse volume.");
     return inverseVolume;
+}
+
+/// @brief 装配规范面通量在当前点的散度。体积通量和质量通量使用同一方向及轴对称体积。
+/// @param[in] flux 已完成面 COPY 的数组，通量已带面积，只在此处除以一次物理体积。
+inline double faceDivergence(const Field& field,const std::vector<double>& flux,
+                             int i,int j,int k,bool axisymmetric,int radialCoordinate) {
+    double sum=0.;
+    for(int axis=0;axis<3;++axis) if(Math::isDirectionActiveIndex(axis)) {
+        int di,dj,dk;offset(axis,-1,di,dj,dk);
+        sum+=flux[Numerics::CanonicalFace::index(field,axis,i,j,k)]
+            -flux[Numerics::CanonicalFace::index(field,axis,i+di,j+dj,k+dk)];
+    }
+    return inverseCellVolume(field,i,j,k,axisymmetric,radialCoordinate)*sum;
 }
 
 inline bool solved(

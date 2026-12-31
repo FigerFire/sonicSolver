@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_hypreControls.h
 /// @brief 用户声明的 HYPRE AMG 参数映射；预条件周期固定一次、零求解容差。
+///
+/// @par 接口约定
+/// 区分求解器会话的结构、当前矩阵系数和每次右端项。重用后端对象时保持其使用的布局有效，结构变更须显式处理。
 #include "SF_configTypes.h"
 #include <HYPRE_parcsr_ls.h>
 #include <HYPRE_utilities.h>

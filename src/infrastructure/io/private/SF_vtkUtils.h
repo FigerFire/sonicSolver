@@ -2,6 +2,9 @@
 
 /// @file SF_vtkUtils.h
 /// @brief VTK writer translation units shared private helpers.
+///
+/// @par 接口约定
+/// 输出路径、字段描述和可读数据由写出端接收，分片文件与集合索引保留同一步的信息。写出仅采样当前状态。
 
 #include "SF_resultWriter.h"
 
@@ -39,24 +42,32 @@ inline bool hasTemperatureBoundaryScalar(
         });
 }
 
-template <typename T>
-void appendBoundaryZoneNames(
-        const std::vector<BCSetting<T>>& settings,
-        std::vector<std::string>& names) {
-    for (const auto& bc : settings) {
-        if (std::find(names.begin(), names.end(), bc.name) == names.end()) {
-            names.push_back(bc.name);
-        }
-    }
+/// @brief 结构和分片输出共用同一图例。新端面只追加，以保留普通边界原有编号。
+inline std::vector<std::string> boundaryZoneNames(const ResultWriterConfig& config, bool includeTemperature) {
+    std::vector<std::string> names;
+    const auto append=[&](const std::string& name) {
+        if (std::find(names.begin(),names.end(),name)==names.end()) names.push_back(name);
+    };
+    for (const auto& bc : config.densityBoundary) append(bc.name);
+    for (const auto& bc : config.velocityBoundary) append(bc.name);
+    for (const auto& bc : config.pressureBoundary) append(bc.name);
+    if (includeTemperature)
+        for (const auto& bc : config.temperatureBoundary) append(bc.name);
+    for (const auto& name : config.prescribedStateBoundaries) append(name);
+    return names;
 }
 
-inline void appendBoundaryZoneNames(
-        const std::vector<ThermalBCSetting>& settings,
-        std::vector<std::string>& names) {
-    for (const auto& bc : settings) {
-        if (std::find(names.begin(), names.end(), bc.name) == names.end()) {
-            names.push_back(bc.name);
-        }
+/// @brief 依写入权标记三组点集。给定整态的端面在与对称、empty 相交时拥有物理点。
+template<class Mark>
+void markFlowBoundaryIds(const ResultWriterConfig& config, const Mark& mark,
+                         std::vector<int>& density, std::vector<int>& velocity, std::vector<int>& pressure) {
+    for (const auto& bc : config.densityBoundary) mark(density,bc.name);
+    for (const auto& bc : config.velocityBoundary) mark(velocity,bc.name);
+    for (const auto& bc : config.pressureBoundary) mark(pressure,bc.name);
+    for (const auto& name : config.prescribedStateBoundaries) {
+        mark(density,name);
+        mark(velocity,name);
+        mark(pressure,name);
     }
 }
 

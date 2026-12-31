@@ -4,29 +4,15 @@
 /// @brief Compiled operation capability 与现有 numerical provider 的唯一绑定点。
 
 #include "SF_runtimeRequirements.h"
-#include "SF_stateRealization.h"
-#include "core/interfaces/SF_buildCapabilities.h"
-#include "core/config/SF_equationComposition.h"
 
 namespace SF::System {
 
-/// Missing mathematical realizations fail before lowering unsupported operator operands.
-std::string validateSolutionProviderContract(const StateRegistry& state,
-    const EquationCompositionConfig& composition);
-
-std::string validateCompiledConservativeStage(const ExecutableEquationSystem&,
-    const CompiledSolvePlan&);
-
-ExecutionCapabilitySignature compileExecutionCapabilities(
-    const ExecutableEquationSystem& equations,
-    const CompiledSolvePlan* plan = nullptr);
-
-/// Freeze final leaf ownership during compilation; runtime never calls this.
+/// @brief 按实际计划检查叶子操作与所选实现，包括重复作用域内预测和校正的完整性。
+/// @return 编译得到的操作绑定和未满足原因。只读计划，运行期不重新选择方法。
 std::vector<ResolvedOperationBinding> compileOperationBindings(
     const ExecutableEquationSystem& equations,
     const CompiledNumericalSystem& numerics,
-    CompiledSolvePlan& plan,
-    bool additionalContributions);
+    const CompiledSolvePlan& plan);
 
 RuntimeReport reportOperationBindings(
     const CompiledSolvePlan& plan,

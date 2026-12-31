@@ -2,6 +2,7 @@
 /// @brief Field freshness、halo 和装配契约的 ExecutionRuntime 实现。
 
 #include "SF_executionRuntime.h"
+#include "SF_localExecutionRuntime.h"
 
 
 #include <cmath>
@@ -163,6 +164,25 @@ void Runtime::globalSum(std::vector<double>& values) {
     if (parallel_) parallel_->reduceSum(values);
 }
 
+void Runtime::globalMaximum(std::vector<double>& values) {
+    if (parallel_) parallel_->reduceMaximum(values);
+}
+
+void Runtime::globalIdentifierUnion(std::vector<std::int64_t>& ids) {
+    if (parallel_) parallel_->globalIdentifierUnion(ids);
+}
+
+void Runtime::routeEntities(const std::vector<int>& destinationBlocks, int components,
+                            std::vector<std::int64_t>& ids, std::vector<double>& values) {
+    if (parallel_) {
+        parallel_->routeEntities(destinationBlocks, components, ids, values);
+        return;
+    }
+    LocalRuntime local;
+    if (state_) local.attachState(*state_);
+    local.routeEntities(destinationBlocks, components, ids, values);
+}
+
 bool Runtime::ownsCanonicalEntity(std::int64_t entityId) const {
     if (entityId < 0) {
         throw std::runtime_error(
@@ -223,48 +243,15 @@ void Runtime::synchronizeTransient(
 
 void Runtime::synchronizeIdentifiers(
         const Field& geometry, int blockId,
-        std::vector<std::int64_t>& values) {
+        std::vector<std::int64_t>& values, int xyPlane) {
     if (!state_) {
         throw std::runtime_error(
             "Identifier synchronization requires an attached StateBundle.");
     }
-    if (values.size()!=static_cast<std::size_t>(geometry.TotalSize())) {
-        throw std::runtime_error("Identifier workspace size differs from geometry.");
-    }
-    if (parallel_) parallel_->synchronizeIdentifiers(geometry, blockId, values);
-}
-
-std::vector<int> Runtime::canonicalOwnerCells(
-        Field& geometry,
-        const std::vector<int>& candidates) {
-    if (!parallel_) return candidates;
-    std::vector<double> owner(
-        static_cast<std::size_t>(geometry.TotalSize()),-1.0);
-    for (int cell : candidates) {
-        if (cell < 0 || cell >= geometry.TotalSize()) {
-            throw std::runtime_error(
-                "ExecutionRuntime owner selection received invalid cell.");
-        }
-        owner[static_cast<std::size_t>(cell)] =
-            static_cast<double>(parallel_->rank());
-    }
-    auto view = State::workspaceView(
-        "canonicalEulerianOwner",0,geometry,owner,1,geometry.NG(),
-        State::HaloSyncStage::None,State::ExchangeKind::Identifier);
-    parallel_->synchronizeTransient({view});
-    std::vector<int> result;
-    result.reserve(candidates.size());
-    for (int cell : candidates) {
-        const double remote = owner[static_cast<std::size_t>(cell)];
-        if (!std::isfinite(remote) || remote < 0.0) {
-            throw std::runtime_error(
-                "ExecutionRuntime owner synchronization produced invalid rank.");
-        }
-        const int canonical = std::min(
-            parallel_->rank(),static_cast<int>(std::llround(remote)));
-        if (canonical == parallel_->rank()) result.push_back(cell);
-    }
-    return result;
+    // 多区由通信准备统一核验，避免某一进程提前抛错而其余进程已进入集合通信。
+    if (distributed()) parallel_->synchronizeIdentifiers(geometry, blockId, values, xyPlane);
+    else if (values.size()!=static_cast<std::size_t>(State::WorkspaceLayout(geometry,xyPlane).stride))
+        throw std::runtime_error("Identifier workspace size or selected plane differs from geometry.");
 }
 
 } // namespace SF::Execution

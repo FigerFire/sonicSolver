@@ -1,5 +1,5 @@
 /// @file SF_multiphase.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 向宿主提供多相状态、物性、边界及方程源项。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -276,11 +276,6 @@ void MultiPhaseModel::configure(const MultiPhaseConfig& config) {
 }
 
 void MultiPhaseModel::initialize(const Field& field) {
-    if (isThermal()) {
-        initializeTemperature(field);
-        initialized_ = true;
-        return;
-    }
     if (isMixture()) {
         initializeAlpha(field);
         return;
@@ -304,7 +299,7 @@ void MultiPhaseModel::initializeAlpha(const Field& field) {
         field, alpha_, config_.alpha.initialConditions);
     FDM::Scalar::applyBoundaryConditions(
         field, alpha_, config_.alpha.boundaryConditions,
-        scalarILWEnabled_, scalarILWAccuracyOrder_);
+        scalarReconstruction_);
     FDM::Scalar::applyBounds(field, alpha_, alphaBounds(config_));
     phaseMass_.setupLike(field,
                          "phaseMass." + config_.alpha.phaseName,
@@ -369,7 +364,7 @@ void MultiPhaseModel::initializeTemperature(const Field& field) {
         field, temperature_, config_.temperature.initialConditions);
     FDM::Scalar::applyBoundaryConditions(
         field, temperature_, config_.temperature.boundaryConditions,
-        scalarILWEnabled_, scalarILWAccuracyOrder_);
+        scalarReconstruction_);
     FDM::Scalar::applyBounds(field, temperature_, temperatureBounds(config_));
     Math::forInterior(field, [&](int i, int j, int k) {
         if (field.CellFlag(i, j, k) != FLUID_CELL) return;
@@ -616,23 +611,13 @@ void MultiPhaseModel::applyAuxiliaryBoundaryConditions(const Field& field) {
             "MultiPhaseModel::applyAuxiliaryBoundaryConditions called before initialization.");
     }
 
-    if (isThermal()) {
-        if (config_.temperature.enabled && hasTemperature_) {
-            FDM::Scalar::applyBoundaryConditions(
-                field, temperature_, config_.temperature.boundaryConditions,
-                scalarILWEnabled_, scalarILWAccuracyOrder_);
-            FDM::Scalar::applyBounds(
-                field, temperature_, temperatureBounds(config_));
-        }
-        return;
-    }
 
     if (isMixture()) {
         const auto boundaries = phaseMassBoundaries(config_);
         const auto transport = phaseMassTransportConfig(config_);
         FDM::Scalar::applyBoundaryConditions(
             field, phaseMass_, boundaries,
-            scalarILWEnabled_, scalarILWAccuracyOrder_);
+            scalarReconstruction_);
         FDM::Scalar::applyBounds(field, phaseMass_, transport.bounds);
         updateAlphaFromPhaseMass(field);
         return;
@@ -651,9 +636,6 @@ void MultiPhaseModel::updateFlowCoupling(const Field& field) {
     }
 
     applyAuxiliaryBoundaryConditions(field);
-    if (isThermal()) {
-        return;
-    }
 
     if (isMixture()) {
         updateAlphaFromPhaseMass(field);
@@ -673,9 +655,6 @@ void MultiPhaseModel::addSourceTerms(Field& field, Residual& residual) const {
             "MultiPhaseModel::addSourceTerms called before initialization.");
     }
 
-    if (isThermal()) {
-        return;
-    }
 
     if (isMixture() && hasPhaseChangeSource_) {
         if ((int)phaseChangeEnergySource_.size() != field.TotalSize()) {
@@ -721,8 +700,6 @@ double MultiPhaseModel::dynamicViscosity(const Field& field,
                 "MultiPhaseModel::dynamicViscosity: mixture viscosity cache is not current.");
         }
         value = mixtureViscosity_[(size_t)alpha_.getIdx(i, j, k)];
-    } else if (isThermal()) {
-        value = laminarMu;
     } else {
         throw std::runtime_error(
             "MultiPhaseModel::dynamicViscosity: unsupported model type '"

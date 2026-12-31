@@ -1,13 +1,12 @@
 #pragma once
 
 /// @file SF_distributedRowMap.h
-/// @brief 压力基迁移期间的分布式矩阵行号适配层。
+/// @brief 网格持有行的后端编号与按网格实体顺序选择标量参考点。
 
 #include "core/field/SF_field.h"
 #include "core/interfaces/SF_executionRuntime.h"
 
 #include <cstdint>
-#include <functional>
 #include <vector>
 
 namespace SF::LinearAlgebra {
@@ -25,12 +24,20 @@ struct DistributedRowMap {
     std::int64_t total = 0;
 };
 
-using CellSelector = std::function<bool(int, int, int)>;
+/// @brief 对给定的规范持有行一次编号，将整数行号 COPY 到共享点与 halo。非未知量保留 -1。
+/// @param[in] cells 按本地装配顺序列出的规范持有行。所有分区都须至少有一行。
+/// @param[out] global 按与 cells 相同的含 halo 下标读取后端行号。有效期至网格或活动行改变。
+/// @param[in] xyPlane -1 表示整块网格下标。非负时指定从零计数的物理 xy 层，cells 与 global 使用 i+MX*j。
+/// @return 后端为本分区持有行分配的连续区间和全域总行数，紧凑存储不改变编号顺序。
+FDM::DistributedIndexRange numberOwnedCells(
+    const Field& field,int blockId,FDM::IExecutionRuntime& runtime,
+    const std::vector<int>& cells,std::vector<std::int64_t>& global,int xyPlane=-1);
 
-/// @brief 为旧压力矩阵构造分布式行映射；ownership/通信由 Runtime 完成。
-DistributedRowMap makeDistributedRowMap(
-    const Field& field,
-    FDM::IExecutionRuntime* runtime,
-    const CellSelector& selected);
+/// @brief 从有效网格点中选择按全局网格实体升序的第 ordinal 个点（从零起算）。
+/// @param[in] cells 串行时按源网格存储顺序，分区时只含本分区的规范持有行。
+/// @param[in] xyPlane -1 表示整块网格下标。非负时 cells 使用指定物理 xy 层的紧凑下标。
+/// @return 所有分区一致的网格实体号，串行仍为含 halo 的整块物理下标。后端重排与平面压缩不改变该身份。
+std::int64_t referenceEntity(const Field& field,FDM::IExecutionRuntime& runtime,
+    const std::vector<int>& cells,std::int64_t total,std::int64_t ordinal,int xyPlane=-1);
 
 } // namespace SF::LinearAlgebra

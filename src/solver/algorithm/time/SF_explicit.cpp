@@ -12,7 +12,6 @@
 /// Stage 顺序由调用方控制；本文件不拥有 global timestep loop 或 clock。
 
 #include "solver/algorithm/time/SF_explicit.h"
-#include "solver/algorithm/SF_highOrderTrace.h"
 
 #include "methods/numerics/structured/SF_structured.h"
 
@@ -23,22 +22,12 @@
 
 namespace SF::Time::Explicit {
 using SolverAlgorithm::PatchWorkspace;
-namespace HighOrderTrace = SolverAlgorithm::HighOrderTrace;
 namespace {
 
 bool usesExplicitTableau(State::UpdatePolicy policy) {
     return policy == State::UpdatePolicy::Explicit
         || policy == State::UpdatePolicy::BoundedExplicit
         || policy == State::UpdatePolicy::HamiltonJacobi;
-}
-
-void traceUpdatedConservative(
-        const char* checkpoint,
-        const std::vector<Field*>& fields,
-        const State::StateBundle& state) {
-    if (HighOrderTrace::activeFor(state.step)) {
-        HighOrderTrace::conservative(checkpoint, fields);
-    }
 }
 
 void applyScalarStage(ScalarField& scalar,
@@ -54,23 +43,13 @@ void applyScalarStage(ScalarField& scalar,
     }
 }
 
-void applyScalarFinal(ScalarField& scalar,
-                      const ScalarRKStorage& storage,
-                      double dt,
-                      const System::CompiledTimeRecipe& recipe) {
-    const size_t size = storage.q0.size();
-    if (size != scalar.values().size()
-        || storage.k1.size() != size || storage.k2.size() != size
-        || storage.k3.size() != size || storage.k4.size() != size) {
-        throw std::runtime_error("registered scalar RK4 size mismatch.");
-    }
-    const auto weights = recipe.finalWeights();
-    const double divisor = recipe.finalDivisor();
-    for (size_t n = 0; n < size; ++n) {
-        scalar.values()[n] = storage.q0[n]
-            + dt/divisor*(weights[0]*storage.k1[n]+weights[1]*storage.k2[n]
-                          +weights[2]*storage.k3[n]+weights[3]*storage.k4[n]);
-    }
+// 保留原来先计算 dt / divisor、再按阶段顺序加权的浮点求值顺序。
+double finalIncrement(const std::array<std::vector<double>, 3>& history, size_t index, double current,
+                      const std::array<double,4>& weights, double scale) {
+    return scale * (weights[0] * history[0][index]
+                  + weights[1] * history[1][index]
+                  + weights[2] * history[2][index]
+                  + weights[3] * current);
 }
 
 void validateRegistered(const State::IntegratedVariable& variable,
@@ -105,61 +84,41 @@ void snapshotRegistered(State::VariableRegistry& registry,
     }
 }
 
-void captureRegisteredRHS(State::VariableRegistry& registry,
+void captureRegisteredRHS(const State::VariableRegistry& registry,
                           std::vector<ScalarRKStorage>& storage,
-                          int stage) {
-    if (storage.size() != registry.size()) {
-        throw std::runtime_error("transported-variable registry changed during RK4.");
-    }
+                          int stage, bool saveHistory) {
+    if (storage.size() != registry.size())
+        throw std::runtime_error("Transported-variable registry changed during RK4.");
     for (size_t n = 0; n < registry.size(); ++n) {
-        const auto policy =
-            registry.variables()[n].descriptor.updatePolicy;
-        if (!usesExplicitTableau(policy)) {
-            continue;
-        }
-        std::vector<double>* destination = nullptr;
-        if (stage == 1) destination = &storage[n].k1;
-        else if (stage == 2) destination = &storage[n].k2;
-        else if (stage == 3) destination = &storage[n].k3;
-        else if (stage == 4) destination = &storage[n].k4;
-        else throw std::runtime_error("invalid registered RK stage.");
-        *destination = *registry.variables()[n].rhs;
+        const auto& variable = registry.variables()[n];
+        if (!usesExplicitTableau(variable.descriptor.updatePolicy)) continue;
+        if (!variable.rhs || variable.rhs->size() != storage[n].q0.size()
+            || variable.value->values().size() != storage[n].q0.size())
+            throw std::runtime_error("Registered scalar RK4 size mismatch: " + variable.descriptor.name);
+        if (saveHistory) storage[n].history.at(stage) = *variable.rhs;
     }
 }
 
-void applyRegisteredStage(State::VariableRegistry& registry,
-                          const std::vector<ScalarRKStorage>& storage,
-                          int stage, double coeff, double dt,
-                          const char* label) {
+void applyRegisteredRK4(State::VariableRegistry& registry,
+                        const std::vector<ScalarRKStorage>& storage,
+                        const System::CompiledTimeRecipe& recipe,
+                        int stage, double dt, const char* label) {
+    const auto weights = recipe.finalWeights();
+    const double scale = dt / recipe.finalDivisor();
     for (size_t n = 0; n < registry.size(); ++n) {
-        const auto policy =
-            registry.variables()[n].descriptor.updatePolicy;
-        if (!usesExplicitTableau(policy)) {
-            continue;
+        const auto& variable = registry.variables()[n];
+        if (!usesExplicitTableau(variable.descriptor.updatePolicy)) continue;
+        const auto& saved = storage[n];
+        if (stage < recipe.historyCount()) {
+            applyScalarStage(*variable.value, saved.q0, saved.history.at(stage),
+                             recipe.stage(stage).incrementWeight, dt);
+        } else {
+            auto& values = variable.value->values();
+            for (size_t i = 0; i < values.size(); ++i)
+                values[i] = saved.q0[i] + finalIncrement(
+                    saved.history, i, (*variable.rhs)[i], weights, scale);
         }
-        const std::vector<double>* rhs = nullptr;
-        if (stage == 1) rhs = &storage[n].k1;
-        else if (stage == 2) rhs = &storage[n].k2;
-        else if (stage == 3) rhs = &storage[n].k3;
-        else throw std::runtime_error("invalid registered RK stage update.");
-        applyScalarStage(*registry.variables()[n].value,
-                         storage[n].q0, *rhs, coeff, dt);
-        validateRegistered(registry.variables()[n], label);
-    }
-}
-
-void applyRegisteredFinal(State::VariableRegistry& registry,
-                          const std::vector<ScalarRKStorage>& storage,
-                          double dt,
-                          const System::CompiledTimeRecipe& recipe) {
-    for (size_t n = 0; n < registry.size(); ++n) {
-        const auto policy =
-            registry.variables()[n].descriptor.updatePolicy;
-        if (!usesExplicitTableau(policy)) {
-            continue;
-        }
-        applyScalarFinal(*registry.variables()[n].value, storage[n], dt, recipe);
-        validateRegistered(registry.variables()[n], "RK4 final");
+        validateRegistered(variable, label);
     }
 }
 
@@ -178,7 +137,7 @@ void snapshotField(const Field& field, std::vector<double>& dst) {
     });
 }
 
-void snapshotRHS(const Field& field, const Residual& residual,
+void snapshotRHS(const Field& field, Residual& residual,
                  std::vector<double>& dst) {
     dst.assign((size_t)field.MX() * field.MY() * field.MZ()
                * (size_t)field.NVar(), 0.0);
@@ -188,6 +147,7 @@ void snapshotRHS(const Field& field, const Residual& residual,
                 Math::spatialResidual(field, residual, i, j, k, v);
         }
     });
+    residual.finishSpatialRead();
 }
 
 void applyStage(Field& field,
@@ -203,38 +163,32 @@ void applyStage(Field& field,
     });
 }
 
-void applyFinalRK4(Field& field,
-                   const RKStorage& storage,
-                   double dt,
-                   const System::CompiledTimeRecipe& recipe) {
+void applyFinalRK4(Field& field, Residual& residual, const RKStorage& storage,
+                   double dt, const System::CompiledTimeRecipe& recipe) {
     const auto weights = recipe.finalWeights();
-    const double divisor = recipe.finalDivisor();
+    const double scale = dt / recipe.finalDivisor();
     Math::forFluidInterior(field, [&](int i, int j, int k) {
         for (int v = 0; v < field.NVar(); ++v) {
             const size_t idx = storageIndex(field, i, j, k, v);
+            const double rhs = Math::spatialResidual(field, residual, i, j, k, v);
             field(i, j, k, v) = storage.q0[idx]
-                - dt / divisor * (weights[0] * storage.k1[idx]
-                                  + weights[1] * storage.k2[idx]
-                                  + weights[2] * storage.k3[idx]
-                                  + weights[3] * storage.k4[idx]);
+                - finalIncrement(storage.history, idx, rhs, weights, scale);
         }
     });
+    residual.finishSpatialRead();
 }
 
-void applySSPStage(Field& field,
-                   const std::vector<double>& q0,
-                   const std::vector<double>& rhs,
-                   double baseWeight,
-                   double eulerWeight,
-                   double dt) {
+void applySSPStage(Field& field, Residual& residual, const std::vector<double>& q0,
+                   const System::TimeStage& stage, double dt) {
     Math::forFluidInterior(field, [&](int i, int j, int k) {
         for (int v = 0; v < field.NVar(); ++v) {
             const size_t idx = storageIndex(field, i, j, k, v);
-            const double euler = field(i, j, k, v) - dt * rhs[idx];
-            field(i, j, k, v) = baseWeight * q0[idx]
-                + eulerWeight * euler;
+            const double rhs = Math::spatialResidual(field, residual, i, j, k, v);
+            const double euler = field(i, j, k, v) - dt * rhs;
+            field(i, j, k, v) = stage.baseWeight * q0[idx] + stage.incrementWeight * euler;
         }
     });
+    residual.finishSpatialRead();
 }
 
 void applyRegisteredSSPStage(
@@ -279,7 +233,7 @@ State::VariableRegistry* registryFor(
 
 } // namespace
 
-void forwardEuler(Field& field, const Residual& residual, double dt) {
+void forwardEuler(Field& field, Residual& residual, double dt) {
     Math::applyDivergence(field,residual,dt);
     field.invalidateThermodynamicCache();
 }
@@ -345,186 +299,84 @@ void executeStage(
             "Explicit stage execution is inactive, out of range, or out of order.");
     }
     auto& storage = workspace.patches;
-    const auto publishStage=[&](const std::vector<Field*>& patches) {
-        publish(patches);
-        const char* directory=std::getenv("SF_LEVEL_SET_CHECKPOINT_DIR");
-        if (!directory) return;
-        static unsigned long long sequence=0;
-        const char* rank=std::getenv("OMPI_COMM_WORLD_RANK");
-        std::ofstream out(std::string(directory)+"/stage-"+std::to_string(getpid())+"-"+std::to_string(sequence++)+".csv");
-        if (!out) throw std::runtime_error("Cannot write registered scalar stage checkpoint.");
-        out<<std::setprecision(17)<<"step,stage,time,stageTime,patch,rank,id,ownerRank,owner,i,j,k,x,y,z,phi\n";
-        for(Field* field:patches) {
-            if (!field) continue;
-            auto* registry=registryFor(*field,patches,state,equationSystem);
-            if (!registry) continue;
-            for(const auto& variable:registry->variables()) {
-                if (variable.descriptor.name!="phi") continue;
-                const int ng=field->NG();
-                for(int k=ng;k<ng+field->NZ();++k)for(int j=ng;j<ng+field->NY();++j)for(int i=ng;i<ng+field->NX();++i)
-                    out<<state.step<<','<<stageIndex<<','<<state.time<<','<<state.time+workspace.recipe.stage(stageIndex).abscissa*state.dt<<','<<reinterpret_cast<std::uintptr_t>(field)<<','<<(rank?rank:"0")<<','<<field->globalDofId(i,j,k)<<','<<field->globalDofOwnerRank(i,j,k)<<','<<field->isGlobalDofOwner(i,j,k)<<','<<i<<','<<j<<','<<k<<','<<field->X(i,j,k)<<','<<field->Y(i,j,k)<<','<<field->Z(i,j,k)<<','<<variable.value->operator()(i,j,k)<<'\n';
-            }
-        }
-    };
+    if (fields.size() != storage.size() || fields.size() != workspaces.size())
+        throw std::runtime_error("Explicit stage patch count differs from its step snapshot.");
 
-    const auto assemble=[&](const auto& patches,auto& numerical,double time) {
-        if (!workspace.rhsReady) assembleRHS(patches,numerical,time);
-        workspace.rhsReady=false;
-    };
+    const auto& recipe = workspace.recipe;
+    const auto& stage = recipe.stage(stageIndex);
+    if (!workspace.rhsReady)
+        assembleRHS(fields, workspaces, state.time + stage.abscissa * state.dt);
+    workspace.rhsReady = false;
 
-    if (workspace.recipe.backend() == System::ExplicitStageBackend::ForwardEuler) {
-        assemble(fields, workspaces, state.time);
-        for (size_t index = 0; index < fields.size(); ++index) {
-            Field* field = fields[index];
-            if (!field) continue;
-            forwardEuler(*field,workspaces[index].residual,state.dt);
-            if (State::VariableRegistry* registry =
-                    registryFor(*field, fields, state, equationSystem)) {
-                registry->validateFor(*field);
-                for (const auto& variable : registry->variables()) {
-                    if (!usesExplicitTableau(variable.descriptor.updatePolicy)) continue;
-                    const std::vector<double> old = variable.value->values();
-                    applyScalarStage(*variable.value, old, *variable.rhs,
-                                     workspace.recipe.stage(0).incrementWeight, state.dt);
-                    validateRegistered(variable, "Euler final");
-                }
-            }
-        }
-        traceUpdatedConservative("Q after Euler update", fields, state);
-        publishStage(fields);
-        validate(fields, "Euler final");
-    } else if (workspace.recipe.backend() == System::ExplicitStageBackend::SSPRK3) {
-        const auto& stage = workspace.recipe.stage(stageIndex);
-        static constexpr const char* labels[] = {
-            "SSP-RK3 stage 1", "SSP-RK3 stage 2", "SSP-RK3 final"};
-        assemble(fields, workspaces,
-                    state.time + stage.abscissa * state.dt);
+    const char* label = nullptr;
+    const char* checkpoint = nullptr;
+    if (recipe.backend() == System::ExplicitStageBackend::ForwardEuler) {
+        label = "Euler final";
+        checkpoint = "Q after Euler update";
         for (size_t n = 0; n < fields.size(); ++n) {
             Field* field = fields[n];
             if (!field) continue;
-            snapshotRHS(*field, workspaces[n].residual, storage[n].k1);
-            applySSPStage(*field, storage[n].q0, storage[n].k1,
-                          stage.baseWeight, stage.incrementWeight, state.dt);
-            field->invalidateThermodynamicCache();
+            forwardEuler(*field, workspaces[n].residual, state.dt);
             if (auto* registry = registryFor(*field, fields, state, equationSystem)) {
-                applyRegisteredSSPStage(
-                    *registry, storage[n].registered, stage.baseWeight,
-                    stage.incrementWeight, state.dt, labels[stageIndex]);
+                registry->validateFor(*field);
+                for (const auto& variable : registry->variables()) {
+                    if (!usesExplicitTableau(variable.descriptor.updatePolicy)) continue;
+                    // 一阶更新只读同一分量的旧值，可直接原位更新。
+                    applyScalarStage(*variable.value, variable.value->values(), *variable.rhs,
+                                     stage.incrementWeight, state.dt);
+                    validateRegistered(variable, label);
+                }
             }
         }
-        traceUpdatedConservative(labels[stageIndex], fields, state);
-        publishStage(fields);
-        validate(fields, labels[stageIndex]);
-    } else if (workspace.recipe.backend() == System::ExplicitStageBackend::ClassicalRK4
-               && stageIndex == 0) {
-        assemble(fields, workspaces,
-                    state.time + workspace.recipe.stage(0).abscissa * state.dt);
+    } else if (recipe.backend() == System::ExplicitStageBackend::SSPRK3) {
+        static constexpr const char* labels[] = {
+            "SSP-RK3 stage 1", "SSP-RK3 stage 2", "SSP-RK3 final"};
+        label = checkpoint = labels[stageIndex];
         for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) snapshotRHS(*fields[n], workspaces[n].residual, storage[n].k1);
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                captureRegisteredRHS(*registry, storage[n].registered, 1);
+            Field* field = fields[n];
+            if (!field) continue;
+            applySSPStage(*field, workspaces[n].residual, storage[n].q0, stage, state.dt);
+            field->invalidateThermodynamicCache();
+            if (auto* registry = registryFor(*field, fields, state, equationSystem))
+                applyRegisteredSSPStage(*registry, storage[n].registered, stage.baseWeight,
+                                        stage.incrementWeight, state.dt, label);
         }
-        }
-        validate(fields, "RK4 stage 1");
-
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) applyStage(*fields[n], storage[n].q0, storage[n].k1,
-                                  workspace.recipe.stage(0).incrementWeight, state.dt);
-        if (fields[n]) fields[n]->invalidateThermodynamicCache();
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                applyRegisteredStage(*registry, storage[n].registered,
-                                     1, workspace.recipe.stage(0).incrementWeight,
-                                     state.dt, "RK4 stage 2");
-        }
-    }
-    traceUpdatedConservative("Q after RK4 stage 2 update", fields, state);
-    publishStage(fields);
-    validate(fields, "RK4 stage 2");
-    } else if (stageIndex == 1) {
-    assemble(fields, workspaces,
-                state.time + workspace.recipe.stage(1).abscissa * state.dt);
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) snapshotRHS(*fields[n], workspaces[n].residual, storage[n].k2);
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                captureRegisteredRHS(*registry, storage[n].registered, 2);
-        }
-    }
-
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) applyStage(*fields[n], storage[n].q0, storage[n].k2,
-                                  workspace.recipe.stage(1).incrementWeight, state.dt);
-        if (fields[n]) fields[n]->invalidateThermodynamicCache();
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                applyRegisteredStage(*registry, storage[n].registered,
-                                     2, workspace.recipe.stage(1).incrementWeight,
-                                     state.dt, "RK4 stage 3");
-        }
-    }
-    traceUpdatedConservative("Q after RK4 stage 3 update", fields, state);
-    publishStage(fields);
-    validate(fields, "RK4 stage 3");
-    } else if (stageIndex == 2) {
-    assemble(fields, workspaces,
-                state.time + workspace.recipe.stage(2).abscissa * state.dt);
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) snapshotRHS(*fields[n], workspaces[n].residual, storage[n].k3);
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                captureRegisteredRHS(*registry, storage[n].registered, 3);
-        }
-    }
-
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) applyStage(*fields[n], storage[n].q0, storage[n].k3,
-                                  workspace.recipe.stage(2).incrementWeight, state.dt);
-        if (fields[n]) fields[n]->invalidateThermodynamicCache();
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                applyRegisteredStage(*registry, storage[n].registered,
-                                     3, workspace.recipe.stage(2).incrementWeight,
-                                     state.dt, "RK4 stage 4");
-        }
-    }
-    traceUpdatedConservative("Q after RK4 stage 4 update", fields, state);
-    publishStage(fields);
-    validate(fields, "RK4 stage 4");
     } else {
-    assemble(fields, workspaces,
-                state.time + workspace.recipe.stage(3).abscissa * state.dt);
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) snapshotRHS(*fields[n], workspaces[n].residual, storage[n].k4);
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                captureRegisteredRHS(*registry, storage[n].registered, 4);
+        static constexpr const char* labels[] = {
+            "RK4 stage 2", "RK4 stage 3", "RK4 stage 4", "RK4 final"};
+        static constexpr const char* checkpoints[] = {
+            "Q after RK4 stage 2 update", "Q after RK4 stage 3 update",
+            "Q after RK4 stage 4 update", "Q after RK4 final update"};
+        label = labels[stageIndex];
+        checkpoint = checkpoints[stageIndex];
+        const bool saveHistory = stageIndex < recipe.historyCount();
+        // 在任何块改写 Q 前，所有块都已完成 RHS。末次组合直接读当前残差和独立的标量 RHS。
+        for (size_t n = 0; n < fields.size(); ++n) {
+            Field* field = fields[n];
+            if (!field) continue;
+            if (saveHistory)
+                snapshotRHS(*field, workspaces[n].residual, storage[n].history.at(stageIndex));
+            if (auto* registry = registryFor(*field, fields, state, equationSystem))
+                captureRegisteredRHS(*registry, storage[n].registered, stageIndex, saveHistory);
+        }
+        if (stageIndex == 0) validate(fields, "RK4 stage 1");
+
+        for (size_t n = 0; n < fields.size(); ++n) {
+            Field* field = fields[n];
+            if (!field) continue;
+            if (saveHistory)
+                applyStage(*field, storage[n].q0, storage[n].history.at(stageIndex),
+                           stage.incrementWeight, state.dt);
+            else
+                applyFinalRK4(*field, workspaces[n].residual, storage[n], state.dt, recipe);
+            field->invalidateThermodynamicCache();
+            if (auto* registry = registryFor(*field, fields, state, equationSystem))
+                applyRegisteredRK4(*registry, storage[n].registered, recipe, stageIndex, state.dt, label);
         }
     }
 
-    for (size_t n = 0; n < fields.size(); ++n) {
-        if (fields[n]) applyFinalRK4(*fields[n], storage[n], state.dt, workspace.recipe);
-        if (fields[n]) fields[n]->invalidateThermodynamicCache();
-        if (fields[n]) {
-            if (auto* registry = registryFor(
-                    *fields[n], fields, state, equationSystem))
-                applyRegisteredFinal(*registry, storage[n].registered,
-                                     state.dt, workspace.recipe);
-        }
-    }
-    traceUpdatedConservative("Q after RK4 final update", fields, state);
-    publishStage(fields);
-    validate(fields, "RK4 final");
-    }
-
+    publish(fields, checkpoint);
+    validate(fields, label);
     ++workspace.nextStage;
     if (workspace.nextStage == count) workspace.active = false;
 }

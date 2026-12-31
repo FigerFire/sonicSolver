@@ -5,13 +5,12 @@
 #pragma once
 
 /// @file SF_face.h
-/// @brief 对流通量面几何、状态和IBM邻接工具。
+/// @brief 对流通量面几何和状态工具。
 ///
 /// 该文件只提供无状态工具函数，不拥有 Field，也不读取全局配置。
 /// Roe、LW、Lax-Friedrichs、Steger-Warming和WENO装配通过这些函数
-/// 共享面法向、面面积、左右状态和IBM邻接判定。
+/// 共享面法向、面面积和左右状态。
 
-#include "SF_cellType.h"
 #include "SF_field.h"
 #include "methods/numerics/structured/SF_structured.h"
 #include "SF_utility.h"
@@ -106,6 +105,7 @@ inline double faceSpacing(const Field& field, int i, int j, int k,
 }
 
 /// @brief 计算Euler方程法向物理通量。
+/// @param[in] gamma 理想气体比热比。
 /// @param q 守恒状态 [rho,rho*u,rho*v,rho*w,E]。
 /// @param normal 面单位法向。
 /// @param flux 输出未乘面积的法向物理通量。
@@ -126,85 +126,8 @@ inline void physicalEulerFlux(const double q[5], const double normal[3],
     flux[4] = (q[4] + p) * un;
 }
 
-/// @brief 判断一个WENO模板是否跨入IBM非流体区域。
-/// @param field 结构网格场。
-/// @param i 面左侧单元的i索引。
-/// @param j 面左侧单元的j索引。
-/// @param k 面左侧单元的k索引。
-/// @param d 面所属的计算坐标方向。
-/// @param offsets WENO模板偏移数组。
-/// @param nStencil 模板点数。
-/// @return 模板包含IBM ghost/solid点时返回true。
-inline bool stencilTouchesIBM(const Field& field,
-                              int i, int j, int k, Math::Dir d,
-                              const int* offsets, int nStencil) {
-    int di, dj, dk;
-    Math::dirOffset(d, di, dj, dk);
-    for (int s = 0; s < nStencil; ++s) {
-        const int ii = i + offsets[s] * di;
-        const int jj = j + offsets[s] * dj;
-        const int kk = k + offsets[s] * dk;
-        if (SF::IBM::isIbmNonFluidCell(field, ii, jj, kk)) return true;
-    }
-    return false;
-}
-
-/// @brief 判断IBM相交模板是否已全部由可读ghost状态闭合。
-/// @return 非流体模板点全部为IBM_GHOST_CELL时返回true；进入SOLID_CELL返回false。
-inline bool stencilClosedByIBMGhosts(const Field& field,
-                                     int i, int j, int k, Math::Dir d,
-                                     const int* offsets, int nStencil) {
-    int di, dj, dk;
-    Math::dirOffset(d, di, dj, dk);
-    for (int s = 0; s < nStencil; ++s) {
-        const int ii = i + offsets[s] * di;
-        const int jj = j + offsets[s] * dj;
-        const int kk = k + offsets[s] * dk;
-        if (SF::IBM::isIbmNonFluidCell(field, ii, jj, kk)
-            && field.CellFlag(ii, jj, kk) != IBM_GHOST_CELL) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/// @brief 判断一个面是否直接连接流体和IBM非流体单元。
-/// @param field 结构网格场。
-/// @param i 面左侧单元的i索引。
-/// @param j 面左侧单元的j索引。
-/// @param k 面左侧单元的k索引。
-/// @param d 面所属的计算坐标方向。
-/// @return 一侧为FLUID_CELL且另一侧为IBM_GHOST_CELL/SOLID_CELL时返回true。
-inline bool faceIsIBMInterface(const Field& field, int i, int j, int k, Math::Dir d) {
-    int di, dj, dk;
-    Math::dirOffset(d, di, dj, dk);
-    const bool leftFluid = SF::IBM::isFluidCell(field, i, j, k);
-    const bool rightFluid = SF::IBM::isFluidCell(field, i + di, j + dj, k + dk);
-    const bool leftIBM = SF::IBM::isIbmNonFluidCell(field, i, j, k);
-    const bool rightIBM = SF::IBM::isIbmNonFluidCell(field, i + di, j + dj, k + dk);
-    return (leftFluid && rightIBM) || (leftIBM && rightFluid);
-}
-
-/// @brief 判断一个面是否连接当前patch的物理流体点。
-/// @param field 结构网格场。
-/// @param i 面左侧单元的i索引。
-/// @param j 面左侧单元的j索引。
-/// @param k 面左侧单元的k索引。
-/// @param d 面所属的计算坐标方向。
-/// @return 任一侧是当前patch物理区域内的FLUID_CELL时返回true。
-///
-/// 分块边界外侧的通信halo只提供模板数据，不在当前patch推进。若面两侧
-/// 都没有本地物理流体点，该面不会进入任何流体单元残差，无需装配WENO。
-inline bool faceTouchesPhysicalFluid(const Field& field,
-                                     int i, int j, int k,
-                                     Math::Dir d) {
-    int di, dj, dk;
-    Math::dirOffset(d, di, dj, dk);
-    return SF::IBM::isFluidCell(field, i, j, k)
-        || SF::IBM::isFluidCell(field, i + di, j + dj, k + dk);
-}
-
 /// @brief 把未乘面积的面通量写入Field面通量数组。
+/// @param[in,out] fluxField 由调用者提供的有向面数组，选定方向的面通量写回这里。
 /// @param field 结构网格场。
 /// @param i 面左侧单元的i索引。
 /// @param j 面左侧单元的j索引。

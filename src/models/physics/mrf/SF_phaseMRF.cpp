@@ -66,6 +66,7 @@ public:
                         Source::Rotating::coriolisAcceleration(relative, omega)
                         + Source::Rotating::centrifugalAcceleration(
                             radius, omega);
+                    // 分相能量行求解的是热焓，动能对旋转力的响应留在动量方程。
                     const double mass =
                         state.primary.phaseMass.values()[(size_t)cell];
                     sources.momentum[phase][0].values()[(size_t)cell]
@@ -74,8 +75,6 @@ public:
                         += mass * acceleration.y;
                     sources.momentum[phase][2].values()[(size_t)cell]
                         += mass * acceleration.z;
-                    sources.energy[phase].values()[(size_t)cell]
-                        += mass * dot(velocity, acceleration);
                 }
             }
         });

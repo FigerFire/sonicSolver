@@ -13,7 +13,7 @@
 ///   - 二阶及以上导数由 WENO 外推给出
 ///   - Taylor 展开构造各层虚胞值
 ///
-/// `[numerics].ILW=3/5/7/9` 分别使用 2/4/6/8 阶 Taylor 展开。
+/// 外边界 `boundaryReconstruction.order: 3/5/7/9` 分别使用 2/4/6/8 阶 Taylor 展开。
 /// 样本不足时终止并报告位置，不做静默降阶兜底。
 
 #include "SF_field.h"
@@ -25,11 +25,11 @@ namespace ZeroGradient {
 
 /// @brief 应用ILW标量零梯度边界。
 void applyScalar(Field& field, int i, int j, int k, int vIdx,
-                 int accuracyOrder, int axis);
+                 int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 应用ILW Vector3零梯度边界。
 void applyVector3(Field& field, int i, int j, int k, int vIdx,
-                  int accuracyOrder, int axis);
+                  int accuracyOrder,int axis,double alpha=0.);
 
 } // namespace ZeroGradient
 } // namespace ILW

@@ -13,21 +13,14 @@
 #include "core/interfaces/SF_log.h"
 #include "core/mesh/SF_dimension.h"
 #include "SF_multiphase.h"
+#include "solver/system/SF_numericalSystem.h"
+#include <set>
 
 #include <iomanip>
 #include <iostream>
 #include <sstream>
 
 namespace SF::Application::Report {
-
-std::string multiPhaseSummary(
-        const Physics::Multiphase::MultiPhaseConfig& config,
-        const std::string& flowLabel) {
-    std::ostringstream os;
-    os << config.type;
-    if (!flowLabel.empty()) os << ", flow=" << flowLabel;
-    return os.str();
-}
 
 std::string formatTimeValue(double value) {
     std::ostringstream oss;
@@ -42,7 +35,17 @@ std::string formatTimeStepStatus(double time, double dt) {
 
 void broadcastSolverConfig(
         const FDM::SolverConfig& config,
+        const System::CompiledNumericalSystem& numerics,
         bool eulerianEulerian) {
+    const auto& boundary=numerics.boundaryInputs();
+    const auto recipes=[&](FDM::TermRole role) {
+        std::set<std::string> active;
+        for (const auto& op:numerics.operators)
+            if (op.recipe && op.recipe->role()==role) active.emplace(FDM::toString(op.recipe->id()));
+        std::string result;
+        for (const auto& name:active) result+=(result.empty()?"":", ")+name;
+        return result.empty() ? std::string("not selected") : result;
+    };
     if (logFromThisProcess()) std::cout << std::endl;
     broadcast("Flow formulation   : ",
               std::string("equations + coupling preset")
@@ -50,38 +53,41 @@ void broadcastSolverConfig(
                                       : ""));
     // Coupling applicability and pressure bindings are printed by the resolved
     // system report; SolverConfig defaults are not a second execution authority.
-    broadcast("CFL number       : ", config.numerics.cfl);
-    broadcast("Maximum deltaT   : ", config.numerics.maxDeltaT);
+    broadcast("CFL number       : ", numerics.dt.cfl);
+    broadcast("Maximum deltaT   : ", numerics.dt.maxDeltaT);
+    broadcast("Step alignment   : ", Time::toString(numerics.dt.stepAlignment));
     broadcast("Active directions : ", Math::activeDirectionText());
     broadcast("Formulation      : ", FDM::toString(config.numerics.formulation));
+    broadcast("Time recipe       : ", FDM::toString(numerics.time.recipe.id()));
     if (eulerianEulerian) {
         broadcast("Phase convection   : ",
-                  FDM::toString(config.pressure.phaseTransport.convection));
+                  FDM::toString(numerics.phaseTransport.convection));
         broadcast("Phase source CFL   : ",
-                  config.pressure.phaseTransport.sourceCfl);
-        broadcast("Time scheme       : ", "implicitEuler");
+                  numerics.phaseTransport.sourceCfl);
+        broadcast("Phase treatment    : ", "segregated implicit momentum and enthalpy solves at fixed physical old time");
     } else {
-        broadcast("Convection recipe : ",
-                  config.numerics.recipes.convection
-                    ? FDM::toString(config.numerics.recipes.convection->id())
-                    : "unbound");
+        broadcast("Convection recipe : ",recipes(FDM::TermRole::Convection));
         broadcast("Interface flux    : ",
-                  FDM::toString(config.numerics.interfaceFlux));
-        broadcast("Time recipe       : ",
-                  FDM::toString(config.numerics.timeRecipe.id()));
+                  FDM::toString(boundary.interfaceFlux));
     }
-    if (config.ibm.enabled
-        && config.ibm.method == FDM::IBMMethod::Ghost) {
-        broadcast("IBM WENO closure  : ",
-                  FDM::toString(config.numerics.ibmBoundary));
-    } else if (config.ibm.enabled) {
-        broadcast("IBM WENO closure  : ", "not-applicable (forcing IBM)");
+    if (const auto& ghost=boundary.ghostReconstruction;ghost.method!=FDM::GhostReconstruction::Method::None) {
+        broadcast("IBM boundary reconstruction: ", FDM::toString(ghost.method));
+        if (ghost.usesViscousCompatibility()) broadcast("IBM wall second derivative target order: ", ghost.order);
+        else if (ghost.accuracy()) broadcast("IBM boundary accuracy: ", ghost.accuracy());
     }
-    broadcast("ILW order         : ", config.numerics.ilwOrder);
-    broadcast("Diffusion recipe  : ",
-              config.numerics.recipes.diffusion
-                ? FDM::toString(config.numerics.recipes.diffusion->id())
-                : "not selected");
+    const auto& exterior=boundary.exteriorBoundary;
+    broadcast(exterior.patchReconstruction.empty() ? "Exterior boundary reconstruction: "
+        : "Exterior boundary default: ", FDM::toString(exterior.reconstruction.method));
+    if (exterior.reconstruction.accuracy())
+        broadcast("Exterior boundary accuracy: ", exterior.reconstruction.accuracy());
+    for (const auto& [name,selection]:exterior.patchReconstruction) {
+        std::ostringstream method;
+        method<<name<<" "<<FDM::toString(selection.method);
+        if (selection.order) method<<" order="<<selection.order;
+        if (selection.usesViscousCompatibility()) method<<" (second derivative target), degree="<<selection.order+1;
+        broadcast("Exterior boundary patch: ",method.str());
+    }
+    broadcast("Diffusion recipe  : ",recipes(FDM::TermRole::Diffusion));
     broadcast("Source terms      : ", FDM::toString(config.sources.enabled));
     if (config.turbulence.enabled) {
         broadcast("Turbulence family : ",

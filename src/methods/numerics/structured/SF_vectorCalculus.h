@@ -2,6 +2,9 @@
 
 /// @file SF_vectorCalculus.h
 /// @brief 结构曲线网格上的共享梯度、速度梯度和旋度算子。
+///
+/// @par 接口约定
+/// 索引偏移沿计算坐标方向。选择迭代集合或提取模板时要区分活动求解点、实边界、Ghost 和非活动维度。
 
 #include "core/mesh/SF_dimension.h"
 #include "SF_field.h"

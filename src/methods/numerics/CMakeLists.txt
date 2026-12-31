@@ -16,7 +16,6 @@ set(SF_NUMERICS_INCLUDE_DIRS
     ${CMAKE_SOURCE_DIR}/src/methods/math/discrete
     ${CMAKE_SOURCE_DIR}/src/core/config
     ${CMAKE_SOURCE_DIR}/src/models/initial
-    ${CMAKE_SOURCE_DIR}/src/models/ibm
     ${CMAKE_SOURCE_DIR}/src/models/physics
 )
 
@@ -27,6 +26,7 @@ target_link_libraries(SF_riemann PUBLIC SF_headers SF_field)
 set_lib_output(SF_riemann numerics)
 
 add_library(SF_flux STATIC
+    Flux/SF_hllc.cpp
     Flux/SF_roe.cpp
     Flux/SF_lw.cpp
     Flux/SF_lxF.cpp
@@ -55,6 +55,12 @@ add_library(SF_teno5 STATIC
 target_link_libraries(SF_teno5 PUBLIC SF_headers SF_field SF_riemann SF_flux)
 set_lib_output(SF_teno5 numerics)
 
+add_library(SF_teno6 STATIC
+    convection/SF_teno6.cpp
+)
+target_link_libraries(SF_teno6 PUBLIC SF_headers PRIVATE SF_field)
+set_lib_output(SF_teno6 numerics)
+
 add_library(SF_weno7 STATIC
     convection/SF_WENO7.cpp
 )
@@ -62,7 +68,7 @@ target_link_libraries(SF_weno7 PUBLIC SF_headers SF_field SF_riemann SF_flux)
 set_lib_output(SF_weno7 numerics)
 
 foreach(target IN ITEMS
-        SF_riemann SF_flux SF_weno3 SF_weno5 SF_teno5
+        SF_riemann SF_flux SF_weno3 SF_weno5 SF_teno5 SF_teno6
         SF_weno7)
     target_include_directories(${target} PUBLIC ${SF_NUMERICS_INCLUDE_DIRS})
 endforeach()

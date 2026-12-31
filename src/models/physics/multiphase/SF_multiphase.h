@@ -1,5 +1,8 @@
 /// @file SF_multiphase.h
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 向宿主提供多相状态、物性、边界及方程源项。
+///
+/// @par 接口约定
+/// 使用当前相状态和模型设置提供所需的物性或源项。每相数据、混合量与共享压力量具有不同归属；上层按方程请求相应结果。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -19,7 +22,7 @@ namespace SF {
 namespace Physics {
 namespace Multiphase {
 
-/// @brief legacy mixture/thermal 物理模型调度入口。
+/// @brief legacy mixture 物理模型调度入口。
 ///
 /// 锐界面状态由 InterfaceModels::Model 独立拥有，本类不接受 Level Set。
 class MultiPhaseModel : public FDM::ITransportModel {
@@ -36,9 +39,8 @@ public:
     void configure(const MultiPhaseConfig& config);
 
     /// @brief 注入求解器拥有的辅助标量边界离散设置。
-    void configureBoundaryNumerics(bool ilwEnabled, int ilwAccuracyOrder) {
-        scalarILWEnabled_ = ilwEnabled;
-        scalarILWAccuracyOrder_ = ilwAccuracyOrder;
+    void configureBoundaryNumerics(FDM::ExteriorReconstruction reconstruction) {
+        scalarReconstruction_ = reconstruction;
     }
 
     /// @brief 当前是否启用多相模型。
@@ -48,7 +50,6 @@ public:
     bool isMixture() const { return enabled() && isMixtureType(config_.type); }
 
     /// @brief 当前是否使用单温度热输运模型。
-    bool isThermal() const { return enabled() && isThermalType(config_.type); }
 
     /// @brief legacy 状态是否已完成初始化。
     bool initialized() const { return initialized_; }
@@ -129,6 +130,7 @@ public:
     /// 3. 总能量不添加重复潜热源
     /// 4. 将相质量的对流、扩散和相变源写入 phaseMassRHS
     ///
+    /// @param[in,out] residual 本次装配写入的方程残差工作区。
     /// @param field 守恒量场（只读状态，累加 Source(E)）。
     /// @param phaseMassRHS 相质量时间导数，与场同尺寸。
     /// @param dt        时间步长
@@ -141,6 +143,7 @@ public:
 
 
     /// @brief 将多相物理源项装配到主守恒方程源项容器。
+    /// @param[in,out] residual 本次装配写入的方程残差工作区。
     /// @param field 主流场, 其 Field::Source 将被累加。
     void addSourceTerms(Field& field, Residual& residual) const;
 
@@ -168,8 +171,7 @@ private:
     bool hasMixtureProperties_ = false;
     bool hasTemperature_ = false;
     bool hasPhaseChangeSource_ = false;
-    bool scalarILWEnabled_ = false;
-    int scalarILWAccuracyOrder_ = 0;
+    FDM::ExteriorReconstruction scalarReconstruction_;
 
     void updateMixtureProperties(const Field& field);
     void initializeTemperature(const Field& field);

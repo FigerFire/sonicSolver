@@ -1,0 +1,59 @@
+set(bundle "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@SONIC_GUI_DEPLOY_APP@.app")
+set(helper "${bundle}/Contents/MacOS/sonicSolver")
+
+# CMake bundle installation can copy AppleDouble sidecars from an exFAT build.
+file(GLOB_RECURSE sidecars "${bundle}/._*")
+if(sidecars)
+    file(REMOVE ${sidecars})
+endif()
+
+set(arguments "${bundle}" -always-overwrite -no-codesign)
+set(searchDirs "@SONIC_GUI_DEPLOY_LIBRARY_DIRS@" "${bundle}/Contents/Frameworks")
+foreach(dir IN LISTS searchDirs)
+    if(IS_DIRECTORY "${dir}")
+        list(APPEND arguments "-libpath=${dir}")
+    endif()
+endforeach()
+if(EXISTS "${helper}")
+    list(APPEND arguments "-executable=${helper}")
+endif()
+
+if("@SONIC_GUI_DEPLOY_LOCAL_PLUGINS@" STREQUAL "ON")
+    list(APPEND arguments -no-plugins)
+    foreach(plugin IN ITEMS platforms/libqcocoa.dylib styles/libqmacstyle.dylib)
+        set(source "@SONIC_GUI_QT_PLUGINS_DIR@/${plugin}")
+        if(EXISTS "${source}")
+            get_filename_component(group "${plugin}" DIRECTORY)
+            set(destination "${bundle}/Contents/PlugIns/${group}")
+            file(COPY "${source}" DESTINATION "${destination}")
+            list(APPEND arguments "-executable=${bundle}/Contents/PlugIns/${plugin}")
+        endif()
+    endforeach()
+    file(WRITE "${bundle}/Contents/Resources/qt.conf" "[Paths]
+Plugins = PlugIns
+")
+endif()
+
+execute_process(
+    COMMAND "@SONIC_GUI_MACDEPLOYQT@" ${arguments}
+    RESULT_VARIABLE result
+    ERROR_VARIABLE diagnostics
+)
+if(NOT result STREQUAL "0" OR diagnostics MATCHES "ERROR:")
+    message(FATAL_ERROR "macdeployqt failed for ${bundle}: ${result}\n${diagnostics}")
+endif()
+if(diagnostics)
+    message(STATUS "${diagnostics}")
+endif()
+
+# This is a local staging signature. Distribution signing is a separate step.
+execute_process(COMMAND /usr/bin/codesign --force --deep --sign - "${bundle}"
+                RESULT_VARIABLE result)
+if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "Ad-hoc signing failed for ${bundle}: ${result}")
+endif()
+execute_process(COMMAND /usr/bin/codesign --verify --deep --strict "${bundle}"
+                RESULT_VARIABLE result)
+if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "Signature verification failed for ${bundle}: ${result}")
+endif()

@@ -2,6 +2,8 @@
 /// @brief execution environment 的构建与 runtime validation。
 
 #include "SF_environment.h"
+#include "infrastructure/mesh/interface/SF_periodicInterface.h"
+#include "solver/boundary/SF_wallDistance.h"
 
 #include "SF_boundaryGeometry.h"
 #include "SF_mesh.h"
@@ -53,64 +55,48 @@ bool build(ExecutionEnvironment& env,
     const FDM::SolverConfig& solverConfig = caseConfig.solver;
     const MeshRuntimeConfig& meshConfig = inspection.mesh;
     const IBM::IBMRuntimeConfig& ibmConfig = inspection.ibm;
+    const auto& boundary=inspection.system.numericalSystem.boundaryInputs();
+    const auto* pressureInputs=System::requiredPressureInputs(System::programOf(inspection.system));
 
-    // Pressure-based HYPRE backend 直接使用 MPI_COMM_WORLD 并调用
-    // HYPRE_Initialize；即使 parallel.enabled=false，单 rank 也必须先
-    // MPI_Init 才能让 HYPRE 工作。因此 distributed context 的请求条件是
-    // “并行已启用 或 线性代数 provider 需要 MPI-initialized context”，
-    // 而不是旧代码里 solver == PressureBased 这一身份判断。
-    const bool needsDistributedContext =
-        caseConfig.parallel.enabled
+    // 串行线性求解也可能需要初始化 MPI。网格所有权仍由算例的分区声明决定。
+    const auto& parallel = caseConfig.parallel;
+    const bool needsMPI = parallel.enabled
         || System::requiresRuntimeService(requirements,"mpi.initialized");
 
     env.parallel = std::make_unique<Parallel::ParallelContext>(
-        argc, argv, needsDistributedContext);
-    writer.setParallelCoordinator(&env.parallel->coordinator());
-    env.writer = &writer;
+        argc, argv, needsMPI);
 
-    if (caseConfig.parallel.enabled && !env.parallel->available()) {
-        SF::broadcast("Fatal: ", "This build was not linked with MPI.");
+    if (needsMPI && !env.parallel->available()) {
+        SF::broadcast("Fatal: ", parallel.enabled
+            ? "Distributed mesh execution requires a build linked with MPI."
+            : "The selected linear backend requires MPI even for one serial rank.");
         return false;
     }
 
-    if (caseConfig.parallel.enabled && env.parallel->active()
-        && caseConfig.parallel.processCount != env.parallel->size()) {
+    // 未分区时，每个进程都会读入完整网格。多进程会重复持有同一批物理自由度。
+    const int expectedRanks = parallel.enabled ? parallel.processCount : 1;
+    const int actualRanks = env.parallel->size();
+    if (actualRanks != expectedRanks) {
         if (env.parallel->isRoot()) {
             SF::broadcast("Fatal: ",
-                          "runtime MPI ranks="
-                              + std::to_string(env.parallel->size())
-                              + " must equal [parallel].split product="
-                              + std::to_string(caseConfig.parallel.processCount));
+                "runtime MPI ranks=" + std::to_string(actualRanks)
+                + ", expected=" + std::to_string(expectedRanks)
+                + (parallel.enabled
+                    ? " (parallel.enabled=true). Each configured mesh partition needs one rank."
+                    : " (parallel.enabled=false). Multiple ranks would duplicate the full mesh and linear-system ownership."));
         }
         return false;
     }
+    writer.setParallelCoordinator(&env.parallel->coordinator());
+    env.writer = &writer;
 
-    // variational forcing IBM 的选型信息在配置期即可确定，与 runtime 无关。
-    if (ibmConfig.enabled
-        && ibmConfig.method == FDM::IBMMethod::VariationalForcing) {
-        SF::broadcast(
-            "IBM selection     : ",
-            std::string("algorithm=")
-                + FDM::toString(ibmConfig.forcing.algorithm)
-                + ", support="
-                + FDM::toString(ibmConfig.forcing.constraintSupport)
-                + ", representation="
-                + FDM::toString(ibmConfig.forcing.representation)
-                + ", enforcement="
-                + FDM::toString(ibmConfig.forcing.enforcement)
-                + ", solid="
-                + FDM::toString(ibmConfig.forcing.solidModel));
-    }
-
+    if (ibmConfig.enabled && ibmConfig.method!=FDM::IBMMethod::Ghost)
+        throw std::runtime_error("Only Ghost IBM is supported.");
     env.ibmEnabled = ibmConfig.enabled;
     env.compositeIBM.configure(ibmConfig);
 
-    if (caseConfig.parallel.enabled && env.parallel->active()) {
+    if (parallel.enabled && env.parallel->active()) {
         MultiBlockMesh::CompositePreprocessor preprocessor;
-        // 只有 sharp-interface Ghost IBM 需要在 MPI 切分前写入 source-zone
-        // SDF/ghost 分类。Variational forcing 保持 Eulerian 流体点为
-        // canonical unknown，并在每个 rank 的 IB facade 内构造 owner-local
-        // J edge。
         if (ibmConfig.enabled
             && ibmConfig.method == FDM::IBMMethod::Ghost) {
             preprocessor = [&](std::vector<RawMeshBlock>& zones) {
@@ -144,32 +130,21 @@ bool build(ExecutionEnvironment& env,
         // ConstraintGlobalDof ownership；多 patch forcing 仍明确拒绝而非伪装。
         const bool singleFieldLayout =
             resolveSingleFieldLayout(env.parallelMesh, *env.parallel);
-        if (System::requiresProvider(requirements,"flow.pressure-operators")) {
+        if (pressureInputs || inspection.system.numericalSystem.immiscible || inspection.system.numericalSystem.electric) {
             const int source=env.parallelMesh.blocks().front().sourceZoneId;
             const bool singleZone=std::all_of(env.parallelMesh.blocks().begin(),
                 env.parallelMesh.blocks().end(),[&](const MeshBlockField& block) {
                     return block.sourceZoneId==source;
                 });
             if (!singleZone || !singleFieldLayout)
-                throw std::runtime_error("Unsupported pressure execution layout: requires one orthogonal source zone decomposed into one local patch per rank; physical multiblock and multiple local patches are not implemented.");
+                throw std::runtime_error("Unsupported scalar projection layout: requires one orthogonal source zone decomposed into one local patch per rank; physical multiblock and multiple local patches are not implemented.");
         }
-        const bool forcingIBM = ibmConfig.enabled
-            && ibmConfig.method == FDM::IBMMethod::VariationalForcing;
-        if (forcingIBM && !singleFieldLayout) {
-            if (env.parallel->isRoot()) {
-                SF::broadcast(
-                    "Fatal: ",
-                    "variational IBM MPI requires one local structured "
-                    "Field per rank; multi-patch constraint routing is "
-                    "not implemented.");
-            }
-            return false;
-        }
-
         const bool useMultiFieldMPI =
             (ibmConfig.enabled && ibmConfig.method == FDM::IBMMethod::Ghost)
             || !singleFieldLayout;
         if (useMultiFieldMPI) {
+            if(solverConfig.boundaries.wallDistance.requested)
+                throw std::runtime_error("Shared wall distance requires one patch per rank and no distributed IBM");
             env.domain = DomainKind::DistributedMultiPatch;
             // executeMulti 自行完成 empty-dimensions 与 setupLocalPatches；
             // 此处不执行 single-field 的 IBM collective 检查。
@@ -191,7 +166,7 @@ bool build(ExecutionEnvironment& env,
         env.activeField =
             &env.parallelMesh.block((size_t)env.localBlockId).field;
         const bool canonicalInterfaceFlux =
-            solverConfig.numerics.interfaceFlux
+            boundary.interfaceFlux
             == FDM::InterfaceFluxPolicy::SharedInterfaceFlux;
         env.parallel->configureSingle(
             &env.parallelMesh.haloExchangePlan(), env.localBlockId,
@@ -211,13 +186,23 @@ bool build(ExecutionEnvironment& env,
     // 先配置空维度，避免在 Field 内部构造无效索引。
     Boundary::Geometry::configureEmptyDimensions(
         *env.activeField,
-        solverConfig.boundaries.density,
-        solverConfig.boundaries.velocity,
-        solverConfig.boundaries.pressure,
-        solverConfig.boundaries.thermal,
+        boundary.exteriorBoundary.density,
+        boundary.exteriorBoundary.velocity,
+        boundary.exteriorBoundary.pressure,
+        boundary.exteriorBoundary.thermal,
         solverConfig.turbulence.scalars.kBoundary,
         solverConfig.turbulence.scalars.epsilonBoundary,
         solverConfig.turbulence.scalars.omegaBoundary);
+
+    if(const auto& pair=boundary.exteriorBoundary.periodic) {
+        if(solverConfig.numerics.formulation!=FDM::EquationFormulation::ConservativeFluxDifference ||
+           (env.ibmEnabled && (ibmConfig.method!=FDM::IBMMethod::Ghost ||
+             ibmConfig.boundaryReconstruction.motion.moving() ||
+             ibmConfig.boundaryReconstruction.method!=FDM::GhostReconstruction::Method::ConstrainedPolynomial)))
+            throw std::runtime_error("Periodic translation supports explicit conservative fluxes and stationary quadratic Ghost only");
+        MeshCommunication::bindTranslation(*env.activeField,*pair);
+        SF::broadcast("Periodic node copies: ",env.activeField->periodic.nodes.size());
+    }
 
     // IBM 本地 setup；collective 校验在 validate() 统一处理。
     if (env.ibmEnabled) {
@@ -225,9 +210,29 @@ bool build(ExecutionEnvironment& env,
         env.localIBMSetupOk = env.ibm.setup(
             *env.activeField, caseConfig.caseDir,
             caseConfig.ibmGeometryFiles, ibmConfig);
-        env.ibmUsesForcing = env.ibm.usesForcing();
+
     }
 
+    const auto& distance=solverConfig.boundaries.wallDistance;
+    if(distance.requested && (!env.ibmEnabled || env.localIBMSetupOk)) {
+        std::vector<Field*> fields;
+        if(parallel.enabled && env.parallel->active()) {
+            // The mesh reader already materialises all partition geometries.
+            // Reconstruct the global tensor grid before sweeping across interfaces.
+            const auto zone=env.parallelMesh.blocks().front().sourceZoneId;
+            for(auto& block:env.parallelMesh.blocks()) {
+                if(block.sourceZoneId!=zone) throw std::runtime_error("Wall distance requires one source zone");
+                fields.push_back(&block.field);
+            }
+        } else fields.push_back(env.activeField);
+        if(distance.immersed && ibmConfig.boundaryReconstruction.motion.moving()) {
+            Math::Geometry::SweepHistory history;
+            SF::Boundary::publishWallDistance(fields,distance,&history);
+            env.ibm.onGeometryChange([distance,history=std::move(history)](Field& f) mutable {
+                SF::Boundary::publishWallDistance({&f},distance,&history);
+            });
+        } else SF::Boundary::publishWallDistance(fields,distance);
+    }
     return true;
 }
 
@@ -242,23 +247,10 @@ bool validate(ExecutionEnvironment& env) {
     }
 
     // IBM geometry/method initialization is a distributed precondition.
-    // No rank may silently continue without IBM while another rank enters
-    // a surface J/J^T collective; that would mismatch MPI collective order.
     if (!env.parallel->allRanksAgree(env.localIBMSetupOk)) {
         if (env.parallel->isRoot()) {
             SF::broadcast("Fatal: ",
                           "IBM setup failed on at least one MPI rank.");
-        }
-        return false;
-    }
-    const bool allForcing =
-        env.parallel->allRanksAgree(env.ibmUsesForcing);
-    const bool allNonForcing =
-        env.parallel->allRanksAgree(!env.ibmUsesForcing);
-    if (!allForcing && !allNonForcing) {
-        if (env.parallel->isRoot()) {
-            SF::broadcast("Fatal: ",
-                          "IBM method selection differs between MPI ranks.");
         }
         return false;
     }
@@ -268,12 +260,12 @@ bool validate(ExecutionEnvironment& env) {
 int buildMeshOnly(const CaseConfig& caseConfig,
                   int& argc, char**& argv,
                   ResultWriter& writer) {
-    const MeshRuntimeConfig meshConfig =
-        Runtime::makeMeshRuntimeConfig(
-            caseConfig,caseConfig.solver,
-            caseConfig.solver.numerics.recipes.convection
-                ? caseConfig.solver.numerics.recipes.convection->haloWidth()
-                : 0);
+    const auto& solver=caseConfig.solver;
+    const auto& convection=solver.numerics.recipes.convection;
+    const auto halo=FDM::requiredBoundaryHalo(solver.boundaries,
+        solver.ibm.enabled?solver.ibm.boundaryReconstruction:FDM::GhostReconstruction{});
+    const MeshRuntimeConfig meshConfig=Runtime::makeMeshRuntimeConfig(
+        caseConfig,solver.boundaries,{std::max(halo,convection?convection->haloWidth():0),0});
 
     Parallel::ParallelContext parallel(argc, argv, false);
     writer.setParallelCoordinator(&parallel.coordinator());

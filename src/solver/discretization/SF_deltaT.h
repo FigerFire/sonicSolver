@@ -24,9 +24,10 @@ namespace SF {
 /// 基于 CFL 条件计算局部最大容许时间步长。
 /// 遍历所有内部实胞，取 min(CFL / (|U_ξ|+a_ξ + |U_η|+a_η + |U_ζ|+a_ζ))。
 ///
+/// @param[in] gamma 理想气体比热比。
 /// @param field  物理场 (含度规)
 /// @param cfl    CFL 数
-/// @return       全局最小 dt
+/// @return       当前 Field 的最小 dt；此函数不作跨 rank 归约
 inline double deltaT(const Field& field, double cfl, double gamma = 1.4) {
     double min_dt = 1e10;
 

@@ -1,5 +1,5 @@
 /// @file SF_RAS.h
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief RAS 两方程模型共用的标量初始化和涡黏度缓存更新接口。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

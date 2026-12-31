@@ -1,5 +1,8 @@
 /// @file SF_project.h
 /// @brief GUI 工程与中立配置文档的读写实现。
+///
+/// @par 接口约定
+/// 编辑内存中的文档与保存算例是分开的操作。文件路径归项目管理，调用者应检查打开或保存返回的错误。
 
 #pragma once
 
@@ -77,6 +80,7 @@ struct GeometrySketch {
 class CaseProject {
 public:
     bool open(const QString& directory, QString* error = nullptr);
+    bool applyDefaultSettings(QString* error = nullptr);
     bool setValue(int documentIndex,
                   int entryIndex,
                   const QString& value,
@@ -90,13 +94,17 @@ public:
     bool importStl(const QString& sourcePath, QString* error = nullptr);
     bool writeGeometry(const GeometrySketch& sketch,
                        QString* error = nullptr);
-    /// @brief 设置当前输出任务名；求解结果将写为 result/<name>.pvd。
+    /// @brief 设置当前输出任务名；求解结果将写为 `result/<name>.pvd`。
     bool setOutputTaskName(const QString& taskName, QString* error = nullptr);
 
     const QString& directory() const { return directory_; }
     const QString& casePath() const { return casePath_; }
     const QVector<ConfigDocument>& documents() const { return documents_; }
     const QVector<ProjectModule>& modules() const { return modules_; }
+    /// @brief 已注册网格载荷的路径，供 Mesh 和 Setting 预览。
+    const QStringList& meshFiles() const { return meshFiles_; }
+    /// @brief 是否为显式网格生成算例。
+    bool createsMesh() const { return createsMesh_; }
     /// @brief 返回业务模块对应的配置文件路径。
     /// @param kind 业务模块类型。
     /// @return 配置文件绝对路径；模块不存在时返回空字符串。
@@ -112,7 +120,10 @@ public:
 
 private:
     bool reload(QString* error);
+    void registerMeshFile(const QString& fileName);
     QString directory_,casePath_;
+    QStringList meshFiles_;
+    bool createsMesh_ = false;
     QVector<ConfigDocument> documents_;
     QVector<ProjectModule> modules_;
 };

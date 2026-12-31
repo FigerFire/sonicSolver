@@ -1,5 +1,5 @@
 /// @file SF_block.cpp
-/// @brief 结构网格 block、edge 与生成流程实现。
+/// @brief 描述结构六面体的顶点、分段与网格划分。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

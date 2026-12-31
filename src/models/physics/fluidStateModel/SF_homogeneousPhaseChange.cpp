@@ -1,5 +1,5 @@
 /// @file SF_homogeneousPhaseChange.cpp
-/// @brief 守恒变量 FluidStateModel 与工厂实现。
+/// @brief 将均质相变更新及诊断接入其状态模型。
 
 #include "SF_homogeneousPhaseChange.h"
 

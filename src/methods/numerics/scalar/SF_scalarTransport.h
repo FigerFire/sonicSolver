@@ -4,13 +4,19 @@
 
 #pragma once
 
+#include "core/config/types/SF_boundaryReconstruction.h"
+
 /// @file SF_scalarTransport.h
 /// @brief 通用标量输运、边界和有界性诊断工具。
+///
+/// @par 接口约定
+/// 边界写入标量数组；面通量、对流散度和扩散访问相邻点。调用方负责让被读取的版本及其邻域在计算前就绪。
 
 #include "SF_boundaryGeometry.h"
 #include "reconstruction/ILW/SF_boundaryClosure.h"
 #include "methods/numerics/structured/SF_structured.h"
 #include "SF_scalarField.h"
+#include "core/interfaces/SF_scalarEquationData.h"
 #include "SF_utility.h"
 #include "core/interfaces/SF_log.h"
 
@@ -26,21 +32,6 @@ namespace SF {
 namespace FDM {
 namespace Scalar {
 
-/// @brief 标量越界处理模式。
-enum class BoundMode {
-    None,      ///< 不检查也不修改。
-    Diagnose,  ///< 只输出越界诊断，不修改数值。
-    Project    ///< 显式投影到上下界。
-};
-
-/// @brief 标量上下界设置。
-struct Bounds {
-    bool enabled = false;              ///< true 时启用上下界逻辑。
-    double lower = 0.0;                ///< 下界。
-    double upper = 1.0;                ///< 上界。
-    BoundMode mode = BoundMode::Diagnose; ///< 越界处理模式。
-};
-
 /// @brief 一个显式标量输运方程的基础设置。
 struct TransportConfig {
     std::string name = "scalar";       ///< 标量名，用于诊断输出。
@@ -49,8 +40,7 @@ struct TransportConfig {
     double diffusivity = 0.0;           ///< 常标量扩散系数。
     bool sourceEnabled = false;         ///< 是否启用常源项。
     double source = 0.0;                ///< 常源项。
-    bool ilwBoundaryEnabled = false;     ///< 辅助标量是否使用 ILW 边界闭合。
-    int ilwAccuracyOrder = 0;            ///< ILW 精度阶；0 表示关闭。
+    ExteriorReconstruction reconstruction;
     Bounds bounds;                      ///< 可选上下界诊断/投影。
 };
 
@@ -99,8 +89,9 @@ inline const char* toString(BoundMode mode) {
     return "unknown";
 }
 
+template<class S>
 inline void requireCompatible(const Field& flow,
-                              const ScalarField& scalar,
+                              const S& scalar,
                               const char* context) {
     if (!scalar.isCompatibleWith(flow)) {
         std::cerr << "[SF FATAL] " << context
@@ -202,8 +193,9 @@ inline void forBoundaryGhostsAlongAxis(const Field& flow,
 }
 
 /// @brief 应用标量初始条件。
+template<class S>
 inline void applyInitialConditions(const Field& flow,
-                                   ScalarField& scalar,
+                                   S& scalar,
                                    const std::vector<BCSetting<double>>& settings) {
     requireCompatible(flow, scalar, "Scalar initial conditions");
     for (const auto& ic : settings) {
@@ -228,8 +220,9 @@ inline void applyInitialConditions(const Field& flow,
     }
 }
 
+template<class S>
 inline void applyFixedBoundary(const Field& flow,
-                               ScalarField& scalar,
+                               S& scalar,
                                int i,
                                int j,
                                int k,
@@ -251,8 +244,9 @@ inline void applyFixedBoundary(const Field& flow,
     forBoundaryGhostsAlongAxis(flow, i, j, k, axis, applyFixed);
 }
 
+template<class S>
 inline void applyZeroGradientBoundary(const Field& flow,
-                                      ScalarField& scalar,
+                                      S& scalar,
                                       int i,
                                       int j,
                                       int k,
@@ -275,8 +269,9 @@ inline void applyZeroGradientBoundary(const Field& flow,
     forBoundaryGhostsAlongAxis(flow, i, j, k, axis, broadcast);
 }
 
+template<class S>
 inline void applyEmptyBoundary(const Field& flow,
-                               ScalarField& scalar,
+                               S& scalar,
                                int i,
                                int j,
                                int k,
@@ -311,22 +306,23 @@ inline void applyEmptyBoundary(const Field& flow,
 }
 
 /// @brief 独立标量与守恒变量复用同一 ILW 边界数学；geometry 只读，scalar 是唯一写目标。
-inline void applyILWBoundary(const Field& flow,ScalarField& scalar,
-                             int i,int j,int k,int axis,double value,int order,BCType law) {
+template<class S>
+inline void applyTaylorBoundary(const Field& flow,S& scalar,
+                             int i,int j,int k,int axis,double value,int order,BCType law,double alpha) {
     namespace Closure=SF::Boundary::ILW::BoundaryClosure;
     const auto constraint=law==FIXED_VALUE ? Closure::ScalarConstraint::Value
         : law==SYMMETRY ? Closure::ScalarConstraint::Even : Closure::ScalarConstraint::NormalGradient;
     Closure::writeScalarTaylor(flow,i,j,k,axis,order,constraint,law==FIXED_VALUE?value:0.,
         [&](const Field&,int a,int b,int c) { return scalar(a,b,c); },
-        [&](int a,int b,int c,double v) { scalar(a,b,c)=v; },"scalar");
+        [&](int a,int b,int c,double v) { scalar(a,b,c)=v; },"scalar",alpha);
 }
 
 /// @brief 应用通用标量边界条件。
+template<class S>
 inline void applyBoundaryConditions(const Field& flow,
-                                    ScalarField& scalar,
+                                    S& scalar,
                                     const std::vector<BCSetting<double>>& settings,
-                                    bool ilwEnabled = false,
-                                    int ilwAccuracyOrder = 0) {
+                                    ExteriorReconstruction reconstruction = {}) {
     requireCompatible(flow, scalar, "Scalar boundary conditions");
     for (const auto& bc : settings) {
         if (bc.type == FIXED_VALUE && !std::isfinite(bc.value)) {
@@ -356,16 +352,16 @@ inline void applyBoundaryConditions(const Field& flow,
 
             switch (bc.type) {
             case FIXED_VALUE:
-                if (ilwEnabled && ilwAccuracyOrder > 0) {
-                    applyILWBoundary(flow,scalar,i,j,k,axis,bc.value,ilwAccuracyOrder,bc.type);
+                if (reconstruction.usesTaylor()) {
+                    applyTaylorBoundary(flow,scalar,i,j,k,axis,bc.value,reconstruction.accuracy(),bc.type,reconstruction.projectionCoefficient);
                 } else {
                     applyFixedBoundary(flow, scalar, i, j, k, axis, bc.value);
                 }
                 break;
             case ZERO_GRADIENT:
             case SYMMETRY:
-                if (ilwEnabled && ilwAccuracyOrder > 0) {
-                    applyILWBoundary(flow,scalar,i,j,k,axis,0.,ilwAccuracyOrder,bc.type);
+                if (reconstruction.usesTaylor()) {
+                    applyTaylorBoundary(flow,scalar,i,j,k,axis,0.,reconstruction.accuracy(),bc.type,reconstruction.projectionCoefficient);
                 } else {
                     applyZeroGradientBoundary(flow, scalar, i, j, k, axis);
                 }
@@ -373,12 +369,15 @@ inline void applyBoundaryConditions(const Field& flow,
             case EMPTY:
                 applyEmptyBoundary(flow, scalar, i, j, k, axis);
                 break;
+            case SLIP_WALL:
+                throw std::runtime_error("slipWall applies to velocity, not transport scalars.");
             }
         }
     }
 }
 
-inline double scalarAt(const ScalarField& scalar,
+template<class S>
+inline double scalarAt(const S& scalar,
                        const std::vector<double>& values,
                        int i,
                        int j,
@@ -386,6 +385,15 @@ inline double scalarAt(const ScalarField& scalar,
     return values[(size_t)scalar.getIdx(i, j, k)];
 }
 
+template<class Read>
+inline double metricFaceVelocity(const Field& flow,int i,int j,int k,Math::Dir dir,Read read) {
+    int di=0,dj=0,dk=0;Math::dirOffset(dir,di,dj,dk);
+    const double u=0.5*(read(i,j,k,0)+read(i+di,j+dj,k+dk,0));
+    const double v=0.5*(read(i,j,k,1)+read(i+di,j+dj,k+dk,1));
+    const double w=0.5*(read(i,j,k,2)+read(i+di,j+dj,k+dk,2));
+    double metric[4];Math::faceMetrics(flow,i,j,k,dir,metric);
+    return u*metric[0]+v*metric[1]+w*metric[2];
+}
 inline double normalVelocityAtFace(const Field& flow,
                                    int i,
                                    int j,
@@ -403,20 +411,8 @@ inline double normalVelocityAtFace(const Field& flow,
     (void)pL;
     (void)pR;
 
-    const double rhoL = flow(i, j, k, RHO);
-    const double rhoR = flow(i + di, j + dj, k + dk, RHO);
-    const double u = 0.5 * (flow(i, j, k, RU) / rhoL
-                          + flow(i + di, j + dj, k + dk, RU) / rhoR);
-    const double v = 0.5 * (flow(i, j, k, RV) / rhoL
-                          + flow(i + di, j + dj, k + dk, RV) / rhoR);
-    const double w = 0.5 * (flow(i, j, k, RW) / rhoL
-                          + flow(i + di, j + dj, k + dk, RW) / rhoR);
-
-    double metric[4];
-    Math::faceMetrics(flow, i, j, k, dir, metric);
-    return u * metric[0] + v * metric[1] + w * metric[2];
+    return metricFaceVelocity(flow,i,j,k,dir,[&](int a,int b,int c,int component){return flow(a,b,c,RU+component)/flow(a,b,c,RHO);});
 }
-
 inline double convectiveFaceFlux(const Field& flow,
                                  const ScalarField& scalar,
                                  const std::vector<double>& values,
@@ -457,15 +453,17 @@ inline double convectiveDivergence(const Field& flow,
     return flow.Jac(i, j, k) * div;
 }
 
-inline double centralDiffusion(const Field& flow,
-                               const ScalarField& scalar,
-                               const std::vector<double>& values,
+/// @brief 用同一正交面权计算常扩散率标量的 div(D grad φ)，供残差和选步逐点读取。
+/// @param[in] read 读取已就绪的中心及相邻标量，含实际边界与一层邻区。
+/// @param[in] diffusivity 非负有限扩散率，量纲 m²/s。返回 φ/s，不写入原状态。
+template<class Read>
+inline double metricDiffusion(const Field& flow,Read read,const std::string& name,
                                int i,
                                int j,
                                int k,
                                double diffusivity) {
     if (!std::isfinite(diffusivity) || diffusivity < 0.0) {
-        std::cerr << "[SF FATAL] scalar diffusivity for '" << scalar.name()
+        std::cerr << "[SF FATAL] scalar diffusivity for '" << name
                   << "' must be finite and >= 0, got " << diffusivity
                   << std::endl;
         std::exit(1);
@@ -473,48 +471,21 @@ inline double centralDiffusion(const Field& flow,
     if (diffusivity == 0.0) return 0.0;
 
     double result = 0.0;
-    const double Jcell = flow.Jac(i, j, k);
+    const double inverseVolume=std::abs(flow.Jac(i,j,k));
+    if(!std::isfinite(inverseVolume) || inverseVolume<=0.)
+        throw std::runtime_error("Scalar diffusion needs a finite nonzero inverse volume for "+name);
 
     auto addDir = [&](Math::Dir dir, int im, int jm, int km,
                       int ip, int jp, int kp) {
-        double cfL[4], cfR[4];
-        if (dir == Math::XI) {
-            Math::faceMetrics(flow, i - 1, j, k, dir, cfL);
-            Math::faceMetrics(flow, i, j, k, dir, cfR);
-        } else if (dir == Math::ETA) {
-            Math::faceMetrics(flow, i, j - 1, k, dir, cfL);
-            Math::faceMetrics(flow, i, j, k, dir, cfR);
-        } else {
-            Math::faceMetrics(flow, i, j, k - 1, dir, cfL);
-            Math::faceMetrics(flow, i, j, k, dir, cfR);
-        }
-
-        if (!std::isfinite(cfL[3]) || !std::isfinite(cfR[3])
-            || std::abs(cfL[3]) <= 1.0e-30
-            || std::abs(cfR[3]) <= 1.0e-30) {
-            std::cerr << "[SF FATAL] scalar diffusion found invalid face "
-                      << "Jacobian for '" << scalar.name() << "' at ("
-                      << i << "," << j << "," << k << ")" << std::endl;
-            std::exit(1);
-        }
-        const double JgL =
-            (cfL[0] * cfL[0] + cfL[1] * cfL[1] + cfL[2] * cfL[2])
-            / cfL[3];
-        const double JgR =
-            (cfR[0] * cfR[0] + cfR[1] * cfR[1] + cfR[2] * cfR[2])
-            / cfR[3];
-        if (!std::isfinite(JgL) || !std::isfinite(JgR)) {
-            std::cerr << "[SF FATAL] scalar diffusion metric is non-finite for '"
-                      << scalar.name() << "' at (" << i << "," << j
-                      << "," << k << ")" << std::endl;
-            std::exit(1);
-        }
-
-        const double center = scalarAt(scalar, values, i, j, k);
-        const double left = scalarAt(scalar, values, im, jm, km);
-        const double right = scalarAt(scalar, values, ip, jp, kp);
-        result += diffusivity * Jcell
+        const double JgL=Math::orthogonalDiffusionMetric(flow,im,jm,km,dir);
+        const double JgR=Math::orthogonalDiffusionMetric(flow,i,j,k,dir);
+        const double center = read(i,j,k);
+        const double left = read(im,jm,km);
+        const double right = read(ip,jp,kp);
+        result += diffusivity * inverseVolume
                 * (JgR * (right - center) - JgL * (center - left));
+        if(!std::isfinite(result))
+            throw std::runtime_error("Nonfinite scalar diffusion for "+name);
     };
 
     if (Math::isDirectionActive(Math::XI)) {
@@ -527,6 +498,10 @@ inline double centralDiffusion(const Field& flow,
         addDir(Math::ZETA, i, j, k - 1, i, j, k + 1);
     }
     return result;
+}
+
+inline double centralDiffusion(const Field& flow,const ScalarField& scalar,const std::vector<double>& values,int i,int j,int k,double diffusivity) {
+    return metricDiffusion(flow,[&](int a,int b,int c){return scalarAt(scalar,values,a,b,c);},scalar.name(),i,j,k,diffusivity);
 }
 
 /// @brief 只装配标量输运 RHS，不修改标量时间层。
@@ -566,8 +541,9 @@ inline void assembleRHS(const Field& flow,
 }
 
 /// @brief 检查或投影标量上下界。
+template<class S>
 inline BoundReport applyBounds(const Field& flow,
-                               ScalarField& scalar,
+                               S& scalar,
                                const Bounds& bounds) {
     BoundReport report;
     if (!bounds.enabled || bounds.mode == BoundMode::None) return report;
@@ -622,7 +598,7 @@ inline void advanceForwardEuler(const Field& flow,
 
     applyBoundaryConditions(
         flow, scalar, boundaries,
-        config.ilwBoundaryEnabled, config.ilwAccuracyOrder);
+        config.reconstruction);
     applyBounds(flow, scalar, config.bounds);
 
     const std::vector<double> oldValues = scalar.values();
@@ -660,12 +636,12 @@ inline void advanceForwardEuler(const Field& flow,
     scalar.values().swap(nextValues);
     applyBoundaryConditions(
         flow, scalar, boundaries,
-        config.ilwBoundaryEnabled, config.ilwAccuracyOrder);
+        config.reconstruction);
     const BoundReport report = applyBounds(flow, scalar, config.bounds);
     if (report.violated() && config.bounds.mode == BoundMode::Project) {
         applyBoundaryConditions(
             flow, scalar, boundaries,
-            config.ilwBoundaryEnabled, config.ilwAccuracyOrder);
+            config.reconstruction);
     }
 }
 

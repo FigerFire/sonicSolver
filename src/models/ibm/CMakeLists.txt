@@ -10,33 +10,11 @@ add_library(SF_ibm STATIC
     common/SF_methodSetup.cpp
     common/SF_setupLog.cpp
     descriptor/SF_algorithmDescriptor.cpp
-    topology/SF_markerRegistry.cpp
-    topology/SF_couplingGraph.cpp
-    constraint/SF_constraintOperator.h
-    constraint/variational/SF_constraintBlock.h
-    constraint/variational/SF_projection.cpp
-    method/SF_method.cpp
-    method/SF_methodState.cpp
-    method/peskin/original/SF_original.cpp
-    method/fictitiousDomain/SF_selfPropelled.cpp
-    method/fictitiousDomain/explicit/selfPropelled/SF_selfPropelled.cpp
-    method/fictitiousDomain/fractionalStep/prescribed/SF_prescribed.cpp
-    method/fictitiousDomain/fractionalStep/selfPropelled/SF_selfPropelled.cpp
-    method/fictitiousDomain/implicit/prescribed/SF_prescribed.cpp
-    method/fictitiousDomain/implicit/selfPropelled/SF_selfPropelled.cpp
-    method/fictitiousDomain/implicit/SF_recovery.cpp
-    method/fictitiousDomain/implicit/SF_solution.cpp
-    method/velocityForcing/fractionalStep/SF_FTS.cpp
-    method/velocityForcing/brinkman/SF_BP.cpp
+    method/ghost/SF_wallContract.cpp
+    method/ghost/SF_wallSection.cpp
+    method/ghost/SF_viscousStencil.cpp
     method/ghost/SF_ilwClosure.cpp
     method/ghost/SF_slipWall.cpp
-    solid/rigid/SF_rigidBody.cpp
-    operations/SF_diagnostics.cpp
-    operations/SF_kinematics.cpp
-    operations/SF_loads.cpp
-    operations/SF_validation.cpp
-    transfer/body/SF_bodyOperator.cpp
-    transfer/surface/SF_surfaceOperator.cpp
 )
 target_include_directories(SF_ibm PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -59,6 +37,8 @@ target_include_directories(SF_ibm PUBLIC
 )
 
 target_link_libraries(SF_ibm PUBLIC
+    SF_geometry
+    SF_boundary
     SF_equation
     SF_headers
     SF_field

@@ -1,5 +1,5 @@
 /// @file SF_closure.cpp
-/// @brief RPI 壁面沸腾闭式模型与热流分配实现。
+/// @brief 计算 RPI 使用的气泡脱离直径、频率及成核密度等闭合量。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

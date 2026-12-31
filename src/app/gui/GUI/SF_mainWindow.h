@@ -1,9 +1,13 @@
 /// @file SF_mainWindow.h
-/// @brief GUI 主窗口布局、控件或视图切换实现。
+/// @brief 主窗口接收工作区和项目状态并发出用户操作信号。
+///
+/// @par 接口约定
+/// 窗口以 Qt 信号提交编辑或运行请求。控制器处理工程文档及进程，窗口刷新不会直接执行数值方法。
 
 #pragma once
 
-#include "SF_project.h"
+#include "SF_workspacePage.h"
+namespace SF::Application { struct CaseInspection; }
 
 #include <QMainWindow>
 
@@ -20,16 +24,13 @@ class QPlainTextEdit;
 class QPushButton;
 class QStackedWidget;
 class QTabWidget;
+class QTabBar;
+class QComboBox;
 class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace SF::GUI {
-
-class GeometryEditor;
-class ViewModeSwitch;
-class ViewerToolbar;
-class VTKView;
 
 /// @brief sonicGui 的主窗口，也就是你看到的整个 GUI 外壳。
 ///
@@ -44,14 +45,16 @@ class MainWindow : public QMainWindow {
 
 public:
     /// @brief 构造主窗口，内部会调用 buildUi()/buildMenus()/connectUi()。
-    explicit MainWindow(QWidget* parent = nullptr);
+    explicit MainWindow(QVector<WorkspacePage*> pages, QWidget* parent = nullptr);
 
+    /// @brief 四模式共享编译快照，仅用于展示。
+    void setSolverInspection(const ::SF::Application::CaseInspection& inspection);
     /// @brief 更新左侧工作目录文字，例如显示 sodCase。
-    void setWorkspace(const QString& displayName, const QString& absolutePath);
+    void setWorkspace(const QString& displayName, const QString& absolutePath, bool startInGeometry, bool reopen);
     /// @brief 把 Controller 解析好的配置文档和模块列表显示到左侧树。
     void setProject(const QVector<ConfigDocument>& documents,
                     const QVector<ProjectModule>& modules);
-    /// @brief 更新输出任务列表，任务来自 result/*.pvd 和当前 #job。
+    /// @brief 更新输出任务列表，任务来自 result/*.pvd 和当前 `#job`。
     void setOutputTasks(const QVector<OutputTaskInfo>& tasks);
     /// @brief 设置求解器是否正在运行；运行时“停止”菜单会变可点。
     void setSolverRunning(bool running);
@@ -63,22 +66,24 @@ public:
     void appendTerminalOutput(const QString& text);
     /// @brief 在底部“日志”页追加文本。
     void appendLog(const QString& text);
-    /// @brief 让中间 VTK 视图打开一个 .pvd/.vts/.vtu/.vtm 文件。
-    bool loadVisualization(const QString& path, QString* error = nullptr);
-    /// @brief 让中间几何编辑器打开 geometry/createMesh 配置。
-    bool loadGeometry(const QString& path, QString* error = nullptr);
-    /// @brief 监听 result 目录；有新的 PVD 时由 VTKView 自动刷新。
-    void watchResultDirectory(const QString& directory);
+    /// @brief 在 Setting 网格模型中显示导入的模型。
+    bool loadSettingModel(const QString& path, QString* error = nullptr);
+    /// @brief 在 Setting 后处理打开 PVD/VTK 结果，可留在当前标签等待用户切换。
+    bool loadVisualization(const QString& path, QString* error = nullptr, bool activate = true);
+    /// @brief 更新各 VTK 场景使用的已注册输入和结果目录。
+    void setSceneInputs(const QString& generation, const QStringList& meshFiles,
+                        const QString& resultDirectory);
     /// @brief 手动刷新 VTK 结果视图。
     void refreshVisualization();
     /// @brief 当前构建是否带 VTK 支持。
     bool vtkAvailable() const;
-    /// @brief 切到几何编辑页面，并同步 GEO/MESH 开关。
+    bool hasWorkspace(WorkspaceKind kind) const { return workspace(kind) != nullptr; }
+    /// @brief 切到 Geometry 拓扑页面。
     void showGeometryView();
-    /// @brief 切到网格/结果显示页面，并同步 GEO/MESH 开关。
+    /// @brief 切到 Mesh 布种预览页面。
     void showVisualizationView();
+    void showSettingView();
     /// @brief 打开 case 后默认聚焦网格模块并同步顶部模块下拉。
-    void focusMeshModule();
     /// @brief 注册右侧实际显示文件变化回调。
     void setVisualizationLoadedHandler(
         std::function<void(const QString&)> handler);
@@ -107,6 +112,7 @@ signals:
     void importSfmRequested();
     /// @brief 用户请求按当前 Mesh backend 生成网格。
     void generateMeshRequested();
+    void defaultSettingsRequested();
     /// @brief 用户请求校验当前 native SFM mesh。
     void checkMeshRequested();
     /// @brief 用户点击“打开 PVD/VTK 结果”。
@@ -116,12 +122,6 @@ signals:
     /// @brief 用户右键或菜单新增 IBM/MRF/Parallel 模块。
     void addModuleRequested(ProjectModuleKind kind);
     /// @brief 从初始/边界条件根节点新增 0/ 字段文件。
-    /// @brief 几何编辑器要求保存草图。
-    void geometrySaveRequested(const GeometrySketch& sketch);
-    void geometryHoverBlock(int blockId);
-    void geometryHoverPatch(int patchId);
-    void geometryHoverFace(int patchId, int faceId);
-    void geometryHoverClear();
     /// @brief 用户点击运行；previewOneStep=true 表示只计算一步预览。
     void runRequested(bool previewOneStep);
     /// @brief 用户在输出模块中新建任务。
@@ -134,6 +134,8 @@ signals:
     void outputResidualRequested(const QString& taskName);
     /// @brief 用户点击停止。
     void stopRequested();
+    /// @brief 将操作名及其有序参数发送给操作记录器。
+    void operationRecorded(const QString& command, const QStringList& arguments);
     /// @brief 用户改了一个已有配置项的值。
     /// @param documentIndex 对应 documents_ 里的第几个配置文档。
     /// @param entryIndex 对应该文档里的第几个配置项。
@@ -141,13 +143,24 @@ signals:
     void configValueEdited(int documentIndex,
                            int entryIndex,
                            const QString& value);
-    /// @brief 用户通过右键菜单新增配置行。
-    /// @param newSection true 表示新建一个重复 section，例如新的 [blocks]。
-    /// @brief 用户请求新增或编辑 native mesh patch 及其四边形面。
     /// @brief 用户在底部终端输入了一条命令。
     void terminalCommandRequested(const QString& command);
 
 private:
+    WorkspacePage* workspace(WorkspaceKind kind) const;
+    SettingPage* setting() const;
+    void showWorkspace(WorkspaceKind kind);
+    void setWorkspaceMode(int index);
+    void filterWorkspaceModules();
+    void updateSolverLock();
+
+    QVector<WorkspacePage*> pages_;
+    WorkspacePage* activePage_ = nullptr;
+    QTabBar* workspaceModes_ = nullptr;
+    QStackedWidget* sidebarPages_ = nullptr;
+    bool customSolver_ = false;
+    QString workspacePath_;
+
     /// @brief QTreeWidgetItem 上自定义保存的数据角色。
     ///
     /// Qt 的树节点只有显示文字还不够，所以用 setData()/data() 把“这个节点
@@ -190,7 +203,6 @@ private:
     void commitTreeItemEdit(QTreeWidgetItem* item, int column);
     /// @brief 点击输出模块里的任务或动作节点。
     bool handleOutputTreeClick(QTreeWidgetItem* item);
-    void handleTreeHover(QTreeWidgetItem* item);
     /// @brief 弹出输入框并创建新的输出任务。
     void requestCreateOutputTask();
     /// @brief 当前激活的输出任务名。
@@ -200,7 +212,7 @@ private:
     /// @brief 按业务模块类型展开左侧树；热键和菜单都复用这个入口。
     void focusModule(ProjectModuleKind kind);
     /// @brief 左侧树选中模块后，同步顶部模块按钮文字和图标。
-    void syncModuleSelector(int moduleIndex);
+    void rememberModule(int moduleIndex);
     /// @brief 更新菜单栏“已启用”，列出所有 true 的开关项。
     void updateEnabledMenu();
     /// @brief 从“已启用”菜单跳回对应配置树节点。
@@ -231,21 +243,8 @@ private:
     QTreeWidget* configTree_ = nullptr;
     /// @brief 左侧显示当前工作目录名称的文字。
     QLabel* workspaceLabel_ = nullptr;
-    /// @brief 顶部“设置”旁的模块下拉按钮。
-    QToolButton* moduleSelector_ = nullptr;
-    /// @brief moduleSelector_ 弹出的菜单。
-    QMenu* moduleSelectorMenu_ = nullptr;
-    /// @brief 顶部 GEO/MESH 双态开关。
-    ViewModeSwitch* viewModeSwitch_ = nullptr;
-    /// @brief 顶部三行可视化工具栏。
-    ViewerToolbar* viewerToolbar_ = nullptr;
-    /// @brief 当前展开/选中的模块序号。
     int currentModuleIndex_ = 0;
-    /// @brief 中间几何编辑器页面。
-    GeometryEditor* geometryEditor_ = nullptr;
-    /// @brief 中间 VTK 网格/结果显示页面。
-    VTKView* vtkView_ = nullptr;
-    /// @brief 中间页面栈；在 geometryEditor_ 和 vtkView_ 之间切换。
+    /// @brief 容纳独立工作区，切换时只激活当前页面。
     QStackedWidget* viewerStack_ = nullptr;
     /// @brief 底部 tab：求解器输出、终端、日志。
     QTabWidget* bottomTabs_ = nullptr;

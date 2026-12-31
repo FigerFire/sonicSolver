@@ -1,10 +1,12 @@
 /// @file SF_parallelCoordinator.cpp
-/// @brief halo、GlobalDof 汇总与并行协调基础设施实现。
+/// @brief 根据字段的版本和交换语义调度复制、归约及共享面装配。
 
 #include "SF_parallelCoordinator.h"
 
 #include "SF_MultiBlockMesh.h"
+#include "backend/SF_serialBackend.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -15,6 +17,15 @@
 
 namespace SF::Parallel {
 namespace {
+
+// 登记场的深度由所有参与块的共同能力决定。只有 exchangeViews 完成后才可发布这一代。
+int commonDepth(const std::vector<State::DistributedFieldView*>& fields,const HaloExchange* halo) {
+    if(fields.empty())throw std::runtime_error("Missing field group for registered halo exchange.");
+    int depth=fields.front()->haloDepth;
+    for(const auto* field:fields)
+        depth=std::min(depth,halo?halo->registeredDepth(*field):field->haloDepth);
+    return depth;
+}
 
 bool highOrderTraceEnabled() {
     static const bool enabled = [] {
@@ -106,12 +117,14 @@ void ParallelCoordinator::synchronizeRegistered(
     }
     for (const auto& name : state_->distributed.names(stage)) {
         auto fields = state_->distributed.select(name, stage);
-        exchangeViews(fields);
-        int depth = 0;
-        for (const auto* field : fields) {
-            if (field && field->haloDepth > depth) depth = field->haloDepth;
+        const int depth=commonDepth(fields,halo_);
+        if(fields.front()->exchange==State::ExchangeKind::BoxState) {
+            const double invalid=depth<0?1.:0.;
+            if((reduction_?reduction_->maximum(invalid):invalid)!=0.)
+                throw std::runtime_error("Stage COPY of "+name+" needs a declared BoxState plan and sufficient capacity on all ranks.");
         }
-        state_->distributed.markSynchronized(name, depth);
+        exchangeViews(fields);
+        state_->distributed.markSynchronized(name,depth,stage);
     }
 }
 
@@ -127,14 +140,26 @@ void ParallelCoordinator::ensureHalo(
     // 跳过，否则发送方会在 MPI_Waitall 中等待一个不存在的配对通信。
     const bool localExchange = state_->distributed.needsExchange(
         name, requiredDepth);
-    const bool globalExchange = reduction_
-        ? reduction_->maximum(localExchange ? 1.0 : 0.0) > 0.5
-        : localExchange;
-    if (!globalExchange) return;
-    auto fields = state_->distributed.select(
-        name, State::HaloSyncStage::None, requiredDepth);
+    // 同一次全局判定传递三种结果。缺少支撑时所有进程同时退出，不能让一侧先进入收发。
+    std::vector<State::DistributedFieldView*> fields;
+    int depth=0;
+    if(localExchange) {
+        fields=state_->distributed.select(name,State::HaloSyncStage::None);
+        depth=commonDepth(fields,halo_);
+    }
+    const double request=!localExchange?0.:depth>=requiredDepth?1.:2.;
+    const double decision=reduction_?reduction_->maximum(request):request;
+    if(decision==0.)return;
+    if(decision==2.)
+        throw std::runtime_error("Halo read of "+name+" needs depth "+std::to_string(requiredDepth)
+            +(depth<0?"; registered BoxState needs a declared box depth with sufficient capacity":
+              request==2.?"; registered COPY provides "+std::to_string(depth):"; insufficient COPY depth on another rank"));
+    if(!localExchange) {
+        fields=state_->distributed.select(name,State::HaloSyncStage::None);
+        depth=commonDepth(fields,halo_);
+    }
     exchangeViews(fields);
-    state_->distributed.markSynchronized(name, requiredDepth);
+    state_->distributed.markSynchronized(name,depth);
 }
 
 void ParallelCoordinator::markModified(const std::string& name) {
@@ -147,6 +172,25 @@ void ParallelCoordinator::markModified(const std::string& name) {
 
 void ParallelCoordinator::synchronizeTransient(
         const std::vector<State::DistributedFieldView>& fields) {
+    // 同一块的多个矩形单元数组或面数组共享一个就绪点。原有“一字段、多块”仍交给 exchangeViews。
+    if (fields.size() > 1 && halo_ && halo_->active()
+        && (fields.front().exchange == State::ExchangeKind::BoxState
+            || fields.front().exchange == State::ExchangeKind::CanonicalFaceFlux
+            || fields.front().exchange == State::ExchangeKind::CanonicalFaceCoefficient)
+        && std::all_of(fields.begin()+1, fields.end(), [&](const auto& view) {
+               return view.blockId == fields.front().blockId;
+           })) {
+        const int block = fields.front().blockId;
+        if (!blocks_ || blocks_->size() != static_cast<std::size_t>(size())
+            || block < 0 || block >= size() || (*blocks_)[block].ownerRank != rank()
+            || fields.front().geometry != &(*blocks_)[block].field)
+            throw std::runtime_error("Transient field batch requires the sole local block on each rank.");
+        if (fields.front().exchange == State::ExchangeKind::BoxState)
+            halo_->exchangeBoxStateBatch(*blocks_, fields);
+        else
+            halo_->synchronizeCanonicalFaceBatch(fields);
+        return;
+    }
     std::vector<State::DistributedFieldView*> views;
     views.reserve(fields.size());
     for (const auto& field : fields) {
@@ -158,15 +202,16 @@ void ParallelCoordinator::synchronizeTransient(
 
 void ParallelCoordinator::synchronizeIdentifiers(
         const Field& geometry, int blockId,
-        std::vector<std::int64_t>& values) {
-    if (halo_) halo_->exchangeIdentifiers(geometry, blockId, values);
+        std::vector<std::int64_t>& values, int xyPlane) {
+    if (halo_) halo_->exchangeIdentifiers(geometry, blockId, values, xyPlane);
 }
 
 void ParallelCoordinator::exchangeViews(
         const std::vector<State::DistributedFieldView*>& fields) {
     if (fields.empty() || !halo_ || !halo_->active()) return;
 
-    if (fields.front()->exchange == State::ExchangeKind::CanonicalFaceFlux) {
+    if (fields.front()->exchange == State::ExchangeKind::CanonicalFaceFlux ||
+        fields.front()->exchange == State::ExchangeKind::CanonicalFaceCoefficient) {
         halo_->synchronizeCanonicalFaceFlux(fields);
         return;
     }
@@ -181,6 +226,19 @@ void ParallelCoordinator::exchangeViews(
         for (size_t block=0;block<blocks_->size();++block)
             directLocal=directLocal && (*blocks_)[block].ownerRank==(int)block;
         directLocal=directLocal && fields.front()->geometry==&(*blocks_)[(size_t)rank()].field;
+    }
+    // 矩形模板显式要求角区。既有标量协议只保证轴向外层，不能代替此请求。
+    if (fields.front()->exchange == State::ExchangeKind::BoxState) {
+        if (!directLocal)
+            throw std::runtime_error("BoxState COPY requires one local block per rank.");
+        const auto& view = *fields.front();
+        view.validate();
+        if (size() > 1) {
+            halo_->exchangeDirectState(*blocks_, view);
+            // 回调可能直接覆盖守恒量的共享点和外层。独立工作数组不改变网格的热力状态。
+            if (!view.workspaceAccess()) view.geometry->invalidateThermodynamicCache();
+        }
+        return;
     }
     if (blocks_ && !directLocal && fields.size() != blocks_->size()) {
         std::vector<std::vector<double>> scratch(blocks_->size());
@@ -240,8 +298,12 @@ void ParallelCoordinator::exchangeViews(
         return;
     }
 
-    // HaloExchange 当前以标量 block view 为底层传输单元。统一接口在这里
-    // 对多分量字段逐分量打包，物理模块不再维护专用 MPI 回调。
+    // 单块普通状态统一进入同一次选择。不能按本地访问器决定是否参与，
+    // 否则标准数组和自定义视图可能使用不同消息标签互等。
+    if (directLocal && kind == State::ExchangeKind::State
+        && halo_->exchangeDirectState(*blocks_, *fields.front())) return;
+
+    // 其他布局保留逐分量的标量 block view 传输。
     for (int component = 0; component < components; ++component) {
         std::vector<std::vector<double>> buffers(fields.size());
         std::vector<ScalarBlockValues> scalarViews;
@@ -361,6 +423,42 @@ std::int64_t ParallelCoordinator::reduce(
 
 void ParallelCoordinator::reduceSum(std::vector<double>& values) {
     if (reduction_) reduction_->sum(values);
+}
+
+void ParallelCoordinator::reduceMaximum(std::vector<double>& values) {
+    if (reduction_) reduction_->maximum(values);
+}
+
+void ParallelCoordinator::globalIdentifierUnion(std::vector<std::int64_t>& ids) {
+    if (backend_) backend_->globalIdentifierUnion(ids);
+}
+
+void ParallelCoordinator::routeEntities(const std::vector<int>& destinationBlocks, int components,
+                                         std::vector<std::int64_t>& ids, std::vector<double>& values) {
+    // 移动实体可能一次跨过多个分区。解析完整块表，不把块号当成进程号或猜测相邻关系。
+    std::vector<int> destinations;
+    if (destinationBlocks.size() != ids.size()) components = 0;
+    if (components > 0) {
+        try {
+            destinations.reserve(ids.size());
+            const bool serial = size() == 1;
+            for (int block : destinationBlocks) {
+                int owner = -1;
+                if (block == -1) owner = 0;
+                else if (block >= 0 && blocks_ && static_cast<std::size_t>(block) < blocks_->size())
+                    owner = (*blocks_)[block].ownerRank;
+                else if (block >= 0 && !blocks_ && serial && state_
+                    && static_cast<std::size_t>(block) < state_->patches.size() && state_->patches[block])
+                    owner = 0;
+                destinations.push_back(owner);
+            }
+        } catch (const std::exception&) {
+            // 以无效宽度参加下面的共同判定，避免其他进程单独进入记录交换。
+            components = 0;
+        }
+    }
+    if (backend_) backend_->routeEntities(destinations, components, ids, values);
+    else Backend::SerialBackend{}.routeEntities(destinations, components, ids, values);
 }
 
 void ParallelCoordinator::copyCanonicalEntities(

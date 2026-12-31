@@ -4,7 +4,8 @@
 #include "solver/algorithm/eulerian/equation/SF_equations.h"
 
 #include "SF_linearSystem.h"
-#include "solver/algorithm/eulerian/equation/SF_transport.h"
+#include "solver/discretization/SF_cellFace.h"
+
 
 #include <algorithm>
 #include <cmath>
@@ -12,56 +13,18 @@
 #include <stdexcept>
 
 namespace SF::EulerianEulerian {
-namespace {
-
-double faceDivergence(const Field& field,
-                      const std::vector<double>& flux,
-                      int i, int j, int k,
-                      bool axisymmetric, int radialCoordinate) {
-    double divergence = 0.0;
-    for (int axis = 0; axis < 3; ++axis) {
-        if (!Math::isDirectionActiveIndex(axis)) continue;
-        int di = 0, dj = 0, dk = 0;
-        Ops::offset(axis, -1, di, dj, dk);
-        const size_t high = PhaseFaceFlux::index(
-            field, axis, i, j, k);
-        const size_t low = PhaseFaceFlux::index(
-            field, axis, i + di, j + dj, k + dk);
-        divergence += flux[high] - flux[low];
-    }
-    return Ops::inverseCellVolume(
-        field, i, j, k, axisymmetric, radialCoordinate) * divergence;
-}
-
-LinearAlgebra::DistributedRowMap makePhaseRowMap(
-        Physics::PhaseSystems::PhaseSystem& system,
-        FDM::IExecutionRuntime* runtime) {
-    const bool axisymmetric =
-        system.config().eulerianEulerian.axisymmetric;
-    const int radialCoordinate =
-        system.config().eulerianEulerian.radialCoordinate;
-    return LinearAlgebra::makeDistributedRowMap(
-        system.geometry(), runtime,
-        [&system, axisymmetric, radialCoordinate](int i, int j, int k) {
-            return Ops::solved(
-                system.geometry(), i, j, k,
-                axisymmetric, radialCoordinate);
-        });
-}
-
-} // namespace
-
 PhaseEquationAssembler::PhaseEquationAssembler(
         Physics::PhaseSystems::PhaseSystem& system,
-        const FDM::PressureCorrectionConfig& config,
+        const System::PhaseNumericalConfig& config,
         PhaseSolverWorkspace& workspace)
     : system_(system), config_(config), workspace_(workspace),
-      rowMap_(makePhaseRowMap(system, nullptr)),
       pressureSolver_(config.linear.pressure) {
     const size_t phaseCount = system_.phases().size();
     momentumSolvers_.reserve(3 * phaseCount);
     energySolvers_.reserve(phaseCount);
     for (size_t phase = 0; phase < phaseCount; ++phase) {
+        if (Physics::Multiphase::phaseDensityProportionalToPressure(system_.phaseProperties(phase)))
+            pressureDensityPhases_.push_back(phase);
         for (int component = 0; component < 3; ++component) {
             momentumSolvers_.push_back(
                 std::make_unique<LinearAlgebra::SolverSession>(
@@ -73,8 +36,82 @@ PhaseEquationAssembler::PhaseEquationAssembler(
     }
 }
 
-void PhaseEquationAssembler::refreshRowMap() {
-    rowMap_ = makePhaseRowMap(system_, runtime_);
+void PhaseEquationAssembler::bindRows(FDM::IExecutionRuntime& runtime,int blockId) {
+    if(!rowMap_.global.empty())throw std::logic_error("Phase equation rows were already bound.");
+    const Field& field=system_.geometry();
+    const auto& geometry=system_.config().eulerianEulerian;
+    const bool distributed=runtime.distributed();
+    const auto solved=[&](int i,int j,int k) {
+        return Ops::solved(field,i,j,k,geometry.axisymmetric,geometry.radialCoordinate);
+    };
+    const std::array<bool,3> active{Math::isDirectionActiveIndex(0),Math::isDirectionActiveIndex(1),
+                                    Math::isDirectionActiveIndex(2)};
+    const int g=field.NG();
+    faceGradientNeeded_.assign(field.TotalSize(),0);
+    bool valid=true;
+    for(int k=g;k<g+field.NZ();++k) for(int j=g;j<g+field.NY();++j) for(int i=g;i<g+field.NX();++i) {
+        if(!solved(i,j,k))continue;
+        if(distributed)valid=valid && field.globalDofId(i,j,k)>=0;
+        if(!distributed || field.isGlobalDofOwner(i,j,k))rowMap_.localCells.push_back(field.getIdx(i,j,k));
+        Discretization::forEachOwnedFaceAt(field,i,j,k,active,distributed,solved,
+            [&](int axis,int x,int y,int z) {
+                const int lower=field.getIdx(x,y,z);
+                int di,dj,dk;Ops::offset(axis,1,di,dj,dk);
+                const bool interpolate=solved(x,y,z) && solved(x+di,y+dj,z+dk);
+                ownedFaces_.push_back({lower,static_cast<unsigned char>(axis),interpolate});
+                if(interpolate)faceGradientNeeded_[lower]=faceGradientNeeded_[field.getIdx(x+di,y+dj,z+dk)]=1;
+            });
+    }
+    if(runtime.globalMinimum(valid?1.:0.)<.5)
+        throw std::runtime_error("Eulerian assembly requires global mesh identities on all active cells.");
+    const auto range=LinearAlgebra::numberOwnedCells(field,blockId,runtime,rowMap_.localCells,rowMap_.global);
+    rowMap_.first=range.first;
+    rowMap_.last=range.last;
+    rowMap_.total=range.total;
+    transport_.bind(field,rowMap_);
+    const auto reference=LinearAlgebra::referenceEntity(field,runtime,rowMap_.localCells,range.total,
+                                                        config_.reference.referenceCell);
+    auto& matrix=pressureMatrix_;
+    matrix.firstRow=range.first;
+    matrix.lastRow=range.last;
+    matrix.globalSize=range.total;
+    matrix.rows.reserve(rowMap_.localCells.size());
+    matrix.rhs.assign(rowMap_.localCells.size(),0.);
+    for(int cell:rowMap_.localCells) {
+        int i,j,k;field.getIJK(cell,i,j,k);
+        auto& row=matrix.rows.emplace_back();
+        row.globalRow=rowMap_.global[cell];
+        if((distributed?field.globalDofId(i,j,k):cell)==reference) {
+            localReferenceCell_=cell;
+            row.columns={row.globalRow};
+            row.values={1.};
+            continue;
+        }
+        // 保留原方向、负侧、正侧、对角的压差行顺序。非活动邻点仍只贡献对角。
+        row.columns.reserve(1+2*Math::activeDimensionCount());
+        for(int axis=0;axis<3;++axis) if(active[axis])for(int sign:{-1,1}) {
+            int di,dj,dk;Ops::offset(axis,sign,di,dj,dk);
+            const auto column=rowMap_.global[field.getIdx(i+di,j+dj,k+dk)];
+            if(column>=0)row.columns.push_back(column);
+        }
+        row.columns.push_back(row.globalRow);
+        row.values.resize(row.columns.size());
+    }
+}
+
+void PhaseEquationAssembler::preparePressureGradient(bool forFaces) {
+    const auto& field=system_.geometry();
+    const auto& pressure=system_.sharedPressure();
+    const auto evaluate=[&](int cell) {
+        int i,j,k;field.getIJK(cell,i,j,k);
+        workspace_.pressureGradient[cell]=Ops::gradient(field,pressure,i,j,k);
+    };
+    // 规范面的端点包含本地并不负责装配的共享行。行方程只取自己持有的点。
+    if(forFaces) {
+        for(int cell=0;cell<field.TotalSize();++cell)if(faceGradientNeeded_[cell])evaluate(cell);
+    } else {
+        for(int cell:rowMap_.localCells)evaluate(cell);
+    }
 }
 
 void PhaseEquationAssembler::initializeMomentumDiagonal(double dt) {
@@ -108,7 +145,7 @@ void PhaseEquationAssembler::assembleContinuity(
         for (int cell : rowMap_.localCells) {
             int i = 0, j = 0, k = 0;
             field.getIJK(cell, i, j, k);
-            const double rhs = -faceDivergence(
+            const double rhs = -Ops::faceDivergence(
                 field, workspace_.faceFlux[phase].mass, i, j, k,
                 system_.config().eulerianEulerian.axisymmetric,
                 system_.config().eulerianEulerian.radialCoordinate)
@@ -144,12 +181,15 @@ void PhaseEquationAssembler::assembleContinuity(
 
 void PhaseEquationAssembler::solveMomentumPredictors(double dt) {
     const Field& field = system_.geometry();
-    const auto& couplings = system_.sources().momentumCouplings;
+    const auto& geometry=system_.config().eulerianEulerian;
+    const auto& couplings=system_.sources().momentumCouplings;
+    preparePressureGradient(false);
+    ScalarField diffusivity,source;
+    diffusivity.setupLike(field,"momentumDiffusivity");
+    source.setupLike(field,"momentumRhs");
     for (size_t phase = 0; phase < system_.phases().size(); ++phase) {
         auto& state = system_.phases()[phase];
         const auto& properties = system_.phaseProperties(phase);
-        ScalarField diffusivity;
-        diffusivity.setupLike(field, "alphaMu." + state.name);
         for (int cell = 0; cell < field.TotalSize(); ++cell) {
             const double temperature = state.primitive.temperature
                 .values()[(size_t)cell];
@@ -163,10 +203,11 @@ void PhaseEquationAssembler::solveMomentumPredictors(double dt) {
                     * turbulence_->momentumEddyViscosity(phase, cell);
             }
         }
+        // 本相三个分量的容量、黏度、对流质量流量相同。边界值只在组装各自右端时参与。
+        transport_.assemble(field,state.primary.phaseMass,diffusivity,workspace_.faceFlux[phase].mass,dt,
+                            geometry.axisymmetric,geometry.radialCoordinate,&workspace_.momentumDiagonal[phase]);
         for (int component = 0; component < 3; ++component) {
-            ScalarField source;
-            source.setupLike(field, "momentumRhs." + state.name);
-            for (int cell = 0; cell < field.TotalSize(); ++cell) {
+            for (int cell:rowMap_.localCells) {
                 double value = system_.sources().momentum[phase]
                     [(size_t)component].values()[(size_t)cell];
                 for (const auto& coupling : couplings) {
@@ -180,25 +221,11 @@ void PhaseEquationAssembler::solveMomentumPredictors(double dt) {
                            - state.primitive.velocity[(size_t)component]
                                  .values()[(size_t)cell]);
                 }
-                source.values()[(size_t)cell] = value;
+                source.values()[cell]=value-state.primitive.alpha.values()[cell]
+                    *workspace_.pressureGradient[cell][component];
             }
-            for (int cell : rowMap_.localCells) {
-                int i = 0, j = 0, k = 0;
-                field.getIJK(cell, i, j, k);
-                const auto pressureGradient = Ops::gradient(
-                    field, system_.sharedPressure(), i, j, k);
-                source.values()[(size_t)cell] -=
-                    state.primitive.alpha.values()[(size_t)cell]
-                    * pressureGradient[(size_t)component];
-            }
-            auto matrix = assembleTransportEquation(
-                field, rowMap_, state.primitive.velocity[(size_t)component],
-                workspace_.previousMomentum[phase][(size_t)component],
-                state.primary.phaseMass, diffusivity, source,
-                workspace_.faceFlux[phase].mass, dt,
-                system_.config().eulerianEulerian.axisymmetric,
-                system_.config().eulerianEulerian.radialCoordinate,
-                workspace_.momentumDiagonal[phase]);
+            const auto& matrix=transport_.withRightHandSide(
+                state.primitive.velocity[component],workspace_.previousMomentum[phase][component],source);
             auto& session = momentumSolvers_[3 * phase
                                              + (size_t)component];
             LinearAlgebra::SolveResult result;
@@ -217,12 +244,12 @@ void PhaseEquationAssembler::solveMomentumPredictors(double dt) {
                 const int cell = rowMap_.localCells[row];
                 const double old = predicted[(size_t)cell];
                 predicted[(size_t)cell] = old
-                    + config_.coupling.momentumRelaxation
+                    + config_.momentumRelaxation
                     * (result.solution[row] - old);
             }
         }
         for (double& value : workspace_.momentumDiagonal[phase].values()) {
-            value /= config_.coupling.momentumRelaxation;
+            value /= config_.momentumRelaxation;
         }
     }
 }
@@ -235,19 +262,19 @@ void PhaseEquationAssembler::applySemiImplicitInterphase(double dt) {
     auto& phases = system_.phases();
     const auto& couplings = system_.sources().momentumCouplings;
     const size_t phaseCount = phases.size();
+    // 三个方向共用同一相间动量矩阵。单元间只复用存储，每个单元从本次动量对角重新装配。
+    std::vector<std::vector<double>> matrix(phaseCount,std::vector<double>(phaseCount));
+    std::vector<Vector3> rhs(phaseCount);
+    std::vector<double> diagonal(phaseCount);
     for (int cell = 0; cell < system_.geometry().TotalSize(); ++cell) {
-        std::vector<std::vector<double>> matrix(
-            phaseCount, std::vector<double>(phaseCount, 0.0));
-        std::vector<double> baseDiagonal(phaseCount, 0.0);
         for (size_t phase = 0; phase < phaseCount; ++phase) {
-            baseDiagonal[phase] = workspace_.momentumDiagonal[phase]
-                                      .values()[(size_t)cell];
-            if (!std::isfinite(baseDiagonal[phase])
-                || baseDiagonal[phase] <= 0.0) {
-                throw std::runtime_error(
-                    "Semi-implicit coupling received invalid momentum diagonal.");
-            }
-            matrix[phase][phase] = baseDiagonal[phase];
+            const double base=workspace_.momentumDiagonal[phase].values()[cell];
+            if (!std::isfinite(base) || base<=0.0)
+                throw std::runtime_error("Semi-implicit coupling received invalid momentum diagonal.");
+            std::fill(matrix[phase].begin(),matrix[phase].end(),0.);
+            matrix[phase][phase]=base;
+            for (int component=0;component<3;++component)
+                rhs[phase][component]=base*workspace_.predictedVelocity[phase][component].values()[cell];
         }
         for (const auto& coupling : couplings) {
             const double coefficient =
@@ -261,31 +288,19 @@ void PhaseEquationAssembler::applySemiImplicitInterphase(double dt) {
             matrix[coupling.first][coupling.second] -= coefficient;
             matrix[coupling.second][coupling.first] -= coefficient;
         }
-        for (int component = 0; component < 3; ++component) {
-            std::vector<double> rhs(phaseCount, 0.0);
-            for (size_t phase = 0; phase < phaseCount; ++phase) {
-                rhs[phase] = baseDiagonal[phase]
-                    * workspace_.predictedVelocity[phase][(size_t)component]
-                          .values()[(size_t)cell];
-            }
-            std::vector<double> solution;
-            if (!Math::LinearSystem::solve(matrix, rhs, solution)) {
-                throw std::runtime_error(
-                    "Semi-implicit phase-pair momentum block is singular.");
-            }
-            for (size_t phase = 0; phase < phaseCount; ++phase) {
-                if (!std::isfinite(solution[phase])) {
-                    throw std::runtime_error(
-                        "Semi-implicit phase-pair solution is non-finite.");
-                }
-                phases[phase].primitive.velocity[(size_t)component]
-                    .values()[(size_t)cell] = solution[phase];
+        // 压力响应需要消元前的对角。只在小系统成功求解后发布速度和该对角。
+        for (size_t phase=0;phase<phaseCount;++phase)diagonal[phase]=matrix[phase][phase];
+        if (!Math::LinearSystem::solveInPlace(matrix,rhs))
+            throw std::runtime_error("Semi-implicit phase-pair momentum block is singular.");
+        for (int component=0;component<3;++component) {
+            for (size_t phase=0;phase<phaseCount;++phase) {
+                if (!std::isfinite(rhs[phase][component]))
+                    throw std::runtime_error("Semi-implicit phase-pair solution is non-finite.");
+                phases[phase].primitive.velocity[component].values()[cell]=rhs[phase][component];
             }
         }
-        for (size_t phase = 0; phase < phaseCount; ++phase) {
-            workspace_.momentumDiagonal[phase].values()[(size_t)cell]
-                = matrix[phase][phase];
-        }
+        for (size_t phase=0;phase<phaseCount;++phase)
+            workspace_.momentumDiagonal[phase].values()[cell]=diagonal[phase];
     }
     for (size_t phase = 0; phase < phases.size(); ++phase) {
         for (int cell = 0; cell < system_.geometry().TotalSize(); ++cell) {
@@ -310,13 +325,14 @@ void PhaseEquationAssembler::applySemiImplicitInterphase(double dt) {
 
 void PhaseEquationAssembler::solvePhaseEnergy(double dt) {
     const Field& field = system_.geometry();
+    const auto& geometry=system_.config().eulerianEulerian;
+    preparePressureGradient(false);
+    ScalarField diffusivity,source;
+    diffusivity.setupLike(field,"energyDiffusivity");
+    source.setupLike(field,"energyRhs");
     for (size_t phase = 0; phase < system_.phases().size(); ++phase) {
         auto& state = system_.phases()[phase];
         const auto& properties = system_.phaseProperties(phase);
-        ScalarField diffusivity, source, diagonal;
-        diffusivity.setupLike(field, "alphaK." + state.name);
-        source.setupLike(field, "energyRhs." + state.name);
-        diagonal.setupLike(field, "energyDiagonal." + state.name);
         for (int cell = 0; cell < field.TotalSize(); ++cell) {
             const double temperature = state.primitive.temperature
                 .values()[(size_t)cell];
@@ -334,40 +350,20 @@ void PhaseEquationAssembler::solvePhaseEnergy(double dt) {
                     state.primitive.alpha.values()[(size_t)cell]
                     * turbulence_->energyEddyDiffusivity(phase, cell);
             }
-            double pressureWork = 0.0;
-            int i = 0, j = 0, k = 0;
-            field.getIJK(cell, i, j, k);
-            if (Ops::solved(
-                    field, i, j, k,
-                    system_.config().eulerianEulerian.axisymmetric,
-                    system_.config().eulerianEulerian.radialCoordinate)) {
-                const auto pressureGradient = Ops::gradient(
-                    field, system_.sharedPressure(), i, j, k);
-                double materialPressureRate =
-                    (system_.sharedPressure().values()[(size_t)cell]
-                     - workspace_.previousPressure.values()[(size_t)cell])
-                    / dt;
-                for (int component = 0; component < 3; ++component) {
-                    materialPressureRate +=
-                        state.primitive.velocity[(size_t)component]
-                            .values()[(size_t)cell]
-                        * pressureGradient[(size_t)component];
-                }
-                pressureWork = state.primitive.alpha
-                    .values()[(size_t)cell] * materialPressureRate;
-            }
-            source.values()[(size_t)cell] =
-                system_.sources().energy[phase].values()[(size_t)cell]
-                + pressureWork;
         }
-        auto matrix = assembleTransportEquation(
-            field, rowMap_, state.primitive.enthalpy,
-            workspace_.previousPhaseEnthalpy[phase],
-            state.primary.phaseMass, diffusivity, source,
-            workspace_.faceFlux[phase].mass, dt,
-            system_.config().eulerianEulerian.axisymmetric,
-            system_.config().eulerianEulerian.radialCoordinate,
-            diagonal);
+        for(int cell:rowMap_.localCells) {
+            const auto& pressureGradient=workspace_.pressureGradient[cell];
+            double materialPressureRate=(system_.sharedPressure().values()[cell]
+                                        -workspace_.previousPressure.values()[cell])/dt;
+            for(int component=0;component<3;++component)
+                materialPressureRate+=state.primitive.velocity[component].values()[cell]*pressureGradient[component];
+            const double pressureWork=state.primitive.alpha.values()[cell]*materialPressureRate;
+            source.values()[cell]=system_.sources().energy[phase].values()[cell]+pressureWork;
+        }
+        transport_.assemble(field,state.primary.phaseMass,diffusivity,workspace_.faceFlux[phase].mass,dt,
+                            geometry.axisymmetric,geometry.radialCoordinate);
+        const auto& matrix=transport_.withRightHandSide(
+            state.primitive.enthalpy,workspace_.previousPhaseEnthalpy[phase],source);
         LinearAlgebra::SolveResult result;
         try {
             result = energySolvers_[phase]->solve(matrix);

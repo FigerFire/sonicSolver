@@ -1,5 +1,5 @@
 /// @file SF_singleFluidStateModel.cpp
-/// @brief 守恒变量 FluidStateModel 与工厂实现。
+/// @brief 定义单流体守恒分量布局以及从守恒态到热力学量的映射。
 
 #include "SF_singleFluidStateModel.h"
 #include "models/physics/EOS/SF_perfectGasEOS.h"
@@ -13,14 +13,16 @@ namespace SF::Physics::FluidStateModel {
 SingleFluidStateModel::SingleFluidStateModel(
         EOS::ModelPtr eos,
         double dynamicViscosity,
-        double thermalConductivity)
-    : eos_(std::move(eos)),
+        double thermalConductivity,std::optional<SutherlandLaw> sutherland)
+    : eos_(std::move(eos)),sutherland_(sutherland),
       dynamicViscosity_(dynamicViscosity),
       thermalConductivity_(thermalConductivity) {
     if (!eos_) {
         throw std::runtime_error(
             "SingleFluidStateModel requires EOS.");
     }
+    if(sutherland_ && (!(dynamicViscosity_>0.) || !(thermalConductivity_>0.)))
+        throw std::invalid_argument("Variable transport requires positive reference values");
     if (!std::isfinite(dynamicViscosity_)||dynamicViscosity_<0.0
         ||!std::isfinite(thermalConductivity_)
         ||thermalConductivity_<0.0) {
@@ -46,7 +48,7 @@ SingleFluidStateModel::SingleFluidStateModel(
          State::UpdatePolicy::Explicit,{},"J/m3"}});
 }
 
-ThermodynamicState SingleFluidStateModel::close(
+ThermodynamicState SingleFluidStateModel::closeSingleFluid(
         const double* q,int count) const {
     requireEnergyInput(q,count);
     const double rho=q[0];
@@ -67,7 +69,24 @@ ThermodynamicState SingleFluidStateModel::close(
     result.soundSpeed=thermo.soundSpeed;
     result.dynamicViscosity=dynamicViscosity_;
     result.thermalConductivity=thermalConductivity_;
-    result.phaseMass={rho};
+    if(sutherland_) {
+        result.dynamicViscosity=sutherland_->viscosity(result.temperature);
+        // hConst and constant Pr imply the same k/mu at every temperature.
+        result.thermalConductivity=result.dynamicViscosity*(thermalConductivity_/dynamicViscosity_);
+        if(!std::isfinite(result.thermalConductivity) || result.thermalConductivity<=0.)
+            throw std::domain_error("Invalid thermal conductivity");
+    }
+    return result;
+}
+
+EulerState SingleFluidStateModel::closeEuler(const double* q, int count) const {
+    const auto state=closeSingleFluid(q,count);
+    return {state.density,state.pressure,state.soundSpeed,state.velocity};
+}
+
+ThermodynamicState SingleFluidStateModel::close(const double* q, int count) const {
+    auto result=closeSingleFluid(q,count);
+    result.phaseMass={result.density};
     result.volumeFraction={1.0};
     return result;
 }
@@ -84,6 +103,20 @@ double SingleFluidStateModel::totalEnergyFromTemperature(
     requireEnergyInput(q,count);
     return totalEnergyFromThermo(
         q,count,eos_->fromDensityTemperature(q[0],temperature));
+}
+
+void SingleFluidStateModel::conservativeFromVelocityPT(
+        const std::array<double,3>& velocity,double pressure,double temperature,
+        double* q,int count) const {
+    if (!q || count!=variableCount() || !std::isfinite(temperature) || temperature<=0.
+        || !std::isfinite(pressure) || pressure<=0.)
+        throw std::runtime_error("SingleFluid U,p,T inversion requires finite positive p,T and a complete output layout.");
+    const auto state=eos_->fromPressureTemperature(pressure,temperature);
+    q[0]=state.density;
+    for (int c=0;c<3;++c) q[momentumIndex(c)]=state.density*velocity[c];
+    q[energyIndex()]=totalEnergyFromThermo(q,count,state);
+    if (!std::isfinite(q[energyIndex()]))
+        throw std::runtime_error("Non-finite total energy in single-fluid U,p,T inversion.");
 }
 
 std::optional<double> SingleFluidStateModel::perfectGasGamma() const {

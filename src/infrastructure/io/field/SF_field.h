@@ -1,3 +1,6 @@
+/// @file
+/// @brief 在中立字段描述与原生 fields 文档之间转换。
+
 #pragma once
 #include "core/model/SF_model.h"
 namespace SF::FieldIO {

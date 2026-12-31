@@ -2,6 +2,9 @@
 
 /// @file SF_fieldOps.h
 /// @brief IBM 对 canonical Field 的无状态读取、校验和写入操作。
+///
+/// @par 接口约定
+/// 按已选状态布局读取密度和动量。setMomentum 写回守恒动量；调用方须明确给定的是速度还是动量。
 
 #include "SF_fluidStateModel.h"
 #include "SF_field.h"

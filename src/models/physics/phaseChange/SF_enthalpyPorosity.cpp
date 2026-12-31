@@ -1,5 +1,5 @@
 /// @file SF_enthalpyPorosity.cpp
-/// @brief 相变模型、饱和性质与守恒传递实现。
+/// @brief 从焓–孔隙率相变关系生成质量传递贡献。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

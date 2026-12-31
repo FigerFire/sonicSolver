@@ -2,6 +2,9 @@
 
 /// @file SF_localExecutionRuntime.h
 /// @brief Deterministic serial implementation of the execution contract.
+///
+/// @par 接口约定
+/// 调用者应按对象语义选择通信。共享状态和同一物理面的数值通量从 owner 复制；同一自由度的残差贡献要求和。串行接口保留相同的调用边界。
 
 #include "core/interfaces/SF_executionRuntime.h"
 
@@ -29,6 +32,10 @@ public:
     std::int64_t globalMaximum(std::int64_t value) override { return value; }
     std::int64_t globalSum(std::int64_t value) override { return value; }
     void globalSum(std::vector<double>&) override {}
+    void globalMaximum(std::vector<double>&) override {}
+    void globalIdentifierUnion(std::vector<std::int64_t>&) override {}
+    void routeEntities(const std::vector<int>& destinationBlocks, int components,
+                       std::vector<std::int64_t>& ids, std::vector<double>& values) override;
     bool ownsCanonicalEntity(std::int64_t entityId) const override;
     bool distributed() const override { return false; }
     void copyCanonicalEntities(
@@ -39,11 +46,7 @@ public:
     void synchronizeTransient(
         const std::vector<State::DistributedFieldView>&) override {}
     void synchronizeIdentifiers(
-        const Field&, int, std::vector<std::int64_t>&) override {}
-    std::vector<int> canonicalOwnerCells(
-        Field&, const std::vector<int>& candidates) override {
-        return candidates;
-    }
+        const Field&, int, std::vector<std::int64_t>&, int = -1) override {}
 
 private:
     State::StateBundle* state_ = nullptr;

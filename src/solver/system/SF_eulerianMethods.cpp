@@ -1,3 +1,6 @@
+/// @file
+/// @brief 编译分相方法支持的方程、源项及对应执行操作。
+
 #include "SF_eulerianCoupling.h"
 #include "SF_eulerianRelations.h"
 #include "SF_eulerianAssembly.h"
@@ -17,30 +20,38 @@ bool sourceExtensions(const E& expression,const E& base,const std::string& metho
         std::vector<EulerianSourceExtension>& extensions) {
     Equation a{"check",expression,E::constantValue(0),{}},b{"check",base,E::constantValue(0),{}};
     if (canonicalFormula(a)==canonicalFormula(b)) return true;
-    if (expression.kind!=E::Kind::Add || expression.arguments.size()!=2) return false;
-    const auto& term=expression.arguments[1];
-    if (term.kind!=E::Kind::Operator || term.name!="source" || term.arguments.size()!=1) return false;
-    const auto& symbol=term.arguments[0];
-    if (symbol.kind!=E::Kind::Symbol || !(method=="EulerianPhaseMomentum" && (symbol.name=="gravity" || symbol.name=="MRF")
-        || method=="EulerianPhaseEnthalpy" && symbol.name=="wallHeat")) return false;
-    const auto extension=symbol.name=="gravity" ? EulerianSourceExtension::Gravity
-        : symbol.name=="MRF" ? EulerianSourceExtension::MRF : EulerianSourceExtension::WallHeat;
+    if (expression.kind()!=E::Kind::Add || expression.arguments().size()!=2) return false;
+    const auto& term=expression.arguments()[1];
+    if (term.kind()!=E::Kind::Operator || term.operation()!=Math::Op::Source || term.arguments().size()!=1) return false;
+    const auto& symbol=term.arguments()[0];
+    if(symbol.kind()!=E::Kind::Symbol || term.occurrence()!=symbol.name())return false;
+    EulerianSourceExtension extension;
+    if(method=="EulerianPhaseMomentum" && symbol.name()=="gravity")extension=EulerianSourceExtension::Gravity;
+    else if(method=="EulerianPhaseMomentum" && symbol.name()=="MRF")extension=EulerianSourceExtension::MRF;
+    else if(method=="EulerianPhaseEnthalpy" && symbol.name()=="wallHeat")extension=EulerianSourceExtension::WallHeat;
+    else return false;
     if (std::find(extensions.begin(),extensions.end(),extension)!=extensions.end()) return false;
     extensions.push_back(extension);
-    return sourceExtensions(expression.arguments[0],base,method,extensions);
+    return sourceExtensions(expression.arguments()[0],base,method,extensions);
 }
-class EulerianMethod final:public IProvider {
+class EulerianMethod final {
 public:
     explicit EulerianMethod(std::string id):id_(std::move(id)) {}
-    std::string_view id() const override { return id_; }
-    std::string_view runtimeProvider() const override { return "flow.eulerian-pressure"; }
-    CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& step,const NumericalBinding& binding) const override {
+    std::string_view id() const { return id_; }
+    std::string_view runtimeProvider() const { return "flow.eulerian-pressure"; }
+    CompiledEquationCall compile(const ExecutableEquationSystem& system,const EquationCall& step,const NumericalBinding& binding) const {
         if (!hasConstraint(system,"C_SHARED_PRESSURE") || !hasConstraint(system,"C_VOLUME_FRACTION"))
             throw std::runtime_error("Eulerian provider requires shared pressure and volume closure.");
         const bool continuity=id_=="EulerianPhaseContinuity",momentum=id_=="EulerianPhaseMomentum",energy=id_=="EulerianPhaseEnthalpy";
         const bool pressure=id_=="EulerianSharedPressureCorrection",correction=id_=="EulerianPhaseCorrection",flux=id_=="EulerianPhaseFluxCorrection";
-        CompiledEquationCall result;result.source=step;result.target.symbol=step.target.symbol;result.target.kind=step.target.kind;
+        if(!binding.parameters.empty() || !binding.response.empty() || (pressure && !binding.inputs.empty()))
+            throw std::runtime_error(id_+" cannot consume per-call parameters or a face response. Only phase-group calls take ordered phase inputs: "+step.occurrence);
+        CompiledEquationCall result;
+        result.backendProvider=runtimeProvider();
+        result.modelPublishesFields=true;
+        result.source=step;result.target.symbol=step.target.symbol;result.target.kind=step.target.kind;
         result.target.viewOwner=StateViewOwner::NumericalProvider;result.equationMethod=id_;
+        result.temporalCapabilities={FDM::TimeRecipeId::ForwardEuler};
         result.calls={{step.equation,targetText(step.target)}};
         std::vector<const StateSymbol*> phases;
         for (const auto& symbol:system.state.symbols())
@@ -84,7 +95,7 @@ public:
         }
         const auto& shared=system.state.at("p");
         if (shared.storageKey!="pressure" || shared.components!=1 || shared.storageBinding!=StorageBinding::ProviderDistributed
-            || shared.role!=StateRole::Algebraic || shared.derivation!=StateDerivation::None)
+            || shared.role!=StateRole::Algebraic || shared.readOnly())
             throw std::runtime_error("Eulerian shared pressure must alias the unique PhaseSystem pressure.");
         const auto& actual=system.registry.at(step.equation);
         CompiledEulerianAssemblyContract contract;
@@ -119,8 +130,8 @@ public:
             if (references!=1) throw std::runtime_error("Eulerian volume closure requires exactly one reference-phase contract.");
         }
         if (pressure) {
-            if (step.equation!="E_SHARED_PRESSURE" || step.target.symbol!="p" || step.target.kind!=TargetKind::Correction)
-                throw std::runtime_error("Shared pressure requires Correction(p).");
+            if (step.equation!="E_SHARED_PRESSURE" || step.target.symbol!="deltaP" || step.target.kind!=TargetKind::Correction)
+                throw std::runtime_error("Shared pressure requires registered deltaP workspace.");
             result.target.workspace="pressureCorrection";
         } else if (flux) {
             if (step.target.kind!=TargetKind::Workspace) throw std::runtime_error("Phase face flux is numerical workspace.");
@@ -138,7 +149,9 @@ public:
         }
         std::vector<const char*> ids;
         if (continuity) {
-            ids={OpIds::EeInterphaseCompute,OpIds::EeSourcesAssemble};
+            result.stepInputs={{OpIds::EeDtCompute,std::string(runtimeProvider())},{OpIds::EeStepBegin,std::string(runtimeProvider())}};
+            result.iterationInputs={{OpIds::EeInterphaseCompute,std::string(runtimeProvider())},{OpIds::EeSourcesAssemble,std::string(runtimeProvider())}};
+            result.physicalPublication={OpIds::EeStepCommit,std::string(runtimeProvider())};
             ids.insert(ids.end(),{OpIds::EeSourcesValidate,OpIds::EeMomentumDiagonal,OpIds::EeMomentumFlux,
                 OpIds::EeFaceFluxCanonical,OpIds::EeContinuityAssemble,OpIds::EeBoundaryPrepare});
         } else if (momentum) ids={OpIds::EeMomentumSolve,OpIds::EeInterphaseCorrect,OpIds::EeBoundaryAfterMomentum,
@@ -146,22 +159,26 @@ public:
         else if (pressure) ids={OpIds::EePressureSolve,OpIds::EePressurePublish,OpIds::EePressureSync};
         else if (correction) ids={OpIds::EePhaseCorrect};
         else if (flux) ids={OpIds::EeFaceFluxCorrect,OpIds::EeBoundaryAfterPressure,OpIds::EeFaceFluxCanonicalPressure};
-        else ids={OpIds::EeEnergySolve};
+        else {
+            ids={OpIds::EeEnergySolve};
+            result.iterationOutputs={{OpIds::EeBoundaryFinal,std::string(runtimeProvider())},{OpIds::EeOuterValidate,std::string(runtimeProvider())}};
+        }
         result.fragment.id=id_;result.fragment.kind=PlanNodeKind::Sequence;
         for (const auto* op:ids) {
             auto leaf=operation(op,result.calls);
             result.fragment.children.push_back(std::move(leaf));
-            result.operations.push_back({op,op,OperationStage::Prepare,
-                std::string(op)==OpIds::EePressureSolve ? std::vector<OperationCapability>{OperationCapability::EulerianPhaseExecution,OperationCapability::PressureLinearSolve}
-                    : std::vector<OperationCapability>{OperationCapability::EulerianPhaseExecution},actual.origin});
+            std::vector<OperationCapability> needs{OperationCapability::EulerianPhaseExecution};
+            const std::string_view operationId=op;
+            if(operationId==OpIds::EePressureSolve)needs.push_back(OperationCapability::PressureLinearSolve);
+            if(operationId==OpIds::EeMomentumSolve || operationId==OpIds::EeEnergySolve)
+                needs.push_back(OperationCapability::SparseLinearSolve);
+            result.operations.push_back({op,op,OperationStage::Prepare,std::move(needs),actual.origin});
         }
-        if (continuity) for (const auto* op:{OpIds::EeDtCompute,OpIds::EeStepBegin,OpIds::EeStepCommit,OpIds::EeTimeCommit,OpIds::EeBoundaryFinal,OpIds::EeOuterValidate})
+        if (continuity) for (const auto* op:{OpIds::EeInterphaseCompute,OpIds::EeSourcesAssemble,OpIds::EeDtCompute,OpIds::EeStepBegin,OpIds::EeStepCommit,OpIds::EeBoundaryFinal,OpIds::EeOuterValidate})
             result.operations.push_back({op,op,OperationStage::Prepare,{OperationCapability::EulerianPhaseExecution},actual.origin});
-        result.reads={"p"};result.writes={step.target.symbol};
+        result.writes={step.target.symbol};
         for (const auto* phase:phases) {
             const auto suffix=phase->id.substr(std::string("phaseMass").size());
-            for (const auto* variable:{"phaseMass","momentum","enthalpy","alpha","rho","U","h","T"})
-                result.reads.push_back(std::string(variable)+suffix);
             if (!pressure && !flux) {
                 // Recovery republishes cached primitives and reference-phase closure into the existing arrays.
                 for (const auto* variable:{"phaseMass","momentum","enthalpy","alpha","rho","U","h","T"})
@@ -174,71 +191,17 @@ public:
         result.providerContract=std::make_shared<const CompiledEulerianAssemblyContract>(std::move(contract));
         return result;
     }
-    void lowerLifecycle(const ExecutionScope& source,bool root,const std::vector<CompiledEquationCall>& calls,SolvePlanNode& result) const override {
-        if (id_!="EulerianPhaseContinuity") return;
-        if (root) {
-            // This backend supports the frozen segregated micro-lifecycle only.
-            // Validate authored scopes; their repetition counts remain source HOW values.
-            const auto methodOf=[&](const ExecutionScope& node,const char* method) {
-                const auto belongs=[&](const ExecutionScope& member) {
-                    return member.kind==ExecutionKind::EquationCall && std::any_of(calls.begin(),calls.end(),[&](const auto& call) {
-                        return call.source.occurrence==member.step.occurrence && call.equationMethod==method;
-                    });
-                };
-                return node.kind==ExecutionKind::EquationCall ? belongs(node)
-                    : node.kind==ExecutionKind::Sequence && !node.children.empty()
-                        && std::all_of(node.children.begin(),node.children.end(),belongs);
-            };
-            bool compatible=source.kind==ExecutionKind::Sequence && source.children.size()==2
-                && source.children[0].kind==ExecutionKind::Loop && source.children[1].kind==ExecutionKind::Commit;
-            if (compatible) {
-                const auto& outer=source.children[0];
-                const bool closure=!outer.children.empty() && methodOf(outer.children[0],"EulerianTurbulenceClosure");
-                const std::size_t start=closure ? 1 : 0;
-                const bool transport=outer.children.size()>start+4
-                    && methodOf(outer.children[start+4],"EulerianTurbulenceTransport");
-                compatible=outer.children.size()==start+4+(transport ? 1 : 0)
-                    && methodOf(outer.children[start],"EulerianPhaseContinuity")
-                    && methodOf(outer.children[start+1],"EulerianPhaseMomentum")
-                    && outer.children[start+2].kind==ExecutionKind::Loop
-                    && methodOf(outer.children[start+3],"EulerianPhaseEnthalpy") && (!transport || closure);
-                if (compatible) {
-                    const auto& pressure=outer.children[start+2];
-                    compatible=pressure.children.size()==1 && pressure.children[0].kind==ExecutionKind::Loop;
-                    if (compatible) {
-                        const auto& pass=pressure.children[0];
-                        compatible=pass.children.size()==3 && methodOf(pass.children[0],"EulerianSharedPressureCorrection")
-                            && methodOf(pass.children[1],"EulerianPhaseCorrection") && methodOf(pass.children[2],"EulerianPhaseFluxCorrection");
-                    }
-                }
-            }
-            if (!compatible) throw std::runtime_error("Unsupported Eulerian HOW topology for the selected segregated backend; source scopes were not reordered.");
-            result.children.insert(result.children.begin(),operation(OpIds::EeStepBegin));
-            result.children.insert(result.children.begin(),operation(OpIds::EeDtCompute));
-        }
-        if (source.kind==ExecutionKind::Loop && std::any_of(source.children.begin(),source.children.end(),[&](const auto& child) {
-                return child.kind==ExecutionKind::Sequence && std::any_of(child.children.begin(),child.children.end(),[&](const auto& member) {
-                    return std::any_of(calls.begin(),calls.end(),[&](const auto& call) {
-                        return call.source.occurrence==member.step.occurrence && call.equationMethod=="EulerianPhaseEnthalpy";
-                    });
-                });
-            })) {
-            result.children.push_back(operation(OpIds::EeBoundaryFinal));
-            result.children.push_back(operation(OpIds::EeOuterValidate));
-        }
-        if (source.kind==ExecutionKind::Commit) {
-            result.children.push_back(operation(OpIds::EeStepCommit));
-            result.children.push_back(operation(OpIds::EeTimeCommit));
-        }
-    }
 private:std::string id_;
 };
 }
-void addEulerianMethods(ProviderRegistry& providers) {
-    addEulerianTurbulenceMethods(providers);
+std::optional<CompiledEquationCall> compileEulerianMethod(const ExecutableEquationSystem& system,
+        const EquationCall& call,const NumericalBinding& binding) {
+    if(auto turbulence=compileEulerianTurbulenceMethod(system,call,binding))return turbulence;
     static const EulerianMethod continuity("EulerianPhaseContinuity"),momentum("EulerianPhaseMomentum"),
         pressure("EulerianSharedPressureCorrection"),correction("EulerianPhaseCorrection"),
         flux("EulerianPhaseFluxCorrection"),energy("EulerianPhaseEnthalpy");
-    for (const auto* method:{&continuity,&momentum,&pressure,&correction,&flux,&energy}) providers.add(*method);
+    for(const auto* method:{&continuity,&momentum,&pressure,&correction,&flux,&energy})
+        if(binding.method==method->id())return method->compile(system,call,binding);
+    return std::nullopt;
 }
 }

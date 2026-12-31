@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_eulerianTurbulence.h
 /// @brief Eulerian 湍流编译绑定；不持有数组，不复制数学或运行时状态。
+///
+/// @par 接口约定
+/// 目录保存能绑定到实际数学或项的实现。编译期的能力检查不会替用户更换方法，资源绑定与执行是后续步骤。
 #include "SF_methodObjects.h"
 #include <memory>
 #include "core/config/types/SF_turbulenceConfigTypes.h"
@@ -26,7 +29,10 @@ inline const CompiledEulerianTurbulenceContract* eulerianTurbulenceContract(cons
     return value ? value->get() : nullptr;
 }
 /// @brief 验证冻结契约与实际模型存储顺序，runtime 不重新解释 equation identity。
+/// @brief 只读的 closure/transport 完整组校验；不生成过程或修改树。
+void validateEulerianTurbulenceProcess(const CompiledExecutionProgram&);
 void validateEulerianTurbulenceBindings(const CompiledExecutionProgram& program,
     const std::vector<std::string>& phases,const FDM::TurbulenceConfig& config);
-void addEulerianTurbulenceMethods(ProviderRegistry& providers);
+std::optional<CompiledEquationCall> compileEulerianTurbulenceMethod(const ExecutableEquationSystem& system,
+        const EquationCall& call,const NumericalBinding& binding);
 }

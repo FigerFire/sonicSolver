@@ -1,5 +1,5 @@
 /// @file SF_LazyMeshLoader.cpp
-/// @brief 结构/多块网格拓扑、度量与加载实现。
+/// @brief 从算例按需加载网格并保留用于后续请求的网格数据。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

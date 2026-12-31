@@ -1,5 +1,5 @@
 /// @file SF_HKS.cpp
-/// @brief 相变模型、饱和性质与守恒传递实现。
+/// @brief 按 Hertz–Knudsen–Schrage 模型计算相变质量传递率。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

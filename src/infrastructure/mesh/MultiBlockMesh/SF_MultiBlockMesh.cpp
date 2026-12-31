@@ -1,5 +1,5 @@
 /// @file SF_MultiBlockMesh.cpp
-/// @brief 结构/多块网格拓扑、度量与加载实现。
+/// @brief 保存已加载的结构块、分区与 halo 交换计划，供调用方按块访问几何和字段。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -911,6 +911,11 @@ bool MultiBlockMesh::loadFiles(const std::string& caseDir,
         block.sourceFile = raw.sourceFile;
         block.sourceZoneId = raw.sourceZoneId;
         block.ownerRank = raw.ownerRank;
+        if (config.parallelEnabled) {
+            const auto& extent = sourceExtents.at(blockId);
+            block.sourceStart = extent.start;
+            block.sourceSize = extent.sourceSize;
+        }
         block.globalPointIds = raw.globalPointIds;
         if (!raw.topology.empty()) {
             block.topology = raw.topology;
@@ -998,7 +1003,7 @@ bool MultiBlockMesh::loadFiles(const std::string& caseDir,
         } else {
             MeshCommunication::HaloPreprocessOptions options;
             options.tolerance = config.haloTolerance;
-            options.requiredHaloWidth = config.requiredGhostLayers;
+            options.halo = config.halo;
             options.allowNonMatchingInterfaces = false;
             options.useDeclaredHaloSets = false;
             options.physicalBoundaryNames =

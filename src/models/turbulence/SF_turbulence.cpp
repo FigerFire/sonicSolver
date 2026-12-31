@@ -1,6 +1,6 @@
 #include <set>
 /// @file SF_turbulence.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 组织湍流模型的配置、字段和流动方程所需的闭合操作。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -29,26 +29,16 @@ namespace Turbulence {
 namespace {
 
 std::unique_ptr<IModel> makeModel(const FDM::TurbulenceConfig& config,const FDM::IImmersedTurbulenceBoundary* wall) {
-    if (!config.enabled) return nullptr;
-
-    switch (config.family) {
-        case FDM::TurbulenceFamily::RAS:
-            if (config.model == FDM::TurbulenceModelKind::kOmegaSST) {
-                return std::make_unique<RAS::KOmegaSSTModel>(wall);
-            }
-            return std::make_unique<RAS::KEpsilonModel>();
-
-        case FDM::TurbulenceFamily::LES:
-            return std::make_unique<LES::SmagorinskyModel>();
-
-        case FDM::TurbulenceFamily::DNS:
-            return std::make_unique<DNS::DirectNumericalSimulationModel>();
-
-        case FDM::TurbulenceFamily::None:
-            break;
+    // 与 WHAT 使用同一选择。缺少成对输运状态的闭合不能创建另一种 RAS 模型。
+    using Kind=FDM::TurbulenceModelKind;
+    switch(config.selectedModel()) {
+        case Kind::None:return nullptr;
+        case Kind::kEpsilon:return std::make_unique<RAS::KEpsilonModel>();
+        case Kind::kOmegaSST:return std::make_unique<RAS::KOmegaSSTModel>(wall);
+        case Kind::Smagorinsky:return std::make_unique<LES::SmagorinskyModel>();
+        case Kind::DNS:return std::make_unique<DNS::DirectNumericalSimulationModel>();
     }
-
-    return nullptr;
+    throw std::logic_error("Missing runtime implementation for the declared turbulence model.");
 }
 
 int clampToInterior(int index, int lower, int upper) {
@@ -133,8 +123,8 @@ const std::vector<double>& ScalarFields::values(ScalarSlot slot) const {
     throw std::runtime_error("Unknown turbulence scalar slot.");
 }
 
-Manager::Manager(FDM::TurbulenceConfig config,const FDM::IImmersedTurbulenceBoundary* wall)
-    : wall_(wall), config_(std::move(config)) {
+Manager::Manager(FDM::TurbulenceConfig config,FDM::EddyTransport feedback,const FDM::IImmersedTurbulenceBoundary* wall)
+    : feedback_(feedback),wall_(wall), config_(std::move(config)) {
     if (wall_ && (config_.model!=FDM::TurbulenceModelKind::kOmegaSST || config_.laminarDynamicViscosity<=0))
         throw std::runtime_error("Bound immersed turbulence wall implements only SST with positive molecular viscosity.");
 }
@@ -158,11 +148,20 @@ std::string Manager::description() const {
 }
 
 void Manager::applyBoundary(const Field& field) {
-    if (model_) model_->applyPhysicalBoundary(field, state_, config_);
+    if (model_) {
+        model_->applyPhysicalBoundary(field, state_, config_);
+        if(field.periodic.axis>=0) {
+            field.copyPeriodicScalar(state_.values(ScalarSlot::K));
+            field.copyPeriodicScalar(state_.values(ScalarSlot::Omega));
+        }
+    }
 }
 
 void Manager::refreshClosure(const Field& field) {
-    if (model_) model_->refreshClosure(field, state_, config_);
+    if (model_) {
+        model_->refreshClosure(field, state_, config_);
+        if(field.periodic.axis>=0) field.copyPeriodicScalar(state_.values(ScalarSlot::EddyMu));
+    }
 }
 FDM::OnceStepTransportData Manager::onceStepTransport() {
     FDM::OnceStepTransportData data;
@@ -180,32 +179,43 @@ FDM::OnceStepTransportData Manager::onceStepTransport() {
 double Manager::dynamicViscosity(const Field& field,
                                  int i, int j, int k,
                                  double laminarMu) const {
-    if (!model_) return laminarMu;
+    return feedback_.stress?laminarMu+eddyAt(field,i,j,k):laminarMu;
+}
+
+double Manager::thermalConductivity(const Field& field,int i,int j,int k,double molecular) const {
+    return feedback_.heatPerViscosity?molecular+eddyAt(field,i,j,k)*(*feedback_.heatPerViscosity):molecular;
+}
+
+double Manager::eddyAt(const Field& field,int i,int j,int k) const {
+    if(!model_)throw std::logic_error("Eddy transport requested before model binding");
+    const bool algebraic=config_.model==FDM::TurbulenceModelKind::Smagorinsky;
+    // 物理边界外取邻接内点的系数。分区界面的邻点有独立持有者，直接读取发布的邻值。
+    if(algebraic && field.isCommunicationHalo(i,j,k))
+        return state_.EddyMu(i,j,k);
     int ii = clampToInterior(i, field.NG(), field.NG() + field.NX() - 1);
     int jj = clampToInterior(j, field.NG(), field.NG() + field.NY() - 1);
     int kk = clampToInterior(k, field.NG(), field.NG() + field.NZ() - 1);
-    if (wall_ || stageClosurePublished_) return laminarMu+state_.EddyMu(ii,jj,kk);
-    return laminarMu + std::max(model_->eddyDynamicViscosity(field, state_, config_, ii, jj, kk), 0.0);
+    if(field.periodic.axis>=0) {
+        int* index[]={&ii,&jj,&kk};
+        *index[field.periodic.axis]=field.periodic.wrap(PeriodicAxis::Index{i,j,k}[field.periodic.axis]);
+    }
+    // 特征入口首次建立边界时只能读取初值上的 SST 内侧闭合。首次发布后应力与热流均借用同一系数。
+    if (algebraic || wall_ || (viscosityPublished_ && viscosityPublished_()))return state_.EddyMu(ii,jj,kk);
+    const auto value=model_->eddyDynamicViscosity(field,state_,config_,ii,jj,kk);
+    if(!(value>=0.) || !std::isfinite(value))
+        throw std::runtime_error("Initial characteristic boundary needs a finite nonnegative eddy viscosity");
+    return value;
 }
 
 std::vector<std::string> Manager::stageScalarTargets() const {
     if(model_ && config_.model==FDM::TurbulenceModelKind::kOmegaSST && !wall_)return {"k","omega"};
     return {};
 }
-FDM::TransportStageCoefficients Manager::stageCoefficients(const Field& field,
-        const FDM::TransportStageSamples& samples,int i,int j,int k) const {
-    if(stageScalarTargets().empty())throw std::runtime_error("Unsupported stage turbulence closure/model/immersed wall.");
-    return model_->stageCoefficients(field,samples,config_,i,j,k);
-}
-void Manager::publishStageViscosity(const Field& field,const std::vector<double>& values) {
-    if(stageScalarTargets().empty() || values.size()!=static_cast<std::size_t>(field.TotalSize()))
-        throw std::runtime_error("Stage viscosity publication model/layout mismatch.");
-    for(double v:values)if(!std::isfinite(v) || v<0)throw std::runtime_error("Stage eddy viscosity invalid.");
-    std::copy(values.begin(),values.end(),state_.values(ScalarSlot::EddyMu).begin());stageClosurePublished_=true;
-}
 FDM::ScalarEquationData Manager::stageScalarData(const Field& field,const std::string& name) const {
     if(stageScalarTargets().empty() || (name!="k" && name!="omega"))throw std::runtime_error("Unsupported stage scalar boundary target.");
     FDM::ScalarEquationData data;data.target=name;
+    // Publish the same active axes used to validate the turbulence stencil.
+    for(int axis=0;axis<3;++axis)data.activeDimensions[axis]=Math::isDirectionActiveIndex(axis);
     const auto& settings=name=="k"?config_.scalars.kBoundary:config_.scalars.omegaBoundary;
     if(settings.empty())throw std::runtime_error("Native stage turbulence requires explicit scalar boundary settings.");
     const int g=field.NG(),shape[3]={field.NX(),field.NY(),field.NZ()};
@@ -265,12 +275,29 @@ int Manager::distributedHaloDepth() const {
 }
 
 void Manager::registerDistributed(State::DistributedFieldRegistry& registry,
-                                 int blockId, Field& geometry) {
-    for (const auto& name:distributedWriteFields()) {
-        const auto slot=name=="k" ? ScalarSlot::K
-            : name=="epsilon" ? ScalarSlot::Epsilon
-            : name=="omega" ? ScalarSlot::Omega : ScalarSlot::EddyMu;
-        registry.add(State::workspaceView(name,blockId,geometry,state_.values(slot),1));
+        int blockId,Field& geometry,const std::vector<System::FieldPublication>& publications) {
+    for (const auto& key:distributedWriteFields()) {
+        const auto slot=key=="k" ? ScalarSlot::K
+            : key=="epsilon" ? ScalarSlot::Epsilon
+            : key=="omega" ? ScalarSlot::Omega : ScalarSlot::EddyMu;
+        registry.add(State::workspaceView(key,blockId,geometry,state_.values(slot),1));
+        // 整组推进 k 和第二标量的模型也直接发布 mu_t。以真实存储代次区分初次边界取样与已发布的系数。
+        if(slot==ScalarSlot::EddyMu) {
+            if(viscosityPublished_)throw std::runtime_error("Multiple registrations for Manager storage "+key);
+            const auto generation=registry.generation(key,blockId);
+            viscosityPublished_=[&registry,blockId,key,generation] {return registry.generation(key,blockId)>generation;};
+        }
+        bool publisher=false;
+        for(const auto& publication:publications) {
+            const auto& backing=publication.backing;
+            if(backing.storage!=key)continue;
+            if(backing.componentOffset!=0 || backing.components!=1 || backing.kind!=System::StateViewKind::Physical)
+                throw std::runtime_error("Invalid model storage slice for "+backing.symbol+" at "+publication.occurrence);
+            if(slot!=ScalarSlot::EddyMu)continue;
+            if(publisher)throw std::runtime_error("Multiple publishers for Manager storage "+key);
+            publisher=true;
+            stageViscosity_=publication.version==System::StateVersion::Stage;
+        }
     }
 }
 
@@ -301,16 +328,20 @@ double strainRateMagnitude(const Field& flow, int i, int j, int k) {
     // correct on stretched / curvilinear grids.
     const SymmTensor3 strain = Math::symm(Viscous::velocityGradientAt(
         flow, i, j, k, CentralOrder::SECOND));
-    return std::sqrt(std::max(
-        2.0 * Math::doubleDot(strain, strain), 0.0));
+    const double rate=std::sqrt(2.0*Math::doubleDot(strain,strain));
+    if(!std::isfinite(rate))throw std::runtime_error("Non-finite strain magnitude from the physical velocity gradient");
+    return rate;
 }
 
 double characteristicFilterWidth(const Field& flow,
                                  int i, int j, int k,
                                  double filterScale) {
-    double jac = std::abs(flow.Jac(i, j, k));
-    double base = std::cbrt(1.0 / std::max(jac, 1.0e-12));
-    return std::max(filterScale, 1.0e-12) * base;
+    const double jac=std::abs(flow.Jac(i,j,k));
+    if(!std::isfinite(jac) || jac<=0. || !std::isfinite(filterScale) || filterScale<=0.)
+        throw std::runtime_error("Smagorinsky needs a finite nonzero inverse Jacobian and positive finite filterScale");
+    const double width=filterScale*std::cbrt(1.0/jac);
+    if(!std::isfinite(width) || width<=0.)throw std::runtime_error("Smagorinsky filter width is outside the representable range");
+    return width;
 }
 
 

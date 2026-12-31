@@ -1,5 +1,5 @@
 /// @file SF_heaviside.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 计算水平集的阶跃指示函数、正则化指示函数和近似 delta 函数。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

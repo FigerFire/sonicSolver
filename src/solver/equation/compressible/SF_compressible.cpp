@@ -20,8 +20,7 @@ void System::convection(
         Field& field, FluxField& fluxField, Residual& residual,
         const AssemblyContext& context) const {
     if (!context.convection) return;
-    if (!context.convection
-        || context.convection->role() != FDM::TermRole::Convection) {
+    if (context.convection->role() != FDM::TermRole::Convection) {
         throw std::runtime_error(
             "Compressible convection has no compiled convection TermRecipe.");
     }
@@ -36,32 +35,26 @@ void System::convection(
             "generic FluidStateModel thermodynamics are not supported by the "
             "current characteristic reconstruction implementation.");
     }
+    if (!context.facePlan)
+        throw std::runtime_error("Reconstructed convection requires bound face operations.");
     divDispatch(field, fluxField, residual,
-                context.convection->convection(),
-                context.convection->flux(),
+                *context.convection,
                 context.timeStep,
-                context.ibmBoundary,
-                context.ilwOrder,
+                *context.facePlan,
                 *equationGamma,
-                *context.thermodynamics);
+                *context.thermodynamics,context.positivity,context.smoothFlux,context.selection);
 }
 
 void System::diffusionAndSources(
-        Field& field, Residual& residual, const AssemblyContext& context) const {
+        Field& field, FluxField& fluxField, Residual& residual, const AssemblyContext& context) const {
     if (context.diffusion) {
-        if (!context.diffusion
-            || context.diffusion->role() != FDM::TermRole::Diffusion) {
+        if (context.diffusion->role() != FDM::TermRole::Diffusion) {
             throw std::runtime_error(
                 "Compressible diffusion has no compiled diffusion TermRecipe.");
         }
-        laplacianDispatch(
-            field, residual,
-            context.diffusion->diffusion(),
-            context.dynamicViscosity,
-            context.prandtl,
-            context.idealGasGamma,
-            context.idealGasConstant,
-            context.transport);
+        laplacianDispatch(field,fluxField,residual,*context.diffusion,
+            {context.dynamicViscosity,context.prandtl,context.idealGasGamma,
+             context.idealGasConstant,context.transport},context.facePlan);
     }
     if (context.sources && !context.sources->empty()) {
         SourceTerm::Sp(field,residual,*context.sources);
@@ -73,7 +66,7 @@ void System::assemble(
         const AssemblyContext& context) const {
     begin(fluxField, residual);
     convection(field, fluxField, residual, context);
-    diffusionAndSources(field, residual, context);
+    diffusionAndSources(field, fluxField, residual, context);
 }
 
 } // namespace SF::Equation::Compressible

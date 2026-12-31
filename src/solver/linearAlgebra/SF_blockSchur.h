@@ -1,6 +1,9 @@
 #pragma once
 /// @file SF_blockSchur.h
 /// @brief 串行 KKT 块消元：速度对角近似、刚体稠密块及压力/乘子交叉耦合。
+///
+/// @par 接口约定
+/// 分布式方程使用稳定的数学自由度标识，再映射到后端行号。组装或施加 Schur 操作时必须沿用同一编号。
 #include "SF_linearAlgebra.h"
 #include "methods/math/discrete/SF_denseLU.h"
 #include <functional>

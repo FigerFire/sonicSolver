@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <vector>
+#include <stdexcept>
 
 namespace SF {
 namespace Math {
@@ -28,10 +29,11 @@ inline std::array<double, N> applyWeights(
         const std::vector<double>& weights,
         const std::vector<std::array<double, N>>& values) {
     std::array<double, N> result{};
-    const int n = std::min<int>((int)weights.size(), (int)values.size());
-    for (int i = 0; i < n; ++i) {
+    if (weights.size() != values.size())
+        throw std::invalid_argument("Projection weights and sample counts differ.");
+    for (std::size_t i = 0; i < weights.size(); ++i) {
         for (std::size_t v = 0; v < N; ++v) {
-            result[v] += weights[(std::size_t)i] * values[(std::size_t)i][v];
+            result[v] += weights[i] * values[i][v];
         }
     }
     return result;

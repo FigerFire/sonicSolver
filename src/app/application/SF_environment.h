@@ -65,7 +65,7 @@ struct ExecutionEnvironment {
     /// IBM setup / method 是 distributed precondition：本地结果先记录，
     /// 由 validate() 统一做 allRanksAgree 归约。
     bool localIBMSetupOk = true;
-    bool ibmUsesForcing = false;
+
 };
 
 namespace Environment {

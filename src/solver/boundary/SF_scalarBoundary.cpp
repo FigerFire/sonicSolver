@@ -1,3 +1,6 @@
+/// @file
+/// @brief 按字段和 patch 配置设置输运标量的固定值、零梯度或 empty 边界。
+
 #include "SF_scalarBoundary.h"
 #include "core/mesh/SF_meshBoundaryGeometry.h"
 #include <algorithm>
@@ -226,6 +229,8 @@ void applyTransportScalarBoundary(const Field& flow,
                 case EMPTY:
                     setEmptyScalar(flow, state, i, j, k, ng, nx, ny, nz, axis);
                     break;
+                case SLIP_WALL:
+                    throw std::runtime_error("slipWall applies to velocity, not transport scalars.");
             }
         };
 

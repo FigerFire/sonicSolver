@@ -1,5 +1,5 @@
 /// @file SF_meshGen.cpp
-/// @brief 结构网格 block、edge 与生成流程实现。
+/// @brief 用给定块、边和网格划分构造结构化插值网格。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -29,6 +29,14 @@ namespace MeshGen {
 
 static inline double N(int i, double t) { return i ? t : (1.0 - t); }
 
+double blockAxisCoordinate(int node, int nodeCount, double grade)
+{
+    if (nodeCount <= 1) return 0.0;
+    if (grade == 1.0) return static_cast<double>(node) / (nodeCount - 1);
+    const double ratio = (grade == 0.0) ? 1.0 : grade;
+    return (1.0 - std::pow(ratio, node)) / (1.0 - std::pow(ratio, nodeCount - 1));
+}
+
 void generateBlockPoints(const double v[8][3],
                          const int    nc[3],
                          const double grade[3],
@@ -40,22 +48,15 @@ void generateBlockPoints(const double v[8][3],
     size_t total = (size_t)np[0] * np[1] * np[2];
     x.resize(total); y.resize(total); z.resize(total);
 
-    auto paramCoord = [](int i, int n, double g) -> double {
-        if (n <= 1) return 0.0;
-        if (g == 1.0) return (double)i / (n - 1);
-        double r = (g == 0.0) ? 1.0 : g;
-        return (1.0 - std::pow(r, i)) / (1.0 - std::pow(r, n - 1));
-    };
-
     const int map[2][2][2] = { {{0,1},{3,2}}, {{4,5},{7,6}} };
 
     size_t idx = 0;
     for (int k = 0; k < np[2]; ++k) {
-        double zeta = paramCoord(k, np[2], grade[2]);
+        double zeta = blockAxisCoordinate(k, np[2], grade[2]);
         for (int j = 0; j < np[1]; ++j) {
-            double eta = paramCoord(j, np[1], grade[1]);
+            double eta = blockAxisCoordinate(j, np[1], grade[1]);
             for (int i = 0; i < np[0]; ++i) {
-                double xi = paramCoord(i, np[0], grade[0]);
+                double xi = blockAxisCoordinate(i, np[0], grade[0]);
                 double px = 0, py = 0, pz = 0;
                 for (int kk = 0; kk < 2; ++kk)
                     for (int jj = 0; jj < 2; ++jj)
@@ -696,11 +697,14 @@ bool writeCombinedMesh(const std::string& baseName,
                                       interfaceSummary)) {
         return false;
     }
+    std::map<std::string, std::string> patchTypes;
+    for (const auto& patch : params.facePatches)
+        patchTypes.emplace(patch.name, patch.type);
     GeneratedMeshWriter::writeMultiZoneSFM(baseName + ".sfm",
                                            allX, allY, allZ,
                                            blockSizes, nGhost,
                                            regions,
-                                           pointSetSections);
+                                           pointSetSections, patchTypes);
 
     // 当前 SFM 已自包含 boundary/point sets。删除旧生成器遗留的 sidecar，
     // 避免同一 case 同时加载两套不同 ghost 容量的集合元数据。
@@ -775,14 +779,9 @@ static void buildEdgeTable(const MeshParameters& params, int blkIdx,
     const int* v = blk.verts;
     int nEdges = (int)params.edges.size();
 
-    // 12 条边的 (vi, vj) 对
-    const int pairs[12][2] = {
-        {v[0],v[1]}, {v[3],v[2]}, {v[4],v[5]}, {v[7],v[6]},   // ξ-dir
-        {v[0],v[3]}, {v[1],v[2]}, {v[4],v[7]}, {v[5],v[6]},   // η-dir
-        {v[0],v[4]}, {v[1],v[5]}, {v[3],v[7]}, {v[2],v[6]}    // ζ-dir
-    };
     for (int i = 0; i < 12; ++i) {
-        const MeshEdge* e = findEdge(params.edges.data(), nEdges, pairs[i][0], pairs[i][1]);
+        const auto& edge = blockAxisEdges[i / 4][i % 4];
+        const MeshEdge* e = findEdge(params.edges.data(), nEdges, v[edge[0]], v[edge[1]]);
         if (e) {
             edgeTable[i] = *e;
             if (edgeTable[i].type == EdgeType::ARC) {

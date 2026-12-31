@@ -31,7 +31,10 @@ void PhaseSolverWorkspace::setupLike(
     previousPhaseEnthalpy.resize(phases.size());
     momentumDiagonal.resize(phases.size());
     faceFlux.resize(phases.size());
+    pressurePoints.resize(phases.size());
+    pressureGradient.resize(field.TotalSize());
     for (size_t phase = 0; phase < phases.size(); ++phase) {
+        pressurePoints[phase].resize(field.TotalSize());
         momentumDiagonal[phase].setupLike(
             field, "momentumDiagonal." + phases[phase].name);
         previousPhaseMass[phase].setupLike(

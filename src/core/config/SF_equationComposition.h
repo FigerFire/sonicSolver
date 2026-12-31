@@ -2,41 +2,21 @@
 
 /// @file SF_equationComposition.h
 /// @brief Case-level model identifiers and equation composition input.
+///
+/// @par 接口约定
+/// 由配置物性计算热容或导热系数，所得系数供方程使用。此处不更新流场。
 
+#include "types/SF_sutherland.h"
+#include <optional>
 #include <string>
 #include <memory>
 #include <map>
 #include <limits>
 #include <cmath>
 #include <stdexcept>
-#include <unordered_set>
 #include <vector>
 
 namespace SF {
-
-/// @brief Open provider registry. Adding a model does not edit a central enum.
-class CompositionProviderRegistry {
-public:
-    void registerEquationOfState(std::string id) { equationOfState_.insert(std::move(id)); }
-    void registerCaloricThermo(std::string id) { caloricThermo_.insert(std::move(id)); }
-    void registerTransport(std::string id) { transport_.insert(std::move(id)); }
-    void registerAlgorithm(std::string id) { algorithms_.insert(std::move(id)); }
-    [[nodiscard]] bool hasEquationOfState(const std::string& id) const { return equationOfState_.count(id) != 0; }
-    [[nodiscard]] bool hasCaloricThermo(const std::string& id) const { return caloricThermo_.count(id) != 0; }
-    [[nodiscard]] bool hasTransport(const std::string& id) const { return transport_.count(id) != 0; }
-    [[nodiscard]] bool hasAlgorithm(const std::string& id) const { return algorithms_.count(id) != 0; }
-private:
-    std::unordered_set<std::string> equationOfState_, caloricThermo_, transport_, algorithms_;
-};
-
-inline CompositionProviderRegistry builtinCompositionProviders() {
-    CompositionProviderRegistry result;
-    for (const auto* id : {"perfectGas", "rhoConst"}) result.registerEquationOfState(id);
-    for (const auto* id : {"hConst", "janaf"}) result.registerCaloricThermo(id);
-    for (const auto* id : {"const", "sutherland"}) result.registerTransport(id);
-    for (const auto* id : {"Explicit", "SIMPLE", "PISO", "PIMPLE"}) result.registerAlgorithm(id);
-    return result;
-}
 
 struct ThermoDynamicsSelection {
     std::string equationOfState;
@@ -55,6 +35,7 @@ struct ThermophysicalContract {
     bool native = false;
     std::string source;
     std::map<std::string,std::string> provenance;
+    std::optional<SutherlandLaw> sutherland;
     [[nodiscard]] double cv() const { return gasConstant/(gamma-1.0); }
     [[nodiscard]] double cp() const { return gamma*gasConstant/(gamma-1.0); }
     [[nodiscard]] double conductivity() const { return dynamicViscosity*cp()/prandtl; }
@@ -73,32 +54,33 @@ struct ThermophysicalContract {
         } else throw std::runtime_error(source+": unknown equationOfState '"+selection.equationOfState+"'.");
         if (!selection.thermo.empty()&&selection.thermo!="hConst")
             throw std::runtime_error(source+": Unsupported caloric provider '"+selection.thermo+"'; implemented: hConst.");
-        if (!selection.transport.empty()&&selection.transport!="const")
-            throw std::runtime_error(source+": Unsupported transport provider '"+selection.transport+"'; implemented: const.");
+        if(selection.transport=="sutherland") {
+            if(!sutherland || !(sutherland->As>0.) || !(sutherland->Ts>=0.) ||
+               !std::isfinite(sutherland->Ts) || selection.equationOfState!="perfectGas" ||
+               selection.thermo!="hConst" || dynamicViscosity!=sutherland->viscosity(300.))
+                throw std::runtime_error(source+": Sutherland needs perfectGas, hConst, As>0 and Ts>=0");
+        } else if(sutherland || (!selection.transport.empty() && selection.transport!="const"))
+            throw std::runtime_error(source+": invalid transport selection '"+selection.transport+"'");
     }
 };
 
-/// @brief Independently named mathematical-system input object.
-struct EquationSystemInstanceConfig {
-    std::string name;
-    std::string type;
-};
+/// HOW 在哪个载流动量版本上做一次守恒的气体表示转换。
+enum class GasTransferStage { ProjectedVelocity, PredictedMomentum };
 
 struct EquationCompositionConfig {
-    bool declared = false;
     /// Solution membership is independent of mathematical role and dependency activation.
     bool stateDeclared = false;
     std::vector<std::string> solutionVariables;
     std::string stateSelectionOrigin;
-    /// Compatibility adapters lower old equation-source requests once, before composition.
-    bool compatibilityPressureConstraint = false;
     std::vector<std::string> equations;
-    ThermoDynamicsSelection thermoDynamics;
     std::string algorithm;
+    /// @brief 普通速度压力预制使用的显式 WHAT 引用。
+    std::string predictorEquation;
     int outerCorrectors = 1;
     int pressureCorrectors = 1;
+    std::optional<GasTransferStage> gasTransferStage;
     int nonOrthogonalCorrectors = 0;
-    std::vector<EquationSystemInstanceConfig> instances;
+
 };
 
 } // namespace SF

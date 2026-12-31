@@ -1,11 +1,12 @@
 /// @file SF_kEpsilon.cpp
-/// @brief RAS 湍流模型选择与闭式实现。
+/// @brief 由 k、ε 及模型参数生成 k–ε 闭合所需的系数。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
 /*----------code by LPF, 2026.05.28-----------*/
 
 #include "SF_kEpsilon.h"
+#include "models/turbulence/SF_transportMathematics.h"
 
 #include <algorithm>
 
@@ -41,15 +42,15 @@ void KEpsilonModel::applyPhysicalBoundary(const Field& flow,
 FDM::TransportCellClosure KEpsilonModel::onceStepClosure(const Field& flow,const ScalarFields& state,
         const FDM::TurbulenceConfig& config,int i,int j,int k) const {
     const auto& coeff = config.coefficients;
-    const double sigmaK=std::max(coeff.sigmaK,1.0e-12),sigmaEps=std::max(coeff.sigmaEpsilon,1.0e-12);
-    const double invSigmaK=1.0/sigmaK,invSigmaEps=1.0/sigmaEps;
+    // 模型选择时已核实两项扩散权重的倒数有限。这里直接采用输入值。
+    const double invSigmaK=1.0/coeff.sigmaK,invSigmaEps=1.0/coeff.sigmaEpsilon;
 
     double rho = std::max(flow(i, j, k, RHO), 1.0e-12);
     double kVal   = clampPositive(state.K(i, j, k),       coeff.kFloor);
     double epsVal = clampPositive(state.Epsilon(i, j, k), coeff.epsilonFloor);
 
     // Eddy viscosity: standard k-epsilon  (Cmu * rho * k^2 / epsilon)
-    double muT = coeff.cMu * rho * kVal * kVal / epsVal;
+    double muT = kEpsilonViscosity(coeff.cMu,rho,kVal,epsVal);
 
     double sMag = strainRateMagnitude(flow, i, j, k);
     double production = std::min(muT * sMag * sMag,
@@ -75,7 +76,7 @@ double KEpsilonModel::eddyDynamicViscosity(const Field& flow,
     double rho = std::max(flow(i, j, k, RHO), 1.0e-12);
     double kVal = clampPositive(state.clamped(ScalarSlot::K, i, j, k), config.coefficients.kFloor);
     double epsVal = clampPositive(state.clamped(ScalarSlot::Epsilon, i, j, k), config.coefficients.epsilonFloor);
-    return config.coefficients.cMu * rho * kVal * kVal / epsVal;
+    return kEpsilonViscosity(config.coefficients.cMu,rho,kVal,epsVal);
 }
 
 } // namespace RAS

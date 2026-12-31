@@ -1,1194 +1,88 @@
-# AGENTS.md — SonicSolver Development Rules
+# SonicSolver 开发规则
 
-> SonicSolver 不再以“选择一个 CFD solver”为核心，而是组合一个可解释、可执行的数值系统。
->
-> **核心原则：主未知量、方程、模块贡献、耦合、时间推进、空间离散、运行时并行语义必须解耦。**
+本文件规定如何开发、验证和交付。设计原理与当前能力见 [架构](src/ARCHITECTURE.md)，历次修改与数值证据见 [验证记录](docs/CHANGELOG.md)。历史文档中的旧接口、任务顺序和测试安排不作为当前指令。
 
----
+**开始前先看第 27、35、36 条。** 默认不运行测试、诊断、回归或架构检查脚本。需要测试时由用户指定具体算例。文档修改无需构建。保留用户修改、正式输入和冻结证据。
 
-## 1. 项目目标
+## 一、设计与职责
 
-SonicSolver 是科研型结构网格 FDM 框架。一个 case 应由以下独立问题组成：
+**1. 项目目标**　控制层把预制方程、模型、算法展开为一份 WHAT、STATE、HOW、WHICH。核心按编译结果执行实际数学与数值操作。禁止以求解器名字重新打包所有选择。
 
-```text
-1. 解哪些主未知量？
-2. 解哪些方程？
-3. 模块给已有方程增加什么项？
-4. 模块是否增加新的方程或约束？
-5. 方程之间如何耦合？
-6. 时间如何推进？
-7. 每个算子如何离散？
-8. 串行/MPI 如何保证同一个离散系统？
-```
+**2. 扩展分类**　说明修改属于给已有方程加项、增加方程或约束、改变求解方式中的哪些类。一个模块可以同时承担多类数学作用，各自声明依赖和结果。
 
-禁止把这些问题重新打包成：
+**3. 独立选择**　主未知量、物理与相系统、方程和闭合、耦合、时间配方、空间重构、通量、线性后端及并行语义相互独立。密度或压力只说明主变量。不得把耦合算法永久绑定主变量，也不得把相系统绑定某个求解流程。
 
-```text
-compressibleSolver
-incompressibleSolver
-densityBasedEulerianSolver
-pressureBasedMultiphaseSolver
-```
+**4. 可压缩性**　由连续性、能量和状态关系等实际方程决定。禁止新增必选的可压缩性总开关，禁止由物理假设自动替换主变量。
 
----
+**5. 能力校验**　默认用户熟悉物理和数学。只因实际缺少方程、状态、离散、阶段处理、几何或并行能力拒绝组合。错误说明具体调用、缺少的条件和受影响的操作。
 
-## 2. 所有扩展模块只回答三个问题
+**6. 方程**　用时间导数、散度、梯度、扩散、源项和约束表达数学。校验、说明、装配、执行共用同一描述。禁止新增只供打印的方程体系。方程不管理全局时间步。
 
-任何新模块必须先说明自己属于以下一种或多种数学作用。
+**7. 源项**　只贡献源、通量或系数。不得启动全局时间推进、RK 阶段、MPI 屏障或另一套方程流程。
 
-### 2.1 给已有方程增加项
+**8. 新方程与约束**　声明新增未知量、方程或约束、依赖场与物性、向其他方程提供的结果和耦合关系。隐式约束还需说明代数行与所有权。
 
-例如：
+**9. 算法调度**　算法预制组织四轴。耦合算法安排已声明方程的预测、校正、迭代与提交。局部边界算法安排取样、相容计算和发布。外层计划决定何时需要哪个版本。不得在耦合中偷偷改写物理方程。
 
-```text
-gravity
-MRF
-wall heat
-surface tension
-Lee phase change
-RPI
-explicit IBM forcing
-```
+**10. 时间积分**　只处理阶段系数、时刻、积分对象、右端请求和阶段发布。不得依赖 WENO 内部细节、IBM 几何、具体模型类或通信器。配方见第 30 条。
 
-数学意义：
+**11. 离散**　数学方法组织离散操作，离散方法调用最小计算单元。提前声明模板、邻区和版本要求。离散核只读取准备好的数据，不反向启动算法、边界重构或通信。
 
-```text
-已有方程 + source / flux / coefficient contribution
-```
+**12. IBM 的数学作用**　Ghost 和 ILW 属于边界闭合。按声明准备物理面、邻区数据和分侧样本，再交给空间算子。显式或分步强迫依其数学属于源项或预测后修正。DLM、KKT 等引入未知量和约束时进入方程、耦合与线性代数。禁止共用虚假的统一执行语义。
 
-例如：
+## 二、数据、依赖与输入
 
-```text
-ddt(rhoU)
-+ div(momentumFlux)
-+ diffusion(mu,U)
-=
-gravity
-+ MRF
-+ IBM
-```
+**13. 并行不变量**　原始 MPI 只放在基础设施或后端。串行和并行必须表示同一个离散系统。
 
-**源项模块不能拥有主时间循环。**
+| 对象 | 规定 |
+|---|---|
+| 状态、几何、度量、分类、标签及所有权 | 唯一持有者向副本 COPY，禁止平均 |
+| 共享物理面 | 信息就绪后只生成一个有向数值通量，COPY 后两侧按相反符号装配 |
+| 残差、源、载荷、约束贡献 | 所有局部贡献 SUM 到规范持有者，禁止替换成复制或平均 |
 
----
+**14. 存储**　物理场、时钟、方程绑定、相注册各有唯一权威。通量、残差、RK 历史、矩阵和约束求解缓存由执行工作区持有，不放回物理场。区分当前值、步首、阶段、工作值和修正量，明确何时发布与失效。
 
-### 2.2 增加方程或约束
+**15. 现役入口**　沿[生产调用链](docs/DATA_FLOW.md)核对源码。优先扩展现有已解析系统与执行计划。替代路径接通后删除旧生产路径，保留数学语义与证据。禁止保留两套权威或新增平行大体系。
 
-例如：
+**16. 依赖方向**　应用组合 → 已解析数值系统 → 算法、耦合与时间 → 方程 → 离散与边界 → 线性代数 → 运行接口 → 基础设施。模型提供闭合、系数、项或新方程，不持有全局求解流程。
 
-```text
-turbulence transport equation
-species equation
-phase equation
-pressure-correction equation
-level-set equation
-DLM/KKT constraint
-```
+**17. 目录**　通用数学、几何、插值、求根和小矩阵核属于 `methods/`。CFD 特有的执行与装配属于求解层。迁移时禁止为目录整齐制造反向依赖。
 
-模块必须明确声明：
+**18. 配置**　分别表达独立选择，物性与物理源由模型声明。文件身份与注册规则见第 34 条。
 
-```text
-新增 unknown
-新增 equation / constraint
-依赖哪些已有 unknown
-给哪些已有方程贡献 closure/source
-```
+**19. 可选模型**　未配置即关闭，已配置默认启用，显式 `enabled: false` 时停用。只用 `enabled`。停用的模型在组合时退出执行路径，不在单元循环重复判断。
 
-禁止把“增加一个方程”直接实现成一个新的 monolithic solver family。
+**20. 字段注册**　内置方程或模型自己声明所需场。用户提供初值、边界与模型参数，自定义场才显式注册。禁止按场名猜测和自动注册。
 
----
+**21. 算例说明**　`sonicSolver explain` 与执行读取同一份系统描述。按全局求解流程、活动方程、附加方程和约束及耦合、时间推进、算子离散、边界与并行装配六层说明。区分已配置、实际启用与尚待网格绑定核对的内容。
 
-### 2.3 改变“怎么解方程”
+## 三、修改前后必须做什么
 
-例如：
+**22. 禁止隐式替代**　不静默换方法、降阶、补零、钳制物理量、跳过贡献、镜像补救或伪造奇异系统的解。缺少能力直接报告。显式选择且有数学依据的延拓与失败补救要区分。
 
-```text
-Euler / RK2 / SSPRK3 / RK4
-SIMPLE / PISO / PIMPLE
-Newton / monolithic / KKT
-WENO3 / WENO5 / WENO7 / TENO5
-Rusanov / Steger-Warming / Roe / HLLC
-Central diffusion
-HYPRE backend
-```
+**23. 数值验收**　保护冻结基线。获准运行后比较步长、阶段时刻、质量、动量、能量、密度与压力极值、范数、共享面及全局自由度。出现偏差时从初值、步长、边界就绪状态、候选与规范通量、方向残差、局部与全局残差、阶段状态中找第一个不同点。构建成功不能替代数值验收。
 
-这些属于数值策略，不属于物理模型 ownership。
+**24. 重构取舍**　优先删除、简化、复用，再考虑新增抽象。新增类型须表示真实数学概念、消除真实依赖或服务多个实际实现。禁止只换名称、加包装或保留无消费者的接口。
 
----
+**25. 注释**　解释数学原因、生命周期、所有权和并行约束。生产源码不逐行翻译。教学报告中的逐行注解另见第 38 条。
 
-## 3. 正交的架构维度
+**26. 非平凡修改的记录**　报告交代影响层次、数学作用、所有权、执行顺序、公开接口、依赖方向、并行语义、数值语义、回归证据和遗留问题。涉及变化时给出前后差异。技术细节放入文档，聊天汇报聚焦架构、算法、结果和局限。
 
-以下概念必须保持独立。
+**27. 编码前**　先回答改哪一层、属于哪类数学作用、当前调用链是什么、谁持有状态与工作区、是否改变阶段时刻或通量或残差或同步、现有结构为何能或不能表达。向用户简述关键设计决定。
 
-### 3.1 Primary-variable formulation
+**28. 禁止重复流程**　单相与多相不得各建一套密度基时间循环。不得绑定 Eulerian–Eulerian 与压力主变量、SIMPLE/PISO/PIMPLE 与压力主变量、RK 与密度主变量。禁止在方程或离散层写原始 MPI，禁止重复物理状态和说明专用数学体系。
 
-当前最重要的两类：
+**29. 完成判据**　同一份声明能说明解哪些量、哪些方程、模型贡献什么、怎样耦合与推进、每个算子如何离散、运行时如何保持一致。明确区分设计目标、已实现和已有数值证据。
 
-```text
-density
-pressure
-```
+**30. 内置时间配方**　用户选择完整不可变配方，如 `forwardEuler`、`SSPRK3`、`classicalRK4` 或固定区间的 `partitionedFixedEuler`。用户不另填阶段数或显隐式开关。时间选择由 `ResolvedSimulationSystem::timeRecipe` 统一表达，计划和单阶段计算从所选配方取得拓扑、系数和阶段数。禁止恢复 `TimeScheme`、`explicitStageCount`、`ddtDispatch` 或按时间方法新增全局求解器。
 
-它只回答：
+## 四、测试与输入契约
 
-> 哪一组变量是 primary numerical unknowns？
+### 31. IBM 壁面验收采用无滑移
 
-典型 density formulation：
+根据实际方程选用明确的无滑移闭合与相应黏性离散。守恒量绝热 Ghost 可参考 `stationaryNoSlipAdiabatic`，独立速度压力的纯机械相容 Ghost 用 `stationaryNoSlip` 且省略温度。按 `cylinderFlowViscousGhost` 示例关闭 Euler ILW，禁止用滑移替代或只改能力标记。强迫、投影、DLM、KKT 按各自数学施加无滑移速度目标，不套用 Ghost 专属配置。缺少移动、并行或组合能力时明确拒绝。旧滑移证据只作历史对照，分开记录壁面数学与架构变化，不覆盖旧基线。
 
-```text
-Q = [rho, rhoU, rhoE, ...]
-```
-
-典型 pressure formulation：
-
-```text
-Q = [p, U, h/T, ...]
-```
-
-禁止硬绑定：
-
-```text
-density == compressible
-pressure == incompressible
-```
-
-可压缩/不可压缩由**方程和 closure**决定，不是顶层 solver 开关。
-
----
-
-### 3.2 Physical / phase system
-
-例如：
-
-```text
-SingleFluid
-HomogeneousMultiphase
-OneFluidInterface
-EulerianEulerian
-EulerianLagrangian
-```
-
-它回答：
-
-> 系统中有哪些连续体/相/物理状态？
-
-它不负责选择：
-
-```text
-density / pressure
-RK / BDF
-SIMPLE / PIMPLE
-WENO / TENO
-```
-
----
-
-### 3.3 Coupling algorithm
-
-例如：
-
-```text
-none
-SIMPLE
-PISO
-PIMPLE
-Newton
-monolithic
-KKT
-```
-
-它回答：
-
-> 相互依赖的方程/约束如何达到一致？
-
-`SIMPLE/PISO/PIMPLE` 不得永久绑定到 pressure formulation。
-
-如果用户选择：
-
-```text
-formulation = density
-coupling = SIMPLE
-```
-
-框架不能因为“这不常见”而拒绝。
-
-只允许因为**实现能力不支持**而 fail fast。
-
----
-
-### 3.4 Time integration
-
-例如：
-
-```text
-Euler
-RK2
-SSPRK3
-RK4
-BDF2
-```
-
-它回答：
-
-> 时间导数怎么推进？
-
-它和 coupling 是不同层级。
-
----
-
-### 3.5 Spatial discretization
-
-例如：
-
-```text
-WENO3
-WENO5
-WENO7
-TENO5
-Central2
-Central4
-```
-
-通量构造/分裂又是另一选择：
-
-```text
-Rusanov
-Lax-Friedrichs
-Steger-Warming
-Roe
-HLLC
-```
-
-离散模块不得从 solver 名称推断 physical system。
-
----
-
-## 4. 不设置 compressible / incompressible 顶层开关
-
-禁止新增：
-
-```yaml
-compressible: true
-```
-
-或：
-
-```yaml
-flowType: incompressible
-```
-
-物理由方程决定。
-
-例如：
-
-```text
-ddt(rho) + div(rho U) = 0
-p = p(rho,T)
-```
-
-自然描述可压缩系统。
-
-例如：
-
-```text
-div(U) = 0
-rho = constant
-```
-
-自然描述不可压缩约束。
-
-框架不能因为这些方程自动替换用户选择的 formulation。
-
----
-
-## 5. 默认用户是专家
-
-SonicSolver 不负责阻止“物理上不聪明”的组合。
-
-Validator 只检查：
-
-> 当前实现能不能执行这套组合？
-
-允许的 fail-fast：
-
-```text
-WENO characteristic reconstruction 被选择，
-但 active EOS 没有提供所需 eigenstructure。
-
-SIMPLE 被选择，
-但系统没有 pressure-correction relation/equation。
-
-RK4 被选择，
-但 active algebraic constraint 没有 stage treatment。
-
-Monolithic KKT 被选择，
-但 distributed constraint row ownership 尚未实现。
-```
-
-禁止：
-
-```text
-用户选 pressure formulation -> 自动改成 PIMPLE
-用户选 density formulation -> 自动启用 PerfectGas compressible path
-```
-
----
-
-## 6. Equation 层的职责
-
-Equation 层只回答：
-
-> 正在解什么数学方程？
-
-目标形式：
-
-```text
-EquationSystem
-├── Mass
-├── Momentum
-├── Energy
-├── Phase equations
-├── Turbulence equations
-└── Constraints
-```
-
-Equation 不拥有全局 timestep lifecycle。
-
-方程应该由显式 term 组成：
-
-```text
-ddt(...)
-div(...)
-gradient(...)
-diffusion(...)
-source(...)
-constraint(...)
-algebraic closure
-```
-
-最终同一份 equation description 应同时服务：
-
-```text
-validation
-sonicSolver explain
-assembly
-execution
-```
-
-不要长期保留“一套只用于打印的 DSL + 一套完全独立的手写执行逻辑”。
-
----
-
-## 7. Source 模块规则
-
-Source module 只提供数学贡献。
-
-典型语义：
-
-```text
-source.evaluate(state, targetEquation, time)
-```
-
-或项目中已有的等价机制。
-
-例如：
-
-```text
-gravity -> momentum RHS
-MRF -> momentum RHS
-Lee -> phase mass + energy
-RPI -> wall/phase/energy
-surface tension -> momentum
-```
-
-Source module 禁止：
-
-```text
-推进全局时间
-运行 RK stages
-拥有 MPI barrier
-拥有主 equation lifecycle
-```
-
----
-
-## 8. 增加方程的模块规则
-
-增加 equation/constraint 的模块必须声明：
-
-```text
-unknowns
-new equations / constraints
-required fields
-required closures
-coupling relationships
-```
-
-例如 turbulence：
-
-```text
-adds: k, omega
-adds: k-equation, omega-equation
-contributes: mu_t closure
-```
-
-例如 EulerianEulerian：
-
-```text
-adds: per-phase state
-adds: phase mass/momentum/energy equations
-adds: interphase exchange
-```
-
-例如 DLM/KKT：
-
-```text
-adds: lambda
-adds: J u = U_b
-adds: J and J^T algebraic coupling
-```
-
----
-
-## 9. Coupling 规则
-
-Coupling algorithm 操作的是**已经声明好的 equations**。
-
-```text
-none:
-    不增加额外 consistency iteration
-
-SIMPLE:
-    predictor -> correction -> repeat/commit
-
-PISO:
-    predictor -> one/multiple correction passes
-
-PIMPLE:
-    outer nonlinear loop + PISO-like inner correction
-
-KKT:
-    primal + constraint coupled solve
-```
-
-Coupling 不得静默重定义物理方程。
-
----
-
-## 10. Time Integrator 规则
-
-Time integrator 应只知道：
-
-```text
-stage coefficients
-stage times
-which state is integrated
-how to request RHS/equation evaluation
-how to publish stage state
-```
-
-它不应该知道：
-
-```text
-WENO 内部实现
-MRF 实现
-IBM geometry
-MPI communicator
-具体 phase model 类名
-```
-
----
-
-## 11. Discretization 规则
-
-Discretization 只回答：
-
-> 一个数学 operator 怎么变成数值贡献？
-
-例如：
-
-```text
-div(momentumFlux)
-    -> WENO7
-    -> characteristic reconstruction
-    -> Steger-Warming
-```
-
-```text
-diffusion(mu,U)
-    -> Central2
-```
-
-```text
-ddt(Q)
-    -> RK4 stage relation / implicit matrix contribution
-```
-
-Discretization 不拥有全局时间循环。
-
----
-
-## 12. IBM 语义
-
-不同 IBM 方法必须按数学作用分类。
-
-### Ghost / ILW
-
-```text
-boundary closure
-```
-
-执行位置：
-
-```text
-physical boundary
--> halo
--> ghost/ILW reconstruction
--> spatial operator reads ghost state
-```
-
-### Explicit / fractional forcing
-
-根据实际算法属于：
-
-```text
-equation source contribution
-```
-
-或：
-
-```text
-post-predictor state correction
-```
-
-不能为了统一 API 假装二者完全一样。
-
-### DLM / KKT / fully implicit constraint
-
-```text
-adds unknown(s)
-adds constraint equation(s)
-changes coupled algebra
-```
-
-属于：
-
-```text
-Equation System + Coupling + Linear Algebra
-```
-
-不能拥有第二套 CFD timestep lifecycle。
-
----
-
-## 13. 并行语义是数值不变量
-
-Raw MPI 只能存在于 infrastructure/backend。
-
-### State / geometry / labels
-
-```text
-owner -> COPY -> replicas
-```
-
-禁止平均：
-
-```text
-Q
-geometry
-metrics
-cell type
-classification
-ownership metadata
-```
-
-### Shared numerical face
-
-一个物理 face 只有一个 canonical numerical flux：
-
-```text
-candidate information ready
--> one canonical F*
--> COPY F*
--> owner +F*
--> neighbour -F*
-```
-
-禁止两边独立算 F* 再平均。
-
-### Residual / source / load / constraint contribution
-
-```text
-local contributors
--> SUM
--> canonical owner
-```
-
-禁止把 SUM 改成 COPY/average。
-
----
-
-## 14. State 与 Workspace ownership
-
-每一种语义对象只有一个 authority。
-
-### Physical state
-
-禁止引入：
-
-```text
-第二份 Q authority
-重复 clocks
-重复 equation bindings
-重复 phase registries
-```
-
-### Solver workspace
-
-例如：
-
-```text
-FluxField
-Residual
-RK k1/k2/k3/k4
-linear-system workspace
-constraint solve workspace
-```
-
-属于 solver execution lifetime。
-
-不要重新塞回 `Field`。
-
----
-
-## 15. 当前源码的过渡映射
-
-当前代码仍处于迁移期，可以暂时这样理解：
-
-```text
-CompressibleAlgorithm
-    -> 当前 density-formulation driver
-    -> 长期不应与“compressible”绑定
-
-DensityBasedTime
-    -> 当前 explicit time integration
-
-DensityBasedRHS
-    -> 当前 explicit equation assembly executor
-
-Equation::Compressible::System
-    -> 当前 mass/momentum/energy equation bundle
-
-EulerianEulerian::PressureStepper
-    -> 当前混合了：
-       physical system
-       primary formulation
-       coupling
-       equation execution
-    -> 是长期拆分对象
-
-PatchWorkspace
-    -> solver-owned numerical workspace
-
-StateBundle
-    -> state composition / clock / equation binding
-
-ResolvedSimulationSystem
-    -> 当前 description/validation representation
-    -> 优先演化为 authoritative executable/explainable system
-```
-
-除非证明现有结构无法承载，否则不要新建平行的 `SimulationPlan` 大体系。
-
----
-
-## 16. 依赖主干
-
-目标依赖方向：
-
-```text
-Application / Composition
-        ↓
-Resolved Numerical System
-        ↓
-Algorithm / Coupling / Time
-        ↓
-Equation
-        ↓
-Discretization + Boundary
-        ↓
-Linear Algebra
-        ↓
-Runtime interfaces
-        ↓
-Infrastructure backend
-```
-
-Models 只提供：
-
-```text
-closures
-coefficients
-source terms
-new equations / constraints
-```
-
-Models 不拥有全局 solver lifecycle。
-
----
-
-## 17. `methods/` 规则
-
-`methods/` 只放 solver-independent math / geometry kernels。
-
-合适：
-
-```text
-polynomial math
-small matrix math
-geometry utility
-generic interpolation
-generic root finding
-```
-
-CFD-specific execution 最终应属于 solver：
-
-```text
-WENO/TENO convection
-scalar PDE transport lifecycle
-viscous PDE assembly
-time integration
-```
-
-但不要为了目录漂亮而制造 reverse dependency。
-
----
-
-## 18. IO 原则
-
-配置应表达独立概念，而不是 solver identity。
-
-目标：
-
-```yaml
-formulation:
-  type: density
-
-system:
-  type: eulerianEulerian
-
-coupling:
-  type: none
-
-time:
-  type: RK4
-
-numerics:
-  convection:
-    reconstruction: WENO7
-    flux: StegerWarming
-```
-
-物理模型属于 models：
-
-```yaml
-transport:
-  type: constant
-
-gravity:
-  enabled: true
-
-MRF:
-  enabled: false
-```
-
----
-
-## 19. Optional Model enable 统一规则
-
-```text
-block absent
-    -> disabled
-
-block present
-    -> enabled by default
-
-block present + enabled: false
-    -> configured but inactive
-```
-
-统一使用：
-
-```yaml
-enabled: true|false
-```
-
-不要混用：
-
-```text
-active
-switch
-on
-enable
-```
-
-不要在 cell loop 里每次判断 enabled；inactive model 应在 composition 阶段退出执行路径。
-
----
-
-## 20. Built-in Field Registration
-
-模型/方程自己声明 required field。
-
-例如：
-
-```text
-OneFluidInterface -> phi
-kOmegaSST -> k, omega
-EulerianEulerian -> phase states
-```
-
-用户只提供：
-
-```text
-initialization
-boundary condition
-model parameters
-```
-
-用户自定义 field 才显式注册。
-
-禁止按字段名字写硬编码 auto-register：
-
-```cpp
-if (name == "phi") ...
-```
-
----
-
-## 21. `sonicSolver explain` 是架构约束
-
-任何 executable configuration 都必须可以由**同一份 authoritative system description**逐层解释。
-
-### Level 1 — Global solution flow
-
-例如：
-
-```text
-Q^n
- ↓
-assemble R(Q)
- ↓
-dQ/dt = -R
- ↓
-RK4
- ↓
-Q^(n+1)
-```
-
-### Level 2 — Active equations
-
-```text
-Mass:
-ddt(rho) + div(massFlux) = 0
-
-Momentum:
-ddt(rhoU)
-+ div(momentumFlux)
-+ diffusion(mu,U)
-= gravity + MRF + IBM
-
-Energy:
-ddt(rhoE)
-+ div(energyFlux)
-+ diffusion(k,T)
-= energySource
-```
-
-### Level 3 — Added equations / constraints / coupling
-
-```text
-Coupling: none / SIMPLE / PISO / PIMPLE
-Constraint: DLM/KKT
-```
-
-### Level 4 — Time integration
-
-```text
-Euler / RK2 / SSPRK3 / RK4 / ...
-```
-
-### Level 5 — Operator discretization
-
-```text
-div(momentumFlux)
-  reconstruction : WENO7
-  variable space : characteristic
-  flux split     : StegerWarming
-```
-
-### Level 6 — Boundary / parallel assembly
-
-```text
-Ghost IBM:
-physical BC -> halo -> ILW -> operator
-
-Shared face:
-candidate -> canonical F* -> COPY -> +/- assembly
-
-GlobalDof:
-local residual -> SUM -> owner
-```
-
-如果 Explain 不能按这个顺序说明 case，说明 runtime architecture 仍然在混层。
-
----
-
-## 22. 禁止 hidden fallback
-
-禁止静默替换：
-
-```text
-WENO7 -> Rusanov
-StegerWarming -> LaxFriedrichs
-PIMPLE -> SIMPLE
-density -> pressure
-generic EOS -> PerfectGas
-```
-
-不支持就 fail fast，并明确说明缺少什么 capability。
-
----
-
-## 23. 数值重构验收
-
-结构重构不能因为：
-
-```text
-build 成功
-不 crash
-代码更漂亮
-```
-
-就算完成。
-
-必须保护 frozen numerical baseline。
-
-数值路径修改至少比较：
-
-```text
-dt
-stage times
-mass
-momentum
-energy
-rho/p extrema
-norms
-canonical face behavior
-GlobalDof behavior
-```
-
-出现 regression 时寻找**第一个不同的 checkpoint**：
-
-```text
-initial Q
-dt
-boundary-ready Q
-candidate flux
-canonical flux
-directional residual
-local residual
-global residual
-stage Q
-```
-
----
-
-## 24. 重构优先级
-
-默认：
-
-```text
-delete
->
-simplify
->
-reuse
->
-add abstraction
-```
-
-不要为了“架构感”新建无必要的：
-
-```text
-Manager
-Adapter
-Context
-Registry
-Service
-Descriptor
-Coordinator
-Facade
-Strategy
-```
-
-只有当它代表真实数学概念、消除真实依赖、或支持多个真实实现时才允许新增抽象。
-
----
-
-## 25. 注释规则
-
-注释只解释：
-
-```text
-WHY
-MATHEMATICAL MEANING
-OWNERSHIP
-LIFECYCLE
-PARALLEL INVARIANT
-```
-
-好：
-
-```cpp
-// One physical interface owns one canonical F*.
-// Replicas copy it; they never average independent flux evaluations.
-```
-
-差：
-
-```cpp
-// Loop over faces.
-```
-
----
-
-## 26. 每次非平凡修改必须汇报
-
-```text
-1. 影响哪一层
-2. 属于“加项 / 加方程 / 改求解方式”中的哪一类
-3. ownership before/after
-4. execution order before/after
-5. public API before/after
-6. dependency before/after
-7. MPI/parallel semantics 是否变化
-8. numerical semantics 是否变化
-9. regression tests
-10. deferred issues
-```
-
----
-
-## 27. Agent 编码前必须回答
-
-```text
-这是哪一层？
-
-它是：
-1. 加一个 term？
-2. 加 equation/constraint？
-3. 改怎么解 equation？
-
-当前调用链是什么？
-谁拥有 state？
-谁拥有 workspace？
-是否改变 stage timing / flux / residual / MPI sync？
-现有架构能否直接表达，还是确实需要新 abstraction？
-```
-
----
-
-## 28. Hard Prohibitions
-
-禁止：
-
-```text
-重新出现 single/multi 两套 density lifecycle
-把 EulerianEulerian 永久绑定 pressure formulation
-把 SIMPLE/PISO/PIMPLE 永久绑定 pressure formulation
-把 RK 永久绑定 density formulation
-把 compressible/incompressible 变成必选 solver family
-用 fallback 掩盖不支持组合
-在 equation/discretization 中直接写 MPI implementation
-平均 canonical state/geometry/face flux identity
-把 FluxField/Residual stage workspace 塞回 Field
-创建第二个 physical-state authority
-继续扩展只用于打印、无法驱动 execution 的 Equation DSL metadata
-```
-
----
-
-## 29. 成功标准
-
-SonicSolver 的 case 最终应被理解为：
-
-```text
-Primary variables
-      +
-Equations
-      +
-Additional term/equation/constraint contributions
-      +
-Coupling
-      +
-Time integration
-      +
-Discretization
-      +
-Runtime execution
-```
-
-而不是：
-
-```text
-choose one pre-packaged solver name
-```
-
----
-
-## 30. Built-in Time Recipes
-
-时间算法采用不可变的 built-in recipe：
-
-```text
-forwardEuler
-SSPRK3
-classicalRK4
-```
-
-用户选择完整 recipe，不单独设置 stage 数或 explicit/implicit flag。方程层只描述
-`ddt/div/diffusion/source/constraint`；`ResolvedSimulationSystem::timeRecipe`
-是时间方法与 stage 数的唯一 authority，`SolvePlanner` 只按 recipe topology 和
-stageCount 生成 Plan，`Time::Explicit` 只实现单 stage 数学。
-
-```text
-Equation-driven
-    + Recipe-compiled
-    + Plan-executed
-```
-
-禁止恢复 `TimeScheme`、`explicitStageCount`、`ddtDispatch`，也禁止创建
-`ExplicitSolver`、`ImplicitSolver`、`RK4Solver` 等全局 lifecycle 类型。
-
----
-
-## 31. IBM 壁面测试采用 No-slip
-
-用户于 2026-10-08 明确要求：后续 IBM 壁面测试统一采用 no-slip，不再以
-Euler/slip 圆柱算例作为壁面物理验收。
-
-- Ghost 当前使用显式 `wallClosure: stationaryNoSlipAdiabatic`，关闭 Euler ILW，
-  并启用该实现要求的黏性离散；以 `cylinderFlowViscousGhost` 为配置参考。
-- Forcing / projection / DLM / KKT 按各自数学实现施加无滑移壁面速度目标，
-  不给这些方法套用 Ghost 专属的 wallClosure。
-- 不支持 no-slip 的 MPI、移动壁面或模块组合明确标为 Unsupported，
-  不得静默改用 slip，也不得仅增加 capability 标记宣称支持。
-- 旧 slip 配置、输出和冻结记录仅保留为历史对照；迁移测试时分别记录壁面数学变化
-  与架构变化，不覆盖旧基线或宣称两种壁面应有相同数值结果。
-
-
-## 32. 测试路径（用户于 2026-10-09 明确要求）
+### 32. 测试路径
 
 所有求解器测试、诊断和对照实验必须在仓库 `test/` 目录内执行。
 
@@ -1198,7 +92,7 @@ Euler/slip 圆柱算例作为壁面物理验收。
 - 已有正式算例、冻结基线和用户修改不得被诊断测试覆盖。
 
 
-## 33. 回归与诊断报告必须逐例说明设置（用户于 2026-10-09 明确要求）
+### 33. 回归与诊断报告必须逐例说明设置
 
 报告不能只列算例名称、通过数量和结论。每个实际运行的算例必须说明：
 
@@ -1215,7 +109,7 @@ Euler/slip 圆柱算例作为壁面物理验收。
 设置以实际使用的配置和运行日志为准，不凭算例名称或旧报告推测。缺省/继承设置须如实标注；不适用的项目写明不适用。后续报告沿用这些要求，不为补齐说明而改动算例或数值算法。
 
 
-## 34. Native IO 单目录与注册身份（用户于 2026-10-11 明确要求）
+### 34. Native IO 单目录与注册身份
 
 文件结构与 IO object 对应。solver 配置全部放在 `solvers/`，object 为 `solver`；models、fields、mesh 使用自己的同名目录和 object。每个 object 目录只有一个 `type: registry` 入口。不得再新建 state/、equations/、algorithms/ 等 solver 子目录。
 
@@ -1227,3 +121,119 @@ Euler/slip 圆柱算例作为壁面物理验收。
 - 显式 file reference 必须直接位于对应 object 目录；拒绝跨 object、路径逃逸、重复文件引用（含规范化路径和 symlink）、第二份 registry。注册的缺失文件报错，不搜索替代文件。
 - EOS/thermo/transport、IBM、turbulence 和物理 source 由 models 注册；ILW 等 solver 数值配置由 solver 注册。CLI init、writer、正式算例与测试工具遵守同一契约。
 - 历史冻结输入只保留作对照。旧式文件头/分散布局需显式转换，生产 reader 不提供 hidden fallback。迁移输入格式不改变数学 ownership、storage、clock、执行顺序或并行语义。
+
+
+### 35. 测试执行由用户指定
+
+后续代码修改默认不运行测试、回归、诊断实验或架构检查脚本；需要测试时由用户指定具体算例。此要求优先于前文及技能中默认自动测试流程。不删除现有测试或历史证据，不把未测试修改写成已通过验证。获得测试授权后仍遵守 test/ 路径与逐例报告规则。构建和测试分开报告；文档修改无需构建。
+
+### 35.1　算例与结果的本地留存
+
+- 默认只发布求解器代码和开发规则。未经用户另行指定，不向 GitHub 上传算例、网格、测试输入、计算输出、验收报告或结果包。合并前按目标分支核对完整差异，防止历史提交夹带算例。
+- 每轮验收在本地保留所有正式验收算例的设置、网格或可复现的网格生成输入，保留一份含云图、对照指标、适用范围及失败项的 PDF。仅为一个最复杂的代表算例保留完整数值结果，优先按实际参与耦合的物理过程选择，在报告中写明选择理由。用户指定留存对象时从其指定。
+- 先核实报告、算例设置和代表结果能够读取，再清理本轮自行产生的其余数值场、重复压缩包和临时输出。保留必要的逐例文字记录。不得删除用户原件、正式测试源码或已冻结的历史基线。
+
+## 五、开发与交付
+
+### 36. 架构审阅与任务提示词
+
+每次生成或更新开发任务提示词前，必须重新阅读 `src/ARCHITECTURE.md`，核对最新相关报告和现役源码，不仅依赖聊天历史。用户调整设计时同步架构文档，区分目标、当前实现和未验收能力。
+
+核心目标是“控制层将预制方程/模型/算法展开为四轴，核心执行实际通用数学与数值操作”，不是不断扩展物理专用执行器。旧代码可以重写；保留数学算法、数值语义和证据，不强制保留旧接口/类/调用链。替代路径接通后删除旧生产路径，不新增身份包装或长期双体系。
+
+### 37. 源码注释与接口出口
+
+参考 OpenFOAM v1912 公开头文件的组织方式，把用途、调用契约与实现分开。沿用 SonicSolver 的 Doxygen 写法。
+
+- 每个生产源文件用 `@file` 和 `@brief` 写明实际职责。跨模块入口在声明它的头文件说明。只有翻译单元内部使用的 helper 保持内部可见，无需为了文档增加导出函数、包装类或改变 ABI。
+- 查阅接口时，应能知道传入什么、结果在哪里、谁拥有存储、哪一步可以读。对有歧义的参数写 `@param[in]`、`@param[out]` 或 `@param[in,out]`。返回值需要解释时用 `@return`。就地写回的 void 接口说明实际被改动的对象。数值量在相关处注明单位、方向、位置和尺度。
+- 只在相关处写明前置条件、错误行为、状态版本、边界及 halo 准备、工作区寿命、共享面方向与 COPY/SUM 语义。短小同族方法可以共用契约，具体差异写在对应方法旁。实现注释解释数学取舍或执行约束，避免重复签名和逐行翻译。
+- 文档对应当前真正执行的接口。制造解、诊断导数和实验替代算法须与生产写回区分。改变接口或数值语义时同步更新声明、源码导航及相关示例。不得为文档引入新的执行入口。
+
+### 38. 算法、公式与代码实现报告
+
+新增、修改或替换数值算法时，默认随代码在 `docs/` 新建或更新中文算法报告。修正数值错误、优化或重构算法实现也适用。小改动可在原报告补写对应章节。交付时提供报告链接。
+
+报告应让读者能从物理问题推到公式，再沿源码找到实际执行和写回位置。按改动范围说明以下内容。
+
+1. **问题与思路**　用一个具体例子解释原方法的局限、修改原因、目标和适用条件，说明哪些量已知、哪些量需要求解。
+2. **公式与推导**　从控制方程或约束推到实际离散公式，定义符号、单位、坐标方向、尺度和假设。说明关键近似、精度来源、稳定性限制与失效条件。参考文献公式与本项目改动应区分清楚。
+3. **公式如何落到代码**　将关键公式对应到生产文件、函数和变量，给出源码链接。沿配置、绑定、求值、写回和下游读取解释调用顺序。按第 26 条说明修改前后的职责、接口、状态与工作区归属、并行及数值语义。标明复用或补充的数学内核。
+4. **配置与使用**　给出最小配置或可用算例链接，写清默认值、可选参数、支撑要求、不支持的组合及原因。
+5. **证据与局限**　分别列出理论目标、实际实现、构建结果与数值验收。按第 35 条只运行用户指定的算例，未运行时明确标注。已运行的按第 33 条链接 `test/` 下的逐例报告，保留失败记录和基线差异，区分局部精度、整机短步与全场收敛。列明未实现或未验收的内容及原因。
+
+三维 ILW 示例见[算法、公式与代码实现](docs/ilw-3d-20261219.md)、[边界配置](docs/boundary-io.md)和[逐例验收报告](test/ilw3d/README.md)。
+
+## 源码讲解与读者上下文规范
+
+用户是求解器的数学与架构设计者，具有 CFD、流体力学和数值分析基础，但应将其视为 C++ 初学者。
+
+禁止假定用户熟悉当前源码中的类、函数、成员变量、文件路径和调用关系。即使这些内容由 Agent 在本轮任务中刚刚创建，也必须从零介绍。
+
+### 1. 代码名称首次出现时必须解释
+
+每个重要的类、结构体、函数、成员变量首次出现时，必须说明：
+
+- 中文含义及其类型：它是类、函数、变量、枚举还是结构体？
+- 为什么需要它？它解决什么问题？
+- 它在数学上对应什么公式、变量或算法步骤？
+- 它属于哪个模块，由谁创建、持有和调用？
+- 它的输入是什么，输出是什么？
+- 它是否修改物理场、工作区、状态版本或执行计划？
+
+不得连续罗列多个未经解释的英文代码名称。
+
+### 2. 必须提供实际调用链
+
+对于新增或修改的执行流程，必须从生产程序入口出发，按照真实执行顺序解释：
+
+1. 谁调用了当前函数。
+2. 当前函数接收了什么数据。
+3. 当前函数内部完成了什么计算。
+4. 计算结果存在哪里。
+5. 下一个函数如何读取这些结果。
+6. 最终如何更新物理场。
+
+调用关系、数据依赖关系、对象所有权和类继承关系必须明确区分，不得混用。
+
+对于复杂调用链，应绘制流程图，并在每个节点同时标注中文职责与实际函数名称。
+
+### 3. 数学公式与源码逐一对应
+
+讲解算法时，先给出数学公式，再给出对应的实际源码片段。
+
+对源码中的关键语句逐行添加中文解释，并说明每个变量对应的数学符号。
+
+可以使用简化伪代码辅助理解，但必须明确标注伪代码与真实生产源码的区别。
+
+### 4. 说明新增类和函数的必要性
+
+对于本轮新增的类、函数、接口和状态，必须解释：
+
+- 原有接口为什么不能直接复用？
+- 为什么将该职责放在当前模块？
+- 是否存在更简单的实现？
+- 是否引入新的模块依赖或专用执行路径？
+- 是否符合 WHAT / STATE / HOW / WHICH 四轴作为唯一权威的原则？
+
+不能仅仅因为代码能够编译运行，就认为架构设计合理。
+
+### 5. 报告的阅读标准
+
+报告应当具有教材式的连贯性。读者不需要提前阅读整个仓库，也不需要查找每个英文函数名，就能够理解本轮数学算法、软件架构及实际实现。
+
+报告必须帮助用户建立完整的心智模型，而不是仅仅记录 Agent 自己完成了哪些工作。
+
+不限制报告长度。不得为了追求简洁而省略理解所必需的中间步骤。
+
+### 6. 文档的维护
+
+每次修改代码，随本轮报告同步更新受影响的长期文档。聊天优先讲清算法和架构，用已有证据说明结论与适用范围。详细讲解放在下列文档中，交付时提供链接。
+
+| 文档 | 职责 |
+|---|---|
+| [架构](src/ARCHITECTURE.md) | 四轴设计原则、模块分工、所有权和当前能力边界 |
+| [数学](docs/MATHEMATICS.md) | 物理方程、数值算法和完整推导 |
+| [数据流](docs/DATA_FLOW.md) | 从读取 YAML 到最终求解和写回的实际调用链 |
+| [源码教程](docs/CODE_GUIDE.md) | 从 `main()` 逐层讲解类、函数和变量，深入 WENO、ILW、压力矩阵和 Ghost 重构 |
+| [维护与验证记录](docs/CHANGELOG.md) | 每轮改动、构建、数值证据与未验收范围 |

@@ -2,15 +2,15 @@
 /// @brief Bind selected Equation AST occurrences to spatial numerical providers.
 
 #include "SF_numericalCompiler.h"
-#include "SF_methodObjects.h"
-#include "SF_solvePlan.h"
-#include "SF_providerResolver.h"
-#include "SF_stateRealization.h"
+#include "SF_block.h"
+#include "SF_config.h"
+#include "SF_numericalSelection.h"
+#include "SF_scalarMethod.h"
+#include "core/system/SF_operationIds.h"
 
 #include <algorithm>
-#include <functional>
+#include <cmath>
 #include <stdexcept>
-#include <tuple>
 
 namespace SF::System::NumericalCompiler {
 namespace {
@@ -20,225 +20,428 @@ void appendUnique(std::vector<std::string>& values,std::string value) {
         values.push_back(std::move(value));
 }
 
-struct SelectedFormula {
-    std::string formula;
-    std::string execution;
-    std::string output;
-    std::string method;
-    bool primitiveSourceRequired = false;
-    std::string residualWorkspace;
-};
-
-std::vector<SelectedFormula> selectFormulas(
-        const CompiledExecutionProgram& program) {
-    std::vector<SelectedFormula> selected;
-    for (const auto& step:program.steps) {
-        if (step.spatialTerms) {
-            for (const auto& call:step.calls)
-                selected.push_back({call.equation,step.source.equation,
-                                    call.target,step.equationMethod,step.primitiveSourceRequired,step.residualWorkspace});
-        } else if (!step.sourceMathInputs.empty()) {
-            for (const auto& formula:step.sourceMathInputs)
-                selected.push_back({formula,step.source.equation,
-                    step.source.target.symbol,step.equationMethod,step.primitiveSourceRequired,step.residualWorkspace});
-        }
-        // Other methods own their local numerical realization. The spatial
-        // compiler consumes the method's declared residual/source input set.
-    }
-    return selected;
-}
-
-std::string symbolAt(const FormulaExpr& expression,std::size_t index,
-                     const Equation& formula,const std::string& path) {
-    if (expression.arguments.size()<=index
-        || expression.arguments[index].kind!=FormulaExpr::Kind::Symbol)
-        throw std::runtime_error("Equation '"+formula.id+"' occurrence '"+path
-            +"' has an unsupported non-symbol operator operand.");
-    return expression.arguments[index].name;
-}
-
 } // namespace
+
+void resolveSpatialInputs(const FDM::SolverConfig& config,CompiledNumericalSystem& system,
+                          bool parallel,std::size_t sourceMeshes,const RuntimeRequirements& runtime,
+                          const CompiledExecutionProgram& execution) {
+    const bool serialSinglePatch=!parallel && sourceMeshes==1;
+    const bool packedConservative=requiresProvider(runtime,"flow.conservative");
+    const auto backend=config.pressure.linear.pressure.backend;
+    if(backend==FDM::LinearBackend::EigenSimplicialLDLT || backend==FDM::LinearBackend::Native) {
+        if(config.pressure.linear.pressure.solutionPrecision==FDM::SolutionPrecision::Compensated
+           && !system.immiscible)
+            throw std::invalid_argument("solutionPrecision compensated requires a face pressure update that consumes both solution parts.");
+        if(requiresOperation(runtime,OpIds::IbmKktSolve))
+            throw std::invalid_argument("IBM KKT has an indefinite saddle-point matrix. The selected scalar backend requires SPD.");
+        if(requiresOperation(runtime,OpIds::EePressureSolve) ||
+           (packedConservative && requiresOperation(runtime,OpIds::PressureSolve)))
+            throw std::invalid_argument("This pressure assembly does not supply the stable GlobalDof row identities required by the selected scalar backend.");
+    }
+    config.validateThermophysicalProjection();
+    const auto* thermo=config.thermophysical.get();
+    system.thermophysical=config.thermophysical;
+    const auto& exterior=config.boundaries;
+    if (config.numerics.smoothFlux==FDM::SmoothFlux::Central6) {
+        const auto* recipe=findUniqueRecipe(system,FDM::TermRole::Convection);
+        if (!packedConservative || !thermo || thermo->selection.equationOfState!="perfectGas" ||
+            requiresOperation(runtime,OpIds::PressurePrepare) || !recipe || recipe->fdWeno() ||
+            recipe->convection()!=FDM::ConvectionScheme::TENO6)
+            throw std::invalid_argument("smoothFlux central6 needs a TENO6 characteristic stencil and explicit perfectGas Euler convection.");
+        if (!serialSinglePatch || config.ibm.enabled || exterior.periodic)
+            throw std::invalid_argument("smoothFlux central6 requires one serial Cartesian patch without immersed cuts or periodic replicas.");
+    }
+    if (const auto& limiting=config.numerics.positivity) {
+        if (!(limiting->reserve>0. && limiting->reserve<1.))
+            throw std::invalid_argument("numerics/positivity/reserve must be strictly between zero and one.");
+        if (!packedConservative || !thermo || thermo->selection.equationOfState!="perfectGas"
+            || requiresOperation(runtime,OpIds::PressurePrepare))
+            throw std::invalid_argument("convexFlux needs an explicit perfectGas Euler residual without pressure corrections.");
+        const auto method=system.time.recipe.id();
+        if (method!=FDM::TimeRecipeId::ForwardEuler && method!=FDM::TimeRecipeId::SSPRK3)
+            throw std::invalid_argument("convexFlux needs forwardEuler or SSPRK3: each stage must be a convex combination of Euler updates.");
+        if (!(system.dt.cfl>0. && system.dt.cfl<=0.5))
+            throw std::invalid_argument("convexFlux needs 0 < CFL <= 0.5 for the directional Lax-Friedrichs splitting bound.");
+        const auto* recipe=findUniqueRecipe(system,FDM::TermRole::Convection);
+        if (!recipe || recipe->fdWeno() || recipe->convection()==FDM::ConvectionScheme::Upwind1)
+            throw std::invalid_argument("convexFlux needs characteristic StateWENO left and right states before the numerical flux.");
+        if (!serialSinglePatch || config.ibm.enabled || exterior.periodic)
+            throw std::invalid_argument("convexFlux needs both physical endpoints of each face on one serial patch without IBM or periodic replicas.");
+        for (const auto& term:system.operators)
+            if (term.equationMethod=="ConservativeResidual" && term.operation!=Math::Op::Div)
+                throw std::invalid_argument("convexFlux only bounds Euler face contributions, not "+
+                    term.formulaId+"/"+term.occurrence+" at "+term.callOccurrence+".");
+        for (const auto* output:{"rho","rhoU","rhoE"})
+            if (std::none_of(system.operators.begin(),system.operators.end(),[&](const auto& term) {
+                return term.equationMethod=="ConservativeResidual" && term.operation==Math::Op::Div
+                    && term.recipe && term.recipe->role()==FDM::TermRole::Convection && term.output==output;
+            })) throw std::invalid_argument(std::string("convexFlux missing Euler flux divergence for ")+output+".");
+    }
+    for(const auto& [name,selection]:exterior.patchReconstruction)
+        if(selection.usesDiffusionParity())
+            throw std::invalid_argument(name+": DiffusionParity requires a single selection for all active scalar faces");
+    if(exterior.reconstruction.usesDiffusionParity()) {
+        if(!serialSinglePatch || packedConservative || system.pressureOperator || system.phaseOperator ||
+           config.ibm.enabled || exterior.periodic || !exterior.patchReconstruction.empty() || exterior.reconstruction.order)
+            throw std::invalid_argument("DiffusionParity needs a serial scalar patch with physical planes, no IBM, order or patches");
+        bool consumed=false;
+        for(const auto& call:execution.steps) {
+            if(!call.halo.storage() && std::none_of(call.physicalResources.begin(),call.physicalResources.end(),
+                    [](const auto& port){return port.fields && port.fields->boundaryRequired;})) continue;
+            const auto* scalar=std::any_cast<CompiledScalarEquation>(&call.providerContract);
+            if(!scalar || !scalar->supportsDiffusionParity())
+                throw std::invalid_argument(call.source.occurrence+": DiffusionParity needs a pure constant scalar diffusion stage with a nodal Central2 or Central6 stencil");
+            consumed=true;
+        }
+        if(!consumed) throw std::invalid_argument("DiffusionParity has no active scalar diffusion stencil");
+    }
+    if(system.pressureOperator) {
+        const auto check=[&](const auto& boundaries) {
+            for(const auto& bc:boundaries) {
+                const auto method=exterior.reconstructionFor(bc.name);
+                if(bc.type!=EMPTY && method.usesTaylor())
+                    throw std::invalid_argument(bc.name+": "+FDM::toString(method.method)+
+                        " has no Cell velocity-pressure boundary operation. Select a supported wall law explicitly.");
+            }
+        };
+        check(exterior.velocity);
+        check(exterior.pressure);
+    }
+    for(const auto& patch:exterior.fixedStates) {
+        patch.validate();
+        const auto source=patch.name+": fixedState ";
+        if(!packedConservative || !thermo || thermo->selection.equationOfState!="perfectGas" ||
+           !findUniqueRecipe(system,FDM::TermRole::Convection) || requiresOperation(runtime,OpIds::PressurePrepare))
+            throw std::invalid_argument(source+"needs an explicit single-fluid perfectGas Euler convection update");
+        if(exterior.reconstructionFor(patch.name).method!=FDM::ExteriorReconstruction::Method::Linear ||
+           findUniqueRecipe(system,FDM::TermRole::Diffusion))
+            throw std::invalid_argument(source+"only publishes prescribed Euler states with Linear exterior extension, no viscous gradients");
+        if(!serialSinglePatch || config.ibm.enabled || exterior.periodic)
+            throw std::invalid_argument(source+"needs a complete serial face without immersed or periodic intersections");
+    }
+    for(const auto& patch:exterior.characteristics) {
+        const auto method=exterior.reconstructionFor(patch.name);
+        if(!packedConservative || !serialSinglePatch || !thermo ||
+           thermo->selection.equationOfState!="perfectGas" || thermo->selection.thermo!="hConst" ||
+           (method.method!=FDM::ExteriorReconstruction::Method::Linear && !method.usesILW()))
+            throw std::invalid_argument(patch.name+": characteristics require serial perfectGas+hConst and Linear or ILW");
+        if(method.usesILW()) {
+            if(!FDM::isILWAccuracy(method.order) || !findUniqueRecipe(system,FDM::TermRole::Convection) ||
+               std::any_of(system.operators.begin(),system.operators.end(),
+                   [](const auto& op){return op.operation==Math::Op::Source;}))
+                throw std::invalid_argument(patch.name+": characteristic ILW needs convection and no unbound source terms");
+            if(config.turbulence.enabled && config.turbulence.family!=FDM::TurbulenceFamily::DNS &&
+               (config.turbulence.stageConservativeTransport || config.turbulence.fixedVolumeTransport ||
+                config.turbulence.model!=FDM::TurbulenceModelKind::kOmegaSST))
+                throw std::invalid_argument(patch.name+": characteristic ILW needs available once-step SST viscosity");
+            if(config.ibm.enabled && config.ibm.boundaryReconstruction.motion.moving())
+                throw std::invalid_argument(patch.name+": characteristic ILW needs fixed interior support");
+        }
+        if(patch.kind==FDM::CharacteristicPatch::Kind::NonReflectingOutlet &&
+           !(patch.normalVelocity>0. && patch.normalVelocity<std::sqrt(thermo->gamma*thermo->gasConstant*patch.temperature)))
+            throw std::invalid_argument(patch.name+": reference outlet must be subsonic and outward");
+        if(const auto& mean=patch.meanPressure)
+            if(patch.kind!=FDM::CharacteristicPatch::Kind::NonReflectingOutlet ||
+               !(mean->target>0. && mean->relaxationTime>0.) ||
+               !std::isfinite(mean->target) || !std::isfinite(mean->relaxationTime))
+                throw std::invalid_argument(patch.name+": nonReflectingOutlet requires finite positive meanPressure and relaxationTime");
+    }
+    int boxHaloWidth=0;
+    if(packedConservative) {
+        const auto* diffusion=findUniqueRecipe(system,FDM::TermRole::Diffusion);
+        if(diffusion && diffusion->diffusion()==FDM::ViscousScheme::Central6) {
+            // 对跨面点对，速度还读取横移 ±s，材料系数只在法向端点取值。
+            const auto zeroGradient=[&](const auto& conditions) {
+                bool active=false;
+                for(const auto& bc:conditions) if(bc.type!=EMPTY) {
+                    if(bc.type!=ZERO_GRADIENT ||
+                       exterior.reconstructionFor(bc.name).method!=FDM::ExteriorReconstruction::Method::Linear)
+                        return false;
+                    active=true;
+                }
+                return active;
+            };
+            const bool constant=sourceMeshes==1 && !config.ibm.enabled && !exterior.periodic
+                && exterior.characteristics.empty() && exterior.fixedStates.empty()
+                && std::all_of(exterior.thermal.begin(),exterior.thermal.end(),
+                    [](const auto& bc){return bc.type==ThermalBCType::Empty;})
+                && zeroGradient(exterior.density) && zeroGradient(exterior.velocity) && zeroGradient(exterior.pressure);
+            if(!serialSinglePatch && !constant)
+                throw std::runtime_error("CENTRAL6 distributed edge support needs one conformal Cartesian source, Linear zeroGradient on all active rho/U/p faces, no periodic/immersed cuts or other thermal and coupled writers.");
+            if(constant)boxHaloWidth=diffusion->haloWidth();
+            if(system.eddyTransport && (system.eddyTransport->stress || system.eddyTransport->heatPerViscosity))
+                system.eddyHaloWidth=diffusion->haloWidth();
+            system.halo.axial=std::max(system.halo.axial,diffusion->haloWidth());
+        }
+    }
+    // The fitted Euler law is the stationary reflection-symmetric planar case.
+    // Other packed laws require a coupled characteristic or viscous closure.
+    const auto symmetric=[&](const auto& conditions,const std::string& patch) {
+        return std::any_of(conditions.begin(),conditions.end(),
+            [&](const auto& bc){return bc.name==patch && (bc.type==SYMMETRY || bc.type==SLIP_WALL);});
+    };
+    const auto verifyEulerWall=[&](const auto& conditions) {
+        for(const auto& bc:conditions) {
+            if(bc.type==EMPTY || !exterior.reconstructionFor(bc.name).usesILW()) continue;
+            const bool extraEnergy=std::any_of(exterior.thermal.begin(),exterior.thermal.end(),
+                [&](const auto& thermal){return thermal.name==bc.name && thermal.type!=ThermalBCType::Empty;});
+            const bool otherTerms=std::any_of(system.operators.begin(),system.operators.end(),
+                [](const auto& op){return (op.recipe && op.recipe->role()==FDM::TermRole::Diffusion) || op.operation==Math::Op::Source;});
+            if (!thermo || thermo->selection.equationOfState!="perfectGas" || otherTerms || extraEnergy
+                || !findUniqueRecipe(system,FDM::TermRole::Convection)
+                || (bc.type!=SYMMETRY && bc.type!=SLIP_WALL) || !symmetric(exterior.density,bc.name)
+                || !symmetric(exterior.velocity,bc.name) || !symmetric(exterior.pressure,bc.name))
+                throw std::runtime_error("Packed exterior "+bc.name+
+                    ": ILW supports the stationary planar Euler wall with symmetric rho, U and p; "
+                    "use a coupled characteristic law for open boundaries. "
+                    "The existing fitted method is ConstrainedTaylor.");
+        }
+    };
+    verifyEulerWall(exterior.density);
+    verifyEulerWall(exterior.velocity);
+    verifyEulerWall(exterior.pressure);
+    if(system.eddyTransport && system.eddyTransport->heatPerViscosity) {
+        for(const auto& bc:exterior.thermal)
+            if(bc.type==ThermalBCType::HeatFlux && bc.value!=0.)
+                throw std::invalid_argument("Prescribed heat flux at "+bc.name+
+                    " requires the local effective conductivity in the thermal boundary gradient before turbulent heat feedback");
+    }
+    for(const auto& bc:exterior.thermal)
+        if(bc.type!=ThermalBCType::Empty && exterior.reconstructionFor(bc.name).usesILW())
+            throw std::runtime_error("Packed thermal "+bc.name+
+                ": ILW needs the coupled energy compatibility relation; ConstrainedTaylor performs thermal reconstruction with EOS.");
+    if(std::find(config.sources.enabled.begin(),config.sources.enabled.end(),FDM::SourceKind::WallHeat)!=config.sources.enabled.end())
+        for(const auto& boundary:exterior.thermal) if(boundary.type==ThermalBCType::HeatFlux)
+            for(const auto& source:config.sources.wallHeat)
+                if(source.coupleEnergy && (source.patch==boundary.name || source.patch=="all"))
+                    throw std::runtime_error("Heat flux already enters via the thermal boundary: "+boundary.name);
+    for (const auto& wall:exterior.velocity) {
+        if (!packedConservative || wall.type!=SLIP_WALL
+            || exterior.reconstructionFor(wall.name).usesTaylor()) continue;
+        const auto* convection=findUniqueRecipe(system,FDM::TermRole::Convection);
+        const auto* diffusion=findUniqueRecipe(system,FDM::TermRole::Diffusion);
+        const bool source=std::any_of(system.operators.begin(),system.operators.end(),
+            [](const auto& term){return term.operation==Math::Op::Source;});
+        const auto& patch=wall.name;
+        // 所有左右态特征面共用几何壁压强通量和逐层奇偶延拓。黏性半体积仍限已接通的组合。
+        if (!serialSinglePatch || !thermo || thermo->selection.equationOfState!="perfectGas"
+            || !convection || convection->convection()==FDM::ConvectionScheme::Upwind1
+            || convection->fdWeno() || source
+            || std::any_of(exterior.velocity.begin(),exterior.velocity.end(),
+                [&](const auto& bc){return bc.type!=EMPTY && exterior.reconstructionFor(bc.name).usesTaylor();})
+            || (diffusion && (convection->convection()!=FDM::ConvectionScheme::WENO5 ||
+                              diffusion->diffusion()!=FDM::ViscousScheme::Central2)))
+            throw std::runtime_error("Linear slipWall "+patch+
+                ": conservative half-cells require serial single-patch PerfectGas StateWENO, "
+                "no active sources or Taylor exterior reconstruction. Viscous half-cells need WENO5 and Central2.");
+    }
+    const auto ghost = config.ibm.enabled ? config.ibm.boundaryReconstruction : FDM::GhostReconstruction{};
+    auto strategy = config.ibm.enabled ? config.ibm.nearWallFlux : FDM::IBMNearWallFlux::None;
+    if (ghost.usesEulerILW() || ghost.usesViscousCompatibility())
+        strategy = FDM::IBMNearWallFlux::ClosedStencil;
+    if (ghost.usesViscousCompatibility() && !config.ibm.wallTemperature) {
+        if(packedConservative || !system.pressureOperator || !serialSinglePatch || ghost.motion.moving() || exterior.periodic)
+            throw std::invalid_argument("Mechanical Ghost samples require a fixed serial U,p response without a periodic seam");
+    } else if (ghost.usesViscousCompatibility()) {
+        const auto* convection=findUniqueRecipe(system,FDM::TermRole::Convection);
+        const auto* diffusion=findUniqueRecipe(system,FDM::TermRole::Diffusion);
+        if (!packedConservative || !serialSinglePatch || !thermo
+            || thermo->selection.equationOfState!="perfectGas" || thermo->selection.transport!="const"
+            || thermo->selection.thermo!="hConst"
+            || (config.turbulence.enabled && config.turbulence.family!=FDM::TurbulenceFamily::DNS)
+            || std::any_of(system.operators.begin(),system.operators.end(),
+                [](const auto& op){return op.operation==Math::Op::Source;}))
+            throw std::runtime_error("ViscousCompatibility requires a serial single-patch PerfectGas hConst "
+                "flow with constant transport, no turbulence closure and no active sources.");
+        if (!convection || convection->convection()==FDM::ConvectionScheme::Upwind1
+            || !diffusion || diffusion->diffusion()!=FDM::ViscousScheme::Central6)
+            throw std::runtime_error("ViscousCompatibility requires reconstructed conservative convection and CENTRAL6.");
+    }
+    if (std::any_of(system.operators.begin(),system.operators.end(),[](const auto& term) {
+            return term.recipe && term.recipe->fdWeno();
+        })) {
+        (void)requireUniqueRecipe(system,FDM::TermRole::Convection);
+        if (!ghost.usesViscousCompatibility() && (strategy!=FDM::IBMNearWallFlux::None || config.ibm.enabled))
+            throw std::runtime_error("FDWENO5 with IBM requires side-specific ViscousCompatibility samples.");
+        if (!serialSinglePatch)
+            throw std::runtime_error("FDWENO5 currently requires a serial single patch.");
+    }
+    system.boundary=BoundaryExecutionInputs{exterior,ghost,config.numerics.interfaceFlux};
+    system.halo.axial=std::max(system.halo.axial,FDM::requiredBoundaryHalo(exterior,ghost));
+    system.conservative.reset();
+    if(!packedConservative) return;
+    // Q 的一次持久 COPY 同时服务法向对流与横向黏性模板。用最小包围盒覆盖两者，
+    // 物理边界的零梯度横向延拓仍只按黏性模板深度执行。
+    if(boxHaloWidth)system.halo.box=std::max(system.halo.storage(),boxHaloWidth);
+    std::optional<FDM::FluxSplitter> nearWallFlux;
+    if (strategy==FDM::IBMNearWallFlux::LowOrder || strategy==FDM::IBMNearWallFlux::FluidLinear) {
+        const auto flux=config.ibm.nearWallFluxMethod
+            ? *config.ibm.nearWallFluxMethod
+            : requireUniqueRecipe(system,FDM::TermRole::Convection).flux();
+        switch (flux) {
+        case FDM::FluxSplitter::LaxFriedrichs:
+        case FDM::FluxSplitter::Roe:
+        case FDM::FluxSplitter::HLLC:
+        case FDM::FluxSplitter::StegerWarming:
+        case FDM::FluxSplitter::Rusanov:
+            nearWallFlux=flux;
+            break;
+        default:
+            throw std::runtime_error(std::string("models/IBM.yaml: IBM.nearWallFlux=LowOrder has no one-sided-state implementation for ")
+                +FDM::toString(flux));
+        }
+    }
+    system.conservative=ConservativeExecutionInputs{
+        strategy,nearWallFlux,
+        thermo?thermo->dynamicViscosity:config.numerics.dynamicViscosity,
+        thermo?thermo->prandtl:config.numerics.prandtl,
+        thermo?thermo->gamma:config.numerics.idealGasGamma,
+        thermo?thermo->gasConstant:config.numerics.idealGasConstant,
+        thermo?thermo->source:"explicit low-level numerics parameters",std::nullopt,
+        config.numerics.positivity,config.numerics.smoothFlux,boxHaloWidth};
+    if(std::any_of(runtime.operationBindings.begin(),runtime.operationBindings.end(),[](const auto& binding) {
+        return binding.operation==OpIds::PressurePrepare && binding.provider=="flow.conservative"
+            && binding.status==BindingStatus::Resolved;
+    })) {
+        FDM::validatePressureCorrectionConfig(config.pressure);
+        system.conservative->pressureCorrection=PressureNumericalConfig::from(config.pressure);
+    }
+}
+const ConservativeExecutionInputs& requireConservativeInputs(const CompiledNumericalSystem& system) {
+    if(!system.conservative)throw std::runtime_error("Conservative execution inputs were not resolved at composition");
+    return *system.conservative;
+}
+
+CompiledEquationCall compileCall(
+        const ExecutableEquationSystem& system,const StateRegistry& state,
+        const ExecutionScope& site,const std::vector<NumericalBinding>& bindings,
+        const CompiledTimeRecipe* time,const std::vector<EquationCall*>& how) {
+    const auto& step=site.step;
+    const bool block=site.kind==ExecutionKind::BlockSolve;
+    auto effective=resolveNumerics(step,bindings,block,&system);
+    const auto& selected=effective.value;
+    const auto& mathematical=system.registry.at(step.equation);
+    CompiledEquationCall compiled;
+    try {
+        state.validateSymbols(mathematical.lhs);state.validateSymbols(mathematical.rhs);
+        if(block)compiled=compileLinearBlock(system,site,selected);
+        else compiled=compileDirectEquation(system,step,selected,how);
+    }
+    catch(const std::exception& error) {
+        throw std::runtime_error(mathematical.origin.source+": occurrence="+step.occurrence+" equation="+step.equation+" target="+step.target.symbol+" provider="+selected.method+": "+error.what());
+    }
+    for(const auto& read:step.inputs)
+        if(std::find(compiled.stateUses.begin(),compiled.stateUses.end(),read)==compiled.stateUses.end())
+            throw std::runtime_error("Unconsumed STATE input: "+targetText({read.symbol,read.kind})+" version="
+                +toString(read.version)+" at "+step.occurrence+" / "+step.equation+" / "+selected.method);
+    if(!compiled.lowerSpatial)for(const auto& op:selected.operators)
+        if(std::none_of(compiled.numericalOperators.begin(),compiled.numericalOperators.end(),[&](const auto& bound) {
+            return bound.formula==op.formula && bound.occurrence==op.occurrence && bound.provider==op.provider;
+        }))
+            throw std::runtime_error("Unconsumed numerical operator choice: occurrence="+step.occurrence+" equation="+step.equation+" operator="+op.occurrence+" provider="+op.provider);
+
+    if(selected.time && (!compiled.temporalResidual || !time || *selected.time!=time->id()))
+        throw std::runtime_error("Time recipe conflict/unused ddt choice: occurrence="+step.occurrence+" equation="+step.equation+" provider="+selected.method+"; one resolved time recipe is required");
+    if (compiled.source.equation!=step.equation || compiled.source.occurrence!=step.occurrence
+        || compiled.source.target.symbol!=step.target.symbol || compiled.source.target.kind!=step.target.kind
+        || compiled.target.symbol!=step.target.symbol || compiled.target.kind!=step.target.kind)
+        throw std::runtime_error("Provider changed frozen equation occurrence/target semantics: "+step.occurrence);
+    if (time && !compiled.temporalCapabilities.empty()
+        && std::find(compiled.temporalCapabilities.begin(),compiled.temporalCapabilities.end(),time->id())
+            ==compiled.temporalCapabilities.end())
+        throw std::runtime_error("Unsupported: provider "+selected.method+" cannot compile occurrence "
+            +step.occurrence+" with selected temporal method "+FDM::toString(time->id()));
+    if (!compiled.fragment.children.empty() || !compiled.fragment.operation.empty()) {
+        if (!compiled.backendOperation.empty())
+            throw std::runtime_error("EquationMethod has both fragment and backend operation authorities.");
+        const auto validate=[&](const auto& self,const SolvePlanNode& node)
+            -> void {
+            if (node.children.empty() && node.operation.empty())
+                throw std::runtime_error("EquationMethod fragment has a leaf without OpId.");
+            for (const auto& child:node.children) self(self,child);
+        };
+        validate(validate,compiled.fragment);
+    } else if (compiled.backendOperation.empty()) {
+        throw std::runtime_error("EquationMethod supplied neither a fragment nor backend OpId.");
+    }
+    if (compiled.stateEffects.empty() && compiled.temporalResidual
+        && compiled.publishesStageToPhysicalTarget && compiled.target.kind==TargetKind::Physical) {
+        for (const auto& written:compiled.writes) if (state.contains(written))
+            compiled.stateEffects.push_back({written,false,false});
+    }
+    if(compiled.lowerSpatial)compiled.numericalOperators=std::move(effective.value.operators);
+    compiled.numericalOrigins=std::move(effective.origins);
+    return compiled;
+}
 
 CompiledNumericalSystem compile(
         const ExecutableEquationSystem& equations,
-        const CompiledExecutionProgram& program,
+        CompiledExecutionProgram& program,
         const FDM::NumericalRecipeSet& recipes,
         const TermProviderCatalog& catalog,
         const CompiledTimeRecipe& time,
         const std::vector<FormulaOperatorBinding>& bindings) {
-    if (recipes.time.topology()!=FDM::TimeTopology::ExplicitStages)
-        throw std::runtime_error("Current Equation numerical recipes require an explicit time topology.");
     CompiledNumericalSystem result;
-    result.recipes=recipes;
-    if (time.id()!=recipes.time.id())
-        throw std::runtime_error("Compiled TemporalMethod differs from selected time recipe.");
     result.time.recipe=time;
-    for (const auto& call:program.steps) {
-        result.requiredHaloWidth=std::max(result.requiredHaloWidth,call.requiredHaloWidth);
-        for (const auto& workspace:call.numericalWorkspaces)
-            appendUnique(result.workspaceRequirements,workspace);
-    }
-    const auto selectedFormulas=selectFormulas(program);
-    const auto containsOperator=[](const auto& self,const FormulaExpr& expression,std::string_view name)->bool {
-        if (expression.kind==FormulaExpr::Kind::Operator && expression.name==name) return true;
-        return std::any_of(expression.arguments.begin(),expression.arguments.end(),
-            [&](const auto& child) { return self(self,child,name); });
-    };
-    if (recipes.diffusion) {
-        const bool equationConsumer=std::any_of(selectedFormulas.begin(),selectedFormulas.end(),[&](const auto& selected) {
-            const auto& equation=equations.registry.at(selected.formula);
-            return containsOperator(containsOperator,equation.lhs,"diffusion")
-                || containsOperator(containsOperator,equation.rhs,"diffusion");
-        });
-        const bool operationConsumer=std::any_of(equations.operations.begin(),equations.operations.end(),[](const auto& operation) {
-            return std::find(operation.consumedRecipes.begin(),operation.consumedRecipes.end(),OperationRecipeRole::Diffusion)
-                !=operation.consumedRecipes.end();
-        });
-        if (!equationConsumer && !operationConsumer)
-            throw std::runtime_error("A diffusion TermRecipe was selected without a consuming Equation occurrence.");
-    }
     const auto bindRecipe=[&](const FDM::TermRecipe& recipe,
                               RecipeConsumerKind kind,std::string consumer) {
         result.recipeBindings.push_back({recipe,kind,std::move(consumer)});
     };
-    for (const auto& selected:selectedFormulas) {
-        const auto& formula=equations.registry.at(selected.formula);
-        int transientCount=0;
-        const auto visit=[&](const auto& self,const FormulaExpr& expression,
-                             CompiledSpatialBinding::Side side,
-                             const std::string& path)->void {
-            if (expression.kind==FormulaExpr::Kind::Subtract
-                || expression.kind==FormulaExpr::Kind::Multiply
-                || expression.kind==FormulaExpr::Kind::Divide
-                || expression.kind==FormulaExpr::Kind::Negate)
-                throw std::runtime_error("Equation '"+formula.id
-                    +"' at '"+path+"' requires unsupported signed/coefficient "
-                    "lowering in the fused numerical backend.");
-            const bool legacySource=!formula.authored
-                && side==CompiledSpatialBinding::Side::Right
-                && expression.kind==FormulaExpr::Kind::Symbol;
-            const bool source=expression.kind==FormulaExpr::Kind::Operator
-                && expression.name=="source";
-            const bool convection=expression.kind==FormulaExpr::Kind::Operator
-                && expression.name=="div";
-            const bool diffusion=expression.kind==FormulaExpr::Kind::Operator
-                && expression.name=="diffusion";
-            if ((source || legacySource)
-                    && side!=CompiledSpatialBinding::Side::Right
-                || (convection || diffusion)
-                    && side!=CompiledSpatialBinding::Side::Left)
-                throw std::runtime_error("Equation '"+formula.id+"' at '"+path
-                    +"' requires unsupported term-side/sign lowering.");
-            if (source || convection || diffusion || legacySource) {
-                FormulaExpr sourceExpression;
-                const FormulaExpr* numerical=&expression;
-                if (legacySource) {
-                    sourceExpression=FormulaExpr::op("source",
-                        {FormulaExpr::symbol(expression.name)},path);
-                    numerical=&sourceExpression;
-                }
-                const std::string occurrence=expression.occurrence.empty()
-                    ? path : expression.occurrence;
-                const std::string opName=numerical->name;
-                const std::string primary=symbolAt(*numerical,
-                    diffusion?1:0,formula,occurrence);
-                const std::string secondary=diffusion
-                    ? symbolAt(*numerical,0,formula,occurrence) : "";
-                const FDM::TermRecipe* requested=nullptr;
-                if (convection) {
-                    if (!recipes.convection)
-                        throw std::runtime_error("Equation '"+formula.id
-                            +"' occurrence '"+occurrence
-                            +"' has no convection TermRecipe.");
-                    requested=&*recipes.convection;
-                } else if (diffusion) {
-                    if (!recipes.diffusion)
-                        throw std::runtime_error("Equation '"+formula.id
-                            +"' occurrence '"+occurrence
-                            +"' has no diffusion TermRecipe.");
-                    requested=&*recipes.diffusion;
-                }
-                const auto provider=catalog.resolve({formula,*numerical,
-                    occurrence,selected.output,selected.method,requested},bindings);
-                const bool isSource=source || legacySource;
-                const bool primitiveSource=isSource && selected.primitiveSourceRequired
-                    && provider.primitiveSource;
-                if (provider.status!=BindingStatus::Resolved
-                    || (!provider.recipe && !primitiveSource && !provider.stageSource.evaluate))
-                    throw std::runtime_error("Equation provider "
-                        +std::string(provider.status==BindingStatus::Invalid
-                            ? "Invalid: " : "Unsupported: ")
-                        +(provider.reason.empty()
-                            ? "missing recipe for '"+occurrence+"'"
-                            : provider.reason));
-                if (isSource && !selected.primitiveSourceRequired
-                    && !provider.conservativeSource && !provider.stageSource.evaluate)
-                    throw std::runtime_error("Conservative source provider '"
-                        +provider.id+"' has no compiled execution kernel.");
-                result.operators.emplace_back(formula.id,selected.execution,
-                    selected.output,selected.method,occurrence,opName,
-                    primary,secondary,side,provider.recipe,provider.id,
-                    provider.owner,provider.compiledDataAvailable,
-                    provider.primitiveSource,provider.conservativeSource,
-                    provider.primitiveSpatial);
-                result.operators.back().stageSource=provider.stageSource;
-                appendUnique(result.providerRequirements,provider.id);
-                if (requested) {
-                    bindRecipe(*requested,RecipeConsumerKind::EquationTerm,
-                        formula.id+"@"+occurrence);
-                    if (convection) {
-                        result.requiredHaloWidth=std::max(
-                            result.requiredHaloWidth,requested->haloWidth());
-                        appendUnique(result.workspaceRequirements,selected.residualWorkspace);
-                        if (requested->reconstruction()
-                            ==FDM::ReconstructionVariable::Characteristic)
-                            appendUnique(result.workspaceRequirements,
-                                         "characteristicReconstruction");
-                    } else {
-                        appendUnique(result.workspaceRequirements,
-                            selected.residualWorkspace);
-                    }
-                } else {
-                    if (provider.recipe)
-                        bindRecipe(*provider.recipe,RecipeConsumerKind::EquationTerm,
-                            formula.id+"@"+occurrence);
-                    appendUnique(result.workspaceRequirements,
-                        selected.residualWorkspace);
-                }
-                return;
+    for (auto& call:program.steps) {
+        for (const auto& workspace:call.numericalWorkspaces)
+            appendUnique(result.workspaceRequirements,workspace);
+        // 已消元的数学输入不一定再生成独立空间项。是否需要展开由 WHICH 明确声明。
+        if (call.spatialTerms) {
+            const auto first=result.operators.size();
+            auto selected=bindings;
+            for(const auto& op:call.numericalOperators) {
+                selected.erase(std::remove_if(selected.begin(),selected.end(),[&](const auto& other){
+                    return other.formula==op.formula && other.occurrence==op.occurrence;
+                }),selected.end());
+                selected.push_back(op);
             }
-            if (expression.kind==FormulaExpr::Kind::Operator
-                && expression.name!="ddt")
-                throw std::runtime_error("Equation '"+formula.id
-                    +"' has unsupported numerical operator '"+expression.name
-                    +"' at '"+path+"'.");
-            if (expression.kind==FormulaExpr::Kind::Operator
-                && expression.name=="ddt") {
-                if (++transientCount!=1 || expression.arguments.size()!=1
-                    || side!=CompiledSpatialBinding::Side::Left
-                    || symbolAt(expression,0,formula,path)!=selected.output)
-                    throw std::runtime_error("Equation ddt does not match HOW Output.");
-                return;
+            if(!call.lowerSpatial)
+                throw std::runtime_error("Selected method has no spatial lowering implementation: "+
+                    call.equationMethod+" at "+call.source.occurrence);
+            try {
+                call.lowerSpatial(equations,call,recipes,catalog,selected,result);
+                const auto begin=result.operators.begin()+first;
+                for(const auto& choice:call.numericalOperators)
+                    if(std::none_of(begin,result.operators.end(),[&](const auto& term) {
+                        return term.formulaId==choice.formula && term.occurrence==choice.occurrence
+                            && term.provider==choice.provider && (!choice.operation || term.operation==*choice.operation);
+                    }))
+                        throw std::runtime_error("Unconsumed operator choice: "+choice.formula+"/"+choice.occurrence+" implementation="+choice.provider);
+                for(auto term=begin;term!=result.operators.end();++term) {
+                    term->callOccurrence=call.source.occurrence;
+                    if(!term->provider.empty())appendUnique(call.operatorBindings,term->provider);
+                }
+            } catch(const std::exception& error) {
+                throw std::runtime_error("Spatial lowering: occurrence="+call.source.occurrence
+                    +" equation="+call.source.equation+" method="+call.equationMethod+": "+error.what());
             }
-            if (expression.kind==FormulaExpr::Kind::Symbol
-                || (expression.kind==FormulaExpr::Kind::Constant
-                    && expression.constant!=0.0))
-                throw std::runtime_error("Equation '"+formula.id+"' at '"+path
-                    +"' has unsupported unbound residual data.");
-            for (std::size_t i=0;i<expression.arguments.size();++i)
-                self(self,expression.arguments[i],side,
-                    path+"/"+std::to_string(i));
-        };
-        visit(visit,formula.lhs,CompiledSpatialBinding::Side::Left,"lhs");
-        visit(visit,formula.rhs,CompiledSpatialBinding::Side::Right,"rhs");
-        if (transientCount!=1)
-            throw std::runtime_error("Fused transport Equation requires exactly one ddt(Output).");
+        }
+        result.halo.include(call.halo);
     }
+    // The packed Newtonian kernel writes traction, stress work and heat together.
+    bool momentumDiffusion=false, energyDiffusion=false;
+    for (const auto& term:result.operators) {
+        if(term.equationMethod!="ConservativeResidual" && term.equationMethod!="ConservativePressureMomentum")continue;
+        if (term.recipe && term.recipe->role()==FDM::TermRole::Diffusion) {
+            momentumDiffusion |= term.output=="rhoU";
+            energyDiffusion |= term.output=="rhoE";
+        }
+        if (term.fieldSource.bind && term.output!="rhoU" && term.output!="rhoE")
+            throw std::runtime_error("Unsupported conservative field source target "+term.output+
+                " at "+term.callOccurrence+"/"+term.occurrence+"; only momentum and energy writes are implemented.");
+    }
+    if (momentumDiffusion!=energyDiffusion)
+        throw std::runtime_error("Packed conservative evaluation requires paired momentum and energy diffusion (traction, stress work and heat flux).");
     for (const auto& binding:bindings) {
         const bool addressed=std::any_of(result.operators.begin(),
             result.operators.end(),[&](const CompiledSpatialBinding& item) {
                 return (binding.formula.empty()
-                    && binding.occurrence==item.operatorName)
+                    && binding.operation && *binding.operation==item.operation)
                     || (binding.formula==item.formulaId
                         && (binding.occurrence.empty()
                             || binding.occurrence==item.occurrence));
@@ -266,83 +469,14 @@ CompiledNumericalSystem compile(
     return result;
 }
 
-void compileSystem(ResolvedSimulationSystem& result,const ExecutionProgram& executionProgram,
-        const NumericalSelection& selected,
-        bool additionalContributions) {
-    result.realization=compileStateRealization(result.executableSystem.state,result.executableSystem.constraints);
-    const auto temporalMethods=builtinTemporalMethods();
-    const auto& temporalMethod=temporalMethods.at(selected.recipes.time.id());
-    const auto compiledTime=temporalMethod.compile(selected.recipes.time);
-    auto compiledExecution=compileExecutionProgram(result.executableSystem,result.executableSystem.state,executionProgram,
-        selected.bindings,builtinProviders(),&compiledTime,&temporalMethod);
-    for (const auto& id:result.executableSystem.state.solutionVariables()) {
-        const auto& symbol=result.executableSystem.state.at(id);
-        const bool owned=std::any_of(compiledExecution.steps.begin(),compiledExecution.steps.end(),[&](const auto& step) {
-            if (std::find(step.writes.begin(),step.writes.end(),id)!=step.writes.end()) return true;
-            return std::any_of(step.target.resources.begin(),step.target.resources.end(),[&](const auto& resource) {
-                return resource.storage==symbol.storageKey && resource.access!=ResourceAccessMode::Read
-                    && resource.componentOffset<=symbol.componentOffset
-                    && resource.componentOffset+resource.components>=symbol.componentOffset+symbol.components;
-            });
-        });
-        if (!owned) throw std::runtime_error("No compiled HOW output owns selected solution STATE '"+id+"'.");
-    }
-    TermProviderCatalog termProviders=TermProviderCatalog::builtIn();
-    for (const auto& descriptor:selected.termProviders) termProviders.addSource(descriptor);
-    result.numericalSystem=compile(result.executableSystem,compiledExecution,
-        selected.recipes,termProviders,compiledTime,selected.operatorBindings);
-    result.numericalSystem.dt=selected.dt;
-    result.numericalSystem.phaseTransport=selected.phaseTransport;
-    result.numericalSystem.pressureFaceCoupling=selected.pressureFaceCoupling;
-    result.numericalSystem.pressureOperator=selected.pressureOperator;
-    // Compiled operation/resource declarations originate in selected providers.
-    for (const auto& call:compiledExecution.steps) {
-        for (const auto& operation:call.operations) {
-            const auto duplicate=std::find_if(result.executableSystem.operations.begin(),result.executableSystem.operations.end(),
-                [&](const auto& existing) { return existing.operation==operation.operation; });
-            if (duplicate==result.executableSystem.operations.end()) result.executableSystem.operations.push_back(operation);
-        }
-    }
-    for (auto& step:compiledExecution.steps) {
-        for (const auto& call:step.calls) {
-            for (const auto& term:result.numericalSystem.operators) {
-                if ((term.formulaId!=call.equation
-                        && std::find(step.sourceMathInputs.begin(),
-                            step.sourceMathInputs.end(),term.formulaId)
-                           ==step.sourceMathInputs.end())
-                    || term.provider.empty()) continue;
-                if (std::find(step.operatorBindings.begin(),
-                        step.operatorBindings.end(),term.provider)
-                    ==step.operatorBindings.end())
-                    step.operatorBindings.push_back(term.provider);
-            }
-        }
-        if (step.temporalResidual && step.spatialTerms) {
-            if (step.spatialTerms && step.operatorBindings.empty())
-                throw std::runtime_error("ConservativeResidual has no bound spatial provider.");
-            step.requirements.push_back("halo depth="
-                +std::to_string(result.numericalSystem.requiredHaloWidth));
-            step.requirements.push_back("canonical face COPY before residual assembly");
-        }
-    }
-    result.solvePlan = SolvePlanner::compile(
-        result.executableSystem,
-        result.numericalSystem.time.recipe,
-        compiledExecution);
-    result.solvePlan.sourceProgram=executionProgram;
-    result.solvePlan.sourceProgram.root=compiledExecution.root;
-    result.solvePlan.compiledProgram=std::move(compiledExecution);
-    result.runtime.capabilities=compileExecutionCapabilities(
-        result.executableSystem,&result.solvePlan);
-    result.runtime.operationBindings=compileOperationBindings(result.executableSystem,
-        result.numericalSystem,result.solvePlan,additionalContributions);
-    result.runtime.report=reportOperationBindings(result.solvePlan,result.runtime.operationBindings);
-}
 
 const FDM::TermRecipe* findUniqueRecipe(const CompiledNumericalSystem& system,
                                        FDM::TermRole role) {
     const FDM::TermRecipe* found=nullptr;
+    const bool packed=std::any_of(system.operators.begin(),system.operators.end(),
+        [](const auto& term){return term.equationMethod=="ConservativeResidual";});
     for (const auto& binding:system.operators) {
+        if (packed && binding.equationMethod!="ConservativeResidual") continue;
         if (!binding.recipe || binding.recipe->role()!=role) continue;
         if (found && found->id()!=binding.recipe->id())
             throw std::runtime_error("Compiled numerical system has multiple recipes for one fused role.");
@@ -356,18 +490,6 @@ const FDM::TermRecipe& requireUniqueRecipe(const CompiledNumericalSystem& system
     if (const auto* recipe=findUniqueRecipe(system,role)) return *recipe;
     throw std::runtime_error(std::string("Compiled numerical system has no bound ")
                              +FDM::toString(role)+" recipe.");
-}
-
-std::vector<FDM::SourceKind> sourceKinds(const CompiledNumericalSystem& system) {
-    std::vector<FDM::SourceKind> result;
-    for (const auto& binding:system.operators) {
-        if (!binding.recipe
-            || binding.recipe->role()!=FDM::TermRole::Source) continue;
-        const auto source=binding.recipe->source();
-        if (std::find(result.begin(),result.end(),source)==result.end())
-            result.push_back(source);
-    }
-    return result;
 }
 
 } // namespace SF::System::NumericalCompiler

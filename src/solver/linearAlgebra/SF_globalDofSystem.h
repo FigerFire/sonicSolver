@@ -2,6 +2,9 @@
 
 /// @file SF_globalDofSystem.h
 /// @brief MPI/HYPRE 无关的 GlobalDof 方程行与分布式线性系统边界。
+///
+/// @par 接口约定
+/// 分布式方程使用稳定的数学自由度标识，再映射到后端行号。组装或施加 Schur 操作时必须沿用同一编号。
 
 #include "SF_linearAlgebra.h"
 
@@ -18,7 +21,11 @@ enum class GlobalDofSpace : std::uint8_t {
     Velocity = 2,
     Constraint = 3,
     Solid = 4,
-    ScalarTransport = 5
+    ScalarTransport = 5,
+    ElectricPotential = 6, ///< 电流连续性约束的电势 [V]。与同一格上的机械压力有独立身份。
+    MagneticPotentialZ = 7, ///< 二维磁静力约束的轴向磁矢势 [T m]。
+    MagneticProjection = 8, ///< 三维磁矢势 [T m]，分量 0–2 为方向均值，3 为三个半差右端共用的标量行空间。
+    Temperature = 9 ///< 稳态导热的格心温度 [K]，每个活动格一行。
 };
 
 /// @brief 网格/方程层的物理自由度身份；不是 HYPRE row id。
@@ -58,7 +65,12 @@ public:
     const std::vector<GlobalDofCoefficient>& coefficients() const {
         return coefficients_;
     }
-    void add(GlobalDofId column, double value);
+    /// @return 按数学列身份相加后的行内位置。在该行只追加列或只更新值时保持稳定。
+    std::size_t add(GlobalDofId column, double value);
+    /// @brief 保留列身份和顺序，重新开始系数求和。不修改右端与初猜。
+    void clearValues();
+    /// @brief 向 add 返回的行内位置累加贡献，多个面可落到同一全局列。
+    void accumulate(std::size_t position, double value);
     void setRightHandSide(double value) { rhs_ = value; }
     void setInitialGuess(double value) { initialGuess_ = value; }
     double rightHandSide() const { return rhs_; }
@@ -110,12 +122,20 @@ public:
     DistributedLinearSystem(
         FDM::LinearSolverConfig config,
         const IDistributedNumbering& numbering);
-    SolveResult solve(const GlobalDofSystem& equations);
+    /// @brief 读取规范持有行，求解并按相同行序返回局部解。会话持有编号后的矩阵。
+    /// @param[in] revision 给出时保证本会话行列身份和顺序固定，同代只提交右端及初猜。
+    /// 改变结构前须调用 invalidateStructure。省略代次时仍翻译完整系统。
+    SolveResult solve(const GlobalDofSystem& equations, MatrixRevision revision = {});
+    /// @brief 通知求解会话原矩阵结构已失效，下次装配不能继续沿用该结构。
     void invalidateStructure();
     const ReuseStatistics& statistics() const;
 private:
+    void mapRows(const GlobalDofSystem& equations, MatrixRevision revision, SparseSystem& backend);
     const IDistributedNumbering& numbering_;
     SolverSession session_;
+    SparseSystem mapped_;
+    MatrixRevision mappedRevision_;
+    std::vector<std::int64_t> mappedColumnKeys_; ///< 固定图中按行串接的原始列号，核对同长度换列或换序。
 };
 
 } // namespace SF::LinearAlgebra

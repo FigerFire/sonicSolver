@@ -1,13 +1,10 @@
 /// @file SF_GUI.cpp
-/// @brief GUI 主窗口布局、控件或视图切换实现。
+/// @brief 组装桌面 GUI 窗口及其交互连接。
 
 #include "SF_mainWindow.h"
+#include "app/gui/SF_workspaceTheme.h"
 
-#include "SF_Geometry.h"
 #include "SF_hotKey.h"
-#include "SF_toolbar.h"
-#include "SF_viewModeSwitch.h"
-#include "SF_VTKView.h"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -23,6 +20,7 @@
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTreeWidget>
+#include <utility>
 
 // GUI 控件层总装配文件：资源初始化、模块图标映射、菜单、信号连接和全局样式。
 // 左侧配置树实现见 SF_mainWindowTree.cpp。
@@ -111,8 +109,8 @@ QIcon MainWindow::moduleIcon(ProjectModuleKind kind)
     return QIcon(QStringLiteral(":/sonic/icons/logo.png"));
 }
 
-MainWindow::MainWindow(QWidget* parent)
-    : QMainWindow(parent)
+MainWindow::MainWindow(QVector<WorkspacePage*> pages, QWidget* parent)
+    : QMainWindow(parent), pages_(std::move(pages))
 {
     // 构造顺序很重要：
     // 1. 先加载 qrc 图标资源。
@@ -126,11 +124,18 @@ MainWindow::MainWindow(QWidget* parent)
     applyStyle();
     configTree_->setStyle(new PlusMinusTreeStyle(configTree_->style()));
     connectUi();
-    installDefaultModuleHotKeys(this, [this](ProjectModuleKind kind) {
-        focusModule(kind);
-    });
+    if (pages_.size() > 1) {
+        installDefaultModuleHotKeys(this, [this](ProjectModuleKind kind) {
+            if (kind == ProjectModuleKind::Geometry) showWorkspace(WorkspaceKind::Geometry);
+            else if (kind == ProjectModuleKind::Solver) showWorkspace(WorkspaceKind::Solver);
+            else showWorkspace(WorkspaceKind::Setting);
+            focusModule(kind);
+        });
+    }
 
-    setWindowTitle(QStringLiteral("sonicGui"));
+    customSolver_ = setting() == nullptr;
+    setWorkspaceMode(0);
+    setWindowTitle(qApp->applicationName());
     resize(1440, 920);
     setMinimumSize(1060, 680);
 #ifdef Q_OS_MACOS
@@ -162,81 +167,90 @@ void MainWindow::buildMenus()
             this, &MainWindow::saveAllRequested);
 
     fileMenu->addSeparator();
-    // 文件 -> 导入 SFM 网格...
-    QAction* sfmAction = fileMenu->addAction(
-        moduleIcon(ProjectModuleKind::Mesh),
-        QStringLiteral("导入 SFM 网格..."));
-    connect(sfmAction, &QAction::triggered,
-            this, &MainWindow::importSfmRequested);
-    // 文件 -> 导入 IBM STL...
-    QAction* stlAction = fileMenu->addAction(
-        moduleIcon(ProjectModuleKind::IBM),
-        QStringLiteral("导入 IBM STL..."));
-    connect(stlAction, &QAction::triggered,
-            this, &MainWindow::importStlRequested);
-    // 文件 -> 打开 PVD/VTK 结果...
-    QAction* vtkAction =
-        fileMenu->addAction(
+    if (setting() || workspace(WorkspaceKind::Mesh)) {
+        // 文件 -> 导入 SFM 网格...
+        QAction* sfmAction = fileMenu->addAction(
             moduleIcon(ProjectModuleKind::Mesh),
-            QStringLiteral("打开 PVD/VTK 结果..."));
-    connect(vtkAction, &QAction::triggered,
-            this, &MainWindow::importVtkRequested);
+            QStringLiteral("导入 SFM 网格..."));
+        connect(sfmAction, &QAction::triggered,
+                this, &MainWindow::importSfmRequested);
+    }
+    if (setting()) {
+        // 文件 -> 导入 IBM STL...
+        QAction* stlAction = fileMenu->addAction(
+            moduleIcon(ProjectModuleKind::IBM),
+            QStringLiteral("导入 IBM STL..."));
+        connect(stlAction, &QAction::triggered,
+                this, &MainWindow::importStlRequested);
+        // 文件 -> 打开 PVD/VTK 结果...
+        QAction* vtkAction =
+            fileMenu->addAction(
+                moduleIcon(ProjectModuleKind::Mesh),
+                QStringLiteral("打开 PVD/VTK 结果..."));
+        connect(vtkAction, &QAction::triggered,
+                this, &MainWindow::importVtkRequested);
+
+    }
 
     fileMenu->addSeparator();
     QAction* quitAction = fileMenu->addAction(QStringLiteral("退出"));
     quitAction->setShortcut(QKeySequence::Quit);
     connect(quitAction, &QAction::triggered, qApp, &QApplication::quit);
 
-    QMenu* moduleMenu = menuBar()->addMenu(QStringLiteral("模块"));
-    // 模块菜单和左侧树右键菜单共用这三个动作。
-    addOptionalModuleActions(moduleMenu);
+    if (setting()) addOptionalModuleActions(menuBar()->addMenu(QStringLiteral("模块")));
 
-    QMenu* runMenu = menuBar()->addMenu(QStringLiteral("运行"));
-    // 运行 -> 运行当前算例。previewOneStep=false 表示正常求解。
-    QAction* runAction = runMenu->addAction(
-        moduleIcon(ProjectModuleKind::Solver),
-        QStringLiteral("运行当前算例"));
-    runAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
-    connect(runAction, &QAction::triggered, this,
-            [this] { emit runRequested(false); });
-    // 运行 -> 计算一步并预览。previewOneStep=true 表示只做一步预览。
-    QAction* previewAction = runMenu->addAction(
-        moduleIcon(ProjectModuleKind::Solver),
-        QStringLiteral("计算一步并预览"));
-    previewAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
-    connect(previewAction, &QAction::triggered, this,
-            [this] { emit runRequested(true); });
-    // 运行 -> 停止。只有求解器正在跑时才由 setSolverRunning(true) 启用。
-    stopAction_ = runMenu->addAction(QStringLiteral("停止"));
-    stopAction_->setEnabled(false);
-    connect(stopAction_, &QAction::triggered, this, &MainWindow::stopRequested);
+    if (workspace(WorkspaceKind::Mesh) || workspace(WorkspaceKind::Solver) || setting()) {
+        QMenu* runMenu = menuBar()->addMenu(QStringLiteral("运行"));
+        if (workspace(WorkspaceKind::Mesh)) {
+            connect(runMenu->addAction(QStringLiteral("检查网格")), &QAction::triggered,
+                    this, &MainWindow::checkMeshRequested);
+        }
+        if (workspace(WorkspaceKind::Solver) || setting()) {
+            auto* runAction = runMenu->addAction(moduleIcon(ProjectModuleKind::Solver),
+                                                QStringLiteral("运行当前算例"));
+            runAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
+            connect(runAction, &QAction::triggered, this, [this] { emit runRequested(false); });
+            if (setting()) {
+                auto* previewAction = runMenu->addAction(QStringLiteral("计算一步并预览"));
+                previewAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
+                connect(previewAction, &QAction::triggered, this, [this] { emit runRequested(true); });
+            }
+        }
+        // 运行 -> 停止。只有求解器正在跑时才由 setSolverRunning(true) 启用。
+        stopAction_ = runMenu->addAction(QStringLiteral("停止"));
+        stopAction_->setEnabled(false);
+        connect(stopAction_, &QAction::triggered, this, &MainWindow::stopRequested);
+    }
 
-    QMenu* outputMenu = menuBar()->addMenu(QStringLiteral("输出"));
-    QAction* newOutputTaskAction = outputMenu->addAction(
-        moduleIcon(ProjectModuleKind::Output), QStringLiteral("新建任务"));
-    connect(newOutputTaskAction, &QAction::triggered,
-            this, &MainWindow::requestCreateOutputTask);
-    submitOutputTaskAction_ = outputMenu->addAction(
-        moduleIcon(ProjectModuleKind::Solver), QStringLiteral("提交当前任务"));
-    connect(submitOutputTaskAction_, &QAction::triggered, this, [this] {
-        const QString taskName = currentOutputTaskName();
-        if (!taskName.isEmpty()) emit outputTaskSubmitRequested(taskName);
-    });
-    QAction* residualAction = outputMenu->addAction(
-        moduleIcon(ProjectModuleKind::Output), QStringLiteral("残差显示"));
-    connect(residualAction, &QAction::triggered, this, [this] {
-        const QString taskName = currentOutputTaskName();
-        if (!taskName.isEmpty()) emit outputResidualRequested(taskName);
-    });
+    if (setting()) {
+        QMenu* outputMenu = menuBar()->addMenu(QStringLiteral("输出"));
+        QAction* newOutputTaskAction = outputMenu->addAction(
+            moduleIcon(ProjectModuleKind::Output), QStringLiteral("新建任务"));
+        connect(newOutputTaskAction, &QAction::triggered,
+                this, &MainWindow::requestCreateOutputTask);
+        submitOutputTaskAction_ = outputMenu->addAction(
+            moduleIcon(ProjectModuleKind::Solver), QStringLiteral("提交当前任务"));
+        connect(submitOutputTaskAction_, &QAction::triggered, this, [this] {
+            const QString taskName = currentOutputTaskName();
+            if (!taskName.isEmpty()) emit outputTaskSubmitRequested(taskName);
+        });
+        QAction* residualAction = outputMenu->addAction(
+            moduleIcon(ProjectModuleKind::Output), QStringLiteral("残差显示"));
+        connect(residualAction, &QAction::triggered, this, [this] {
+            const QString taskName = currentOutputTaskName();
+            if (!taskName.isEmpty()) emit outputResidualRequested(taskName);
+        });
+    }
 
     QMenu* viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
-    // 视图 -> 几何 / 网格与结果，和顶部 GEO/MESH 开关控制同一个 viewerStack_。
-    QAction* geometryAction = viewMenu->addAction(QStringLiteral("几何"));
-    connect(geometryAction, &QAction::triggered,
-            this, &MainWindow::showGeometryView);
-    QAction* resultAction = viewMenu->addAction(QStringLiteral("网格与结果"));
-    connect(resultAction, &QAction::triggered,
-            this, &MainWindow::showVisualizationView);
+    if (pages_.size() > 1) for (auto* page : pages_) {
+        connect(viewMenu->addAction(page->title()), &QAction::triggered, this,
+                [this, kind = page->kind()] { showWorkspace(kind); });
+    }
+    if (setting()) {
+        connect(viewMenu->addAction(QStringLiteral("Setting 后处理")), &QAction::triggered,
+                this, &MainWindow::showOutputModule);
+    }
     QAction* bottomAction = viewMenu->addAction(QStringLiteral("底部面板"));
     bottomAction->setCheckable(true);
     bottomAction->setChecked(true);
@@ -244,6 +258,7 @@ void MainWindow::buildMenus()
 
     // “已启用”菜单不是固定内容，updateEnabledMenu() 会动态填充所有 true 开关。
     enabledMenu_ = menuBar()->addMenu(QStringLiteral("已启用"));
+    enabledMenu_->menuAction()->setVisible(setting() != nullptr);
     enabledMenu_->setEnabled(false);
 }
 
@@ -267,81 +282,8 @@ void MainWindow::connectUi()
         if (!top->data(0, ModuleRole).isValid()) return;
         const int moduleIndex = top->data(0, ModuleRole).toInt();
         if (moduleIndex < 0 || moduleIndex >= modules_.size()) return;
-        syncModuleSelector(moduleIndex);
-        const ProjectModuleKind kind = modules_.at(moduleIndex).kind;
-        if (kind == ProjectModuleKind::Geometry) {
-            showGeometryView();
-        } else if (kind == ProjectModuleKind::Mesh) {
-            showVisualizationView();
-        }
+        rememberModule(moduleIndex);
     });
-    // GEO/MESH 开关 -> 切换 viewerStack_ 当前页面。
-    connect(viewModeSwitch_, &QAbstractButton::toggled,
-            this, [this](bool showMesh) {
-        if (!showMesh) {
-            showGeometryView();
-        } else {
-            showVisualizationView();
-        }
-    });
-    connect(viewerToolbar_, &ViewerToolbar::geometryToolChanged,
-            this, [this](ViewerGeometryTool tool) {
-        switch (tool) {
-            case ViewerGeometryTool::Vertex:
-                geometryEditor_->setSelectMode();
-                appendLog(QStringLiteral("几何工具：顶点（界面占位）"));
-                break;
-            case ViewerGeometryTool::Line:
-                geometryEditor_->setLineMode();
-                appendLog(QStringLiteral("几何工具：直线"));
-                break;
-            case ViewerGeometryTool::CenterArc:
-                geometryEditor_->setArcMode();
-                appendLog(QStringLiteral("几何工具：以中心画圆弧（暂复用圆弧绘制）"));
-                break;
-            case ViewerGeometryTool::LengthDimension:
-                geometryEditor_->setSelectMode();
-                appendLog(QStringLiteral("几何工具：标识长度（界面占位）"));
-                break;
-            case ViewerGeometryTool::AngleDimension:
-                geometryEditor_->setSelectMode();
-                appendLog(QStringLiteral("几何工具：标识角度（界面占位）"));
-                break;
-            case ViewerGeometryTool::TrimSegment:
-                geometryEditor_->setSelectMode();
-                appendLog(QStringLiteral("几何工具：剪裁线段（界面占位）"));
-                break;
-        }
-    });
-    connect(viewerToolbar_, &ViewerToolbar::solidExtrudeRequested,
-            this, [this](double length) {
-        appendLog(QStringLiteral("实体操作：拉伸长度 %1（界面占位）")
-                      .arg(length));
-    });
-    connect(viewerToolbar_, &ViewerToolbar::solidRevolveRequested,
-            this, [this](double angle) {
-        appendLog(QStringLiteral("实体操作：旋转扫描角度 %1（界面占位）")
-                      .arg(angle));
-    });
-    // 高亮只跟随“当前选择”，鼠标划过不会改变模型显示；点击空白处清除选择即可复位。
-    connect(configTree_, &QTreeWidget::itemSelectionChanged, this, [this] {
-        const QList<QTreeWidgetItem*> selected = configTree_->selectedItems();
-        handleTreeHover(selected.isEmpty() ? nullptr : selected.constFirst());
-    });
-    connect(this, &MainWindow::geometryHoverBlock,
-            vtkView_, &VTKView::highlightBlock);
-    connect(this, &MainWindow::geometryHoverPatch,
-            vtkView_, &VTKView::highlightPatch);
-    connect(this, &MainWindow::geometryHoverFace,
-            vtkView_, &VTKView::highlightFace);
-    connect(this, &MainWindow::geometryHoverClear,
-            vtkView_, &VTKView::clearHighlight);
-    // VTKView 发来的状态信息 -> 底部日志页。
-    connect(vtkView_, &VTKView::statusMessage,
-            this, &MainWindow::appendLog);
-    // 几何编辑器要求保存 -> MainWindow 继续转发给 Controller。
-    connect(geometryEditor_, &GeometryEditor::saveRequested,
-            this, &MainWindow::geometrySaveRequested);
 }
 
 void MainWindow::addOptionalModuleActions(QMenu* menu)
@@ -384,9 +326,9 @@ void MainWindow::applyStyle()
             color: #3d382f;
         }
         QMenuBar {
-            background: rgba(250, 247, 240, 242);
+            background: #faf7ef;
             color: #3d382f;
-            border-bottom: 1px solid rgba(145, 132, 111, 90);
+            border-bottom: 1px solid #d2c9bb;
         }
         QMenuBar::item:selected, QMenu::item:selected {
             background: #71856f;
@@ -394,10 +336,9 @@ void MainWindow::applyStyle()
             border-radius: 7px;
         }
         QMenu {
-            background: rgba(252, 249, 242, 248);
+            background: #fcf9f2;
             color: #3d382f;
-            border: 1px solid rgba(145, 132, 111, 120);
-            border-radius: 12px;
+            border: 1px solid #c6bdad;
             padding: 7px;
         }
         QSplitter::handle { background: #cfc4b4; }
@@ -406,12 +347,12 @@ void MainWindow::applyStyle()
         #rightWorkspaceSplitter::handle:vertical {
             height: 5px;
             background: #d2c8b8;
-            border-top: 1px solid rgba(145, 132, 111, 90);
-            border-bottom: 1px solid rgba(145, 132, 111, 90);
+            border-top: 1px solid #d2c9bb;
+            border-bottom: 1px solid #d2c9bb;
         }
         #sidebar {
-            background: rgba(247, 242, 233, 225);
-            border-right: 1px solid rgba(145, 132, 111, 90);
+            background: #f7f2e9;
+            border-right: 1px solid #d2c9bb;
         }
         #sectionTitle {
             color: #3d382f;
@@ -429,51 +370,35 @@ void MainWindow::applyStyle()
             padding: 4px;
             border-radius: 10px;
         }
-        QTreeWidget {
-            background: transparent;
+        QTreeWidget, QListWidget, QTableWidget {
+            background: @workspaceBackground@;
             color: #4a443a;
             border: none;
             outline: none;
         }
         QTreeWidget::item { min-height: 28px; border-radius: 6px; }
-        QTreeWidget::item:hover { background: rgba(255, 255, 255, 100); }
+        QTreeWidget::item:hover { background: #f9f5ef; }
         QTreeWidget::item:selected {
             background: #71856f;
             color: white;
         }
         QLineEdit, QPlainTextEdit {
-            background: rgba(255, 252, 246, 205);
+            background: #fdf9f3;
             color: #3d382f;
-            border: 1px solid rgba(145, 132, 111, 110);
+            border: 1px solid #cac1b2;
             border-radius: 10px;
             padding: 7px;
             selection-background-color: #71856f;
         }
-        #moduleSelector {
-            background: rgba(255, 252, 246, 205);
-            color: #3d382f;
-            border: 1px solid rgba(145, 132, 111, 110);
-            border-radius: 11px;
-            padding: 6px 12px;
-            font-weight: 600;
-        }
-        #moduleSelector:hover {
-            background: rgba(255, 255, 255, 235);
-            border-color: rgba(112, 132, 108, 170);
-        }
-        #moduleSelector::menu-indicator {
-            image: none;
-            width: 0px;
-        }
         QPushButton, QToolButton {
-            background: rgba(255, 252, 246, 190);
+            background: #fcf9f2;
             color: #3d382f;
-            border: 1px solid rgba(145, 132, 111, 105);
+            border: 1px solid #ccc3b4;
             border-radius: 9px;
             padding: 6px 11px;
         }
         QPushButton:hover, QToolButton:hover {
-            background: rgba(255, 255, 255, 235);
+            background: #fefefd;
         }
         QPushButton:pressed, QToolButton:checked {
             background: #71856f;
@@ -485,9 +410,9 @@ void MainWindow::applyStyle()
             border-color: #71856f;
             font-weight: 600;
         }
-        #viewerToolbar, #viewModeBar {
-            background: #f8f3ea;
-            border-bottom: 1px solid rgba(145, 132, 111, 90);
+        #viewerToolbar {
+            background: @workspaceBackground@;
+            border-bottom: 1px solid #d2c9bb;
         }
         #viewerToolbar QToolButton {
             background: #fffaf2;
@@ -506,23 +431,59 @@ void MainWindow::applyStyle()
             color: white;
         }
         #viewerToolbar QToolButton:disabled {
-            background: rgba(255, 250, 242, 110);
-            color: rgba(74, 68, 58, 95);
-            border-color: rgba(145, 132, 111, 55);
+            background: #f9f4eb;
+            color: #b5afa5;
+            border-color: #dfd8cc;
         }
-        #viewerToolbar #moduleSelector {
-            min-width: 120px;
-            max-width: 220px;
-            min-height: 32px;
-            max-height: 32px;
-            padding: 4px 10px;
-            border-radius: 8px;
-            text-align: left;
+        #geometryTools {
+            background: @workspaceBackground@;
+            border-bottom: 1px solid #d2c9bb;
+        }
+        #geometryTools QToolBar {
+            background: @workspaceBackground@;
+            border: none;
+            padding: 0;
+            spacing: 2px;
+        }
+        #geometryTools QToolBar::separator {
+            width: 5px;
+            margin: 4px 2px;
+            border-left: 1px solid #d2c9bb;
+        }
+        #geometryTools QToolButton {
+            background: @workspaceBackground@;
+            border: 1px solid transparent;
+            border-radius: 4px;
+            padding: 1px;
+            min-width: 21px;
+            min-height: 21px;
+        }
+        #geometryTools QToolButton:hover, #geometryTools QToolButton:focus {
+            background: #fffaf2;
+            border-color: #ccc3b4;
+        }
+        #geometryTools QToolButton:checked, #geometryTools QToolButton:pressed {
+            background: #dbe5d8;
+            border-color: #9aab96;
+        }
+        #geometryTools QToolButton:disabled {
+            background: @workspaceBackground@;
+            border-color: transparent;
+        }
+        QComboBox {
+            background: #fffaf2;
+            color: #3d382f;
+        }
+        QComboBox QAbstractItemView {
+            background: #fcf9f2;
+            color: #3d382f;
+            selection-background-color: #71856f;
+            selection-color: white;
         }
         #viewerScalarSelector {
             background: #fffaf2;
             color: #3d382f;
-            border: 1px solid rgba(145, 132, 111, 100);
+            border: 1px solid #cec5b7;
             border-radius: 7px;
             padding: 2px 6px;
         }
@@ -554,7 +515,7 @@ void MainWindow::applyStyle()
         }
         #slicePlanePanel {
             background: #fffaf2;
-            border: 1px solid rgba(145, 132, 111, 120);
+            border: 1px solid #c6bdad;
             border-radius: 8px;
         }
         #slicePlanePanel QLabel {
@@ -564,7 +525,7 @@ void MainWindow::applyStyle()
         #slicePlanePanel QDoubleSpinBox {
             background: #ffffff;
             color: #3d382f;
-            border: 1px solid rgba(145, 132, 111, 110);
+            border: 1px solid #cac1b2;
             border-radius: 6px;
             padding: 1px 3px;
         }
@@ -572,22 +533,21 @@ void MainWindow::applyStyle()
             padding: 1px 4px;
             border-radius: 6px;
         }
-        #viewerPlaceholder {
-            color: #817767;
-            background: qradialgradient(
-                cx:0.5, cy:0.42, radius:0.85,
-                stop:0 rgba(255, 252, 245, 230),
-                stop:1 rgba(220, 210, 194, 230));
+        #workspaceSurface, #workspaceCanvas, #workspacePage, #workspaceSidebarPage,
+        #sidebarPages, #viewerArea,
+        #viewerPlaceholder, QTabBar#workspaceTabs {
+            background: @workspaceBackground@;
         }
+        #viewerPlaceholder { color: #817767; }
         QTabWidget::pane {
             border: none;
-            background: rgba(239, 232, 220, 220);
+            background: #f0e9dd;
         }
         #bottomOutputTabs {
             background: #eee7dc;
         }
         #bottomOutputTabs::pane {
-            border-top: 1px solid rgba(145, 132, 111, 90);
+            border-top: 1px solid #d2c9bb;
             background: #f5efe5;
         }
         #bottomOutputTabs::tab-bar {
@@ -623,26 +583,26 @@ void MainWindow::applyStyle()
             padding: 7px 12px;
         }
         QTabBar::tab {
-            background: rgba(232, 224, 211, 220);
+            background: #eae2d5;
             color: #766d5f;
             padding: 8px 15px;
             border: none;
         }
         QTabBar::tab:selected {
             color: #3d382f;
-            background: rgba(255, 252, 246, 220);
+            background: #fefaf4;
             border-top: 2px solid #71856f;
         }
-        QScrollBar:vertical { background: transparent; width: 10px; }
+        QScrollBar:vertical { background: @workspaceBackground@; width: 10px; }
         QScrollBar::handle:vertical {
-            background: rgba(120, 110, 95, 125);
+            background: #b8b0a3;
             border-radius: 4px;
             min-height: 24px;
         }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
             height: 0;
         }
-    )"));
+    )").replace(QStringLiteral("@workspaceBackground@"), QString::fromLatin1(workspaceBackground)));
 }
 
 } // namespace SF::GUI

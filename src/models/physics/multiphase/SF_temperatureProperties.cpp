@@ -1,5 +1,5 @@
 /// @file SF_temperatureProperties.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 查询相热容、焓温转换、导热系数及相对属性。
 
 #include "SF_phaseProperties.h"
 
@@ -96,31 +96,28 @@ double temperaturePropertyValue(const TemperaturePropertyLaw& law,
     return value;
 }
 
+bool phaseDensityProportionalToPressure(const PhaseProperties& phase) {
+    if (polynomial(phase.densityLaw)) return false;
+    const auto model=normalizeModelType(phase.thermoModel);
+    if (model=="perfectgas") return true;
+    if (model=="perfectliquid" || model=="constant") return false;
+    throw std::runtime_error(
+        "Unsupported thermoModel '" + phase.thermoModel + "'.");
+}
+
 double phaseDensity(const PhaseProperties& phase,
                     double temperature,
                     double pressure) {
-    if (polynomial(phase.densityLaw)) {
+    if (!phaseDensityProportionalToPressure(phase))
         return temperaturePropertyValue(
             phase.densityLaw, phase.density, temperature,
             "rho(" + phase.name + ")");
-    }
-    const std::string model = normalizeModelType(phase.thermoModel);
-    if (model == "perfectgas") {
-        if (!std::isfinite(pressure) || pressure <= 0.0
-            || !std::isfinite(phase.gasConstant)
-            || phase.gasConstant <= 0.0) {
-            throw std::runtime_error(
-                "perfectGas density needs positive p and gasConstant.");
-        }
-        return pressure / (phase.gasConstant * temperature);
-    }
-    if (model == "perfectliquid" || model == "constant") {
-        return temperaturePropertyValue(
-            phase.densityLaw, phase.density, temperature,
-            "rho(" + phase.name + ")");
-    }
-    throw std::runtime_error(
-        "Unsupported thermoModel '" + phase.thermoModel + "'.");
+    if (!std::isfinite(pressure) || pressure <= 0.0
+        || !std::isfinite(phase.gasConstant)
+        || phase.gasConstant <= 0.0)
+        throw std::runtime_error(
+            "perfectGas density needs positive p and gasConstant.");
+    return pressure / (phase.gasConstant * temperature);
 }
 
 double phaseViscosity(const PhaseProperties& phase, double temperature) {

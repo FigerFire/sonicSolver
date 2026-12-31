@@ -2,6 +2,9 @@
 
 /// @file SF_parallelTopology.h
 /// @brief 从 mesh communication plan 派生的执行单元拓扑。
+///
+/// @par 接口约定
+/// 区分 mesh block、分区与 rank 的编号。使用当前网格配置建立的拓扑或交换计划，重分块后不应继续借用旧映射。
 
 #include "SF_communicationPlan.h"
 

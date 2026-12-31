@@ -11,7 +11,7 @@ namespace SF::IBM::Common {
 
 std::string formatILWConfiguration(const IBMRuntimeConfig& config) {
     std::ostringstream out;
-    out << "accuracy/Taylor=" << config.ilwAccuracyOrder << "/"
+    out << "accuracy/Taylor=" << config.boundaryReconstruction.accuracy() << "/"
         << config.requestedTaylorOrder()
         << ", normalAngle=" << config.normalAngleDegrees
         << " deg, alignmentThreshold="
@@ -26,18 +26,8 @@ std::string formatILWConfiguration(const IBMRuntimeConfig& config) {
 std::string formatILWPlans(const GhostIBM::WeightBuilder& weights) {
     const auto& stats = weights.ilwStats();
     std::ostringstream out;
-    out << "order>=1 " << stats.built << "/" << stats.candidates
-        << ", ghostCandidates=" << stats.ghostCandidates
-        << ", solidCandidates=" << stats.solidCandidates
-        << ", reused=" << stats.reusedPlans
-        << ", directBuilt=" << stats.directBuiltPlans
-        << ", order>=2=" << stats.built - stats.maxOrderLessThanTwo
-        << ", order>=4=" << stats.built - stats.maxOrderLessThanFour
-        << ", order>=6=" << stats.built - stats.maxOrderLessThanSix
-        << ", order>=8=" << stats.built - stats.maxOrderLessThanEight
-        << ", fluidSampleFail=" << stats.insufficientFluidSamples
-        << ", curvatureFail=" << stats.curvatureFailures
-        << ", fitFail=" << stats.fitFailures;
+    out << "Taylor order=" << stats.requestedOrder
+        << ", full-order plans=" << stats.built << "/" << stats.candidates;
     return out.str();
 }
 

@@ -1,5 +1,5 @@
 /// @file SF_field.cpp
-/// @brief canonical 场数据、索引与状态存储实现。
+/// @brief 持有网格点上的守恒数组、坐标、度量及边界元数据。
 
 #include "SF_field.h"
 
@@ -57,6 +57,7 @@ namespace SF {
     }
 
     void Field::setupStorage(int nx,int ny,int nz,int ghost,int nVar) {
+        periodic={};
         if (nx<1 || ny<1 || nz<1 || ghost<0)
             throw std::runtime_error("Invalid Field geometry dimensions.");
         nVar_ = nVar;
@@ -78,7 +79,7 @@ namespace SF {
         boundary_.globalDofOwnerRank.assign(total_size, -1);
         boundary_.globalDofOwnerMask.assign(total_size, 1);
         ibmFluidMask_.assign(total_size, 1);
-        geometry_.wallDistance.assign(total_size, 0.0);
+        geometry_.wallDistance.assign(total_size, -1.0);
         
         geometry_.jac.resize(total_size, 1.0);
         
@@ -97,8 +98,8 @@ namespace SF {
             (size_t)3 * total_size * 4, 0.0);
         geometry_.canonicalFaceMetricMask.assign(
             (size_t)3 * total_size, 0);
-        geometry_.canonicalFaceOwnerMask.assign(
-            (size_t)3 * total_size, 1);
+        geometry_.faceRoles.assign(
+            (size_t)3 * total_size, GeometryStorage::FaceRole::Local);
 
         thermodynamicCache_.reset();
         
@@ -173,14 +174,17 @@ namespace SF {
 
     void Field::setCanonicalFaceOwner(
             int dir, int i, int j, int k, bool isOwner) {
-        geometry_.canonicalFaceOwnerMask[idxFace(dir, i, j, k)] =
-            isOwner ? 1 : 0;
+        geometry_.faceRoles[idxFace(dir, i, j, k)] =
+            isOwner ? GeometryStorage::FaceRole::Owner : GeometryStorage::FaceRole::Replica;
     }
 
     bool Field::isCanonicalFaceOwner(
             int dir, int i, int j, int k) const {
-        return geometry_.canonicalFaceOwnerMask[
-            idxFace(dir, i, j, k)] != 0;
+        return geometry_.faceRoles[idxFace(dir, i, j, k)] != GeometryStorage::FaceRole::Replica;
+    }
+
+    bool Field::isSharedFace(int dir, int i, int j, int k) const {
+        return geometry_.faceRoles[idxFace(dir, i, j, k)] != GeometryStorage::FaceRole::Local;
     }
 
     void Field::canonicalFaceMetrics(
@@ -275,9 +279,18 @@ namespace SF {
     }
 
     bool Field::isSolverBoundaryPoint(int i, int j, int k) const {
+        if(periodic.axis>=0 && PeriodicAxis::Index{i,j,k}[periodic.axis]==periodic.last) return true;
         int idx = getIdx(i, j, k);
         if (idx < 0 || idx >= total_size) return false;
-        return boundary_.solverMask[(size_t)idx] != 0;
+        return boundary_.solverMask[(size_t)idx] != 0 && !slipWallNormal(i,j,k);
+    }
+
+    void Field::bindSlipWallPoint(int i,int j,int k,int normal) {
+        if (boundary_.slipWallNormals.empty())
+            boundary_.slipWallNormals.resize(total_size);
+        auto& tag=boundary_.slipWallNormals.at(getIdx(i,j,k));
+        if (tag) throw std::runtime_error("Overlapping integrated slip-wall nodes.");
+        tag=static_cast<signed char>(normal);
     }
 
     const std::vector<int>& Field::getSet(const std::string& name) const {

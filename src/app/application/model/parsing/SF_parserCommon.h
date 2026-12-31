@@ -1,3 +1,6 @@
+/// @file
+/// @brief 为文本配置解析统一处理名称大小写及列表分隔符。
+
 #pragma once
 
 #include "core/config/SF_configTypes.h"

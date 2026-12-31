@@ -4,6 +4,10 @@
 /// @brief 完整 case 的强类型只读配置。
 
 #include "core/config/SF_config.h"
+#include "core/config/types/SF_immiscible.h"
+#include "core/config/types/SF_particles.h"
+#include "core/config/types/SF_electric.h"
+#include "core/config/types/SF_axialMagnetics.h"
 #include "core/config/SF_equationComposition.h"
 #include "core/system/SF_solveProgram.h"
 #include "core/system/SF_systemContribution.h"
@@ -38,16 +42,6 @@ struct CaseConfig {
     std::string caseDir;
     std::string caseName;
     std::string jobName;
-    /// @brief Legacy 兼容输入标签（`algorithm.yaml: type:
-    ///        densityBase|pressureBase`）。
-    ///
-    /// 它只在 composition root 被翻译成**显式 equation request**
-    /// （conservative preset 或 pressure-constraint 方程族），既不进入
-    /// ResolvedSimulationSystem，也不参与任何 runtime dispatch。
-    /// 空字符串表示 case 没有声明该标签。
-    std::string compatFlowLabel;
-    /// @brief case 是否显式声明了 pressure-coupling preset（algorithm.yaml）。
-    bool pressureCouplingDeclared = false;
     std::shared_ptr<const MeshParameters> meshParameters;
     std::vector<std::string> meshFiles;
     std::vector<std::string> ibmGeometryFiles;
@@ -63,6 +57,11 @@ struct CaseConfig {
     std::vector<System::SystemContribution> userContributions;
     Physics::Multiphase::MultiPhaseConfig multiPhase;
     bool multiPhaseEnabled = false;
+    std::shared_ptr<const FDM::ImmiscibleInput> immiscible;
+    /// 可选点相只读参数；每个宿主格上的活跃记录由粒子方程持有。
+    std::shared_ptr<const FDM::ParticleInput> particles;
+    std::shared_ptr<const FDM::ElectricInput> electric;
+    std::shared_ptr<const FDM::AxialMagneticsInput> axialMagnetics;
 
     Time::RunControl time;
     CaseParallelConfig parallel;

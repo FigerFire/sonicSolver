@@ -15,73 +15,72 @@
 
 namespace SF::EulerianEulerian {
 
-LinearAlgebra::SparseSystem assembleTransportEquation(
-        const Field& field,
-        const LinearAlgebra::DistributedRowMap& rowMap,
-        const ScalarField& unknown,
-        const ScalarField& previousConserved,
-        const ScalarField& capacity,
-        const ScalarField& diffusivity,
-        const ScalarField& explicitSource,
-        const std::vector<double>& canonicalMassFlux,
-        double timeStep,
-        bool axisymmetric,
-        int radialCoordinate,
-        ScalarField& diagonal,
+void TransportMatrix::bind(const Field& field,const LinearAlgebra::DistributedRowMap& rows) {
+    if(!layout_.empty() || rows.localCells.empty() || rows.global.size()!=std::size_t(field.TotalSize()))
+        throw std::logic_error("Eulerian transport requires one bound layout with owned rows.");
+    size_=field.TotalSize();
+    matrix_.firstRow=rows.first;
+    matrix_.lastRow=rows.last;
+    matrix_.globalSize=rows.total;
+    matrix_.rows.resize(rows.localCells.size());
+    matrix_.rhs.resize(rows.localCells.size());
+    matrix_.initialGuess.resize(rows.localCells.size());
+    layout_.resize(rows.localCells.size());
+    for(std::size_t index=0;index<layout_.size();++index) {
+        auto& slots=layout_[index];
+        auto& row=matrix_.rows[index];
+        slots.cell=rows.localCells[index];
+        row.globalRow=rows.global.at(slots.cell);
+        row.columns.reserve(1+2*Math::activeDimensionCount());
+        const auto column=[&](std::int64_t global) -> std::int8_t {
+            if(global<0)return -1;
+            const auto found=std::find(row.columns.begin(),row.columns.end(),global);
+            const auto slot=found-row.columns.begin();
+            if(found==row.columns.end())row.columns.push_back(global);
+            return static_cast<std::int8_t>(slot);
+        };
+        int i,j,k;field.getIJK(slots.cell,i,j,k);
+        for(int axis=0;axis<3;++axis)if(Math::isDirectionActiveIndex(axis))for(int sign:{-1,1}) {
+            int di,dj,dk;Ops::offset(axis,sign,di,dj,dk);
+            const int other=field.getIdx(i+di,j+dj,k+dk);
+            slots.neighbour[2*axis+(sign>0)]=column(rows.global.at(other));
+        }
+        slots.diagonal=column(row.globalRow);
+        if(slots.diagonal<0)throw std::logic_error("Eulerian transport row has no global identity.");
+        row.values.resize(row.columns.size());
+    }
+}
+
+void TransportMatrix::assemble(const Field& field,const ScalarField& capacity,
+        const ScalarField& diffusivity,const std::vector<double>& canonicalMassFlux,
+        double timeStep,bool axisymmetric,int radialCoordinate,ScalarField* diagonal,
         const ScalarField* implicitSink) {
+    timeStep_=0.;
     if(!std::isfinite(timeStep) || timeStep<=0)
         throw std::runtime_error("Eulerian transport requires finite positive dt.");
-    const auto size=static_cast<size_t>(field.TotalSize());
-    for(const ScalarField* value:{&unknown,&previousConserved,&capacity,&diffusivity,&explicitSource,static_cast<const ScalarField*>(&diagonal)})
-        if(value->values().size()!=size)
-            throw std::runtime_error("Missing or mismatched Eulerian transport storage: "+value->name());
-    if((implicitSink && implicitSink->values().size()!=size) || canonicalMassFlux.size()!=3*size
-        || unknown.values().data()==previousConserved.values().data())
-        throw std::runtime_error("Eulerian transport old-time/face/sink layout or writable alias is invalid.");
-    LinearAlgebra::SparseSystem matrix;
-    matrix.firstRow = rowMap.first;
-    matrix.lastRow = rowMap.last;
-    matrix.globalSize = rowMap.total;
-    matrix.rows.reserve(rowMap.localCells.size());
-    matrix.rhs.reserve(rowMap.localCells.size());
-    matrix.initialGuess.reserve(rowMap.localCells.size());
-
-    for (int cell : rowMap.localCells) {
-        int i = 0, j = 0, k = 0;
-        field.getIJK(cell, i, j, k);
-        const double cellCapacity = capacity.values()[(size_t)cell];
-        if (!std::isfinite(cellCapacity) || cellCapacity <= 0.0) {
-            throw std::runtime_error(
-                "Eulerian transport capacity must remain positive.");
+    if(layout_.empty() || size_!=std::size_t(field.TotalSize()) ||
+       capacity.values().size()!=size_ || diffusivity.values().size()!=size_ ||
+       (diagonal && diagonal->values().size()!=size_) ||
+       (implicitSink && implicitSink->values().size()!=size_) || canonicalMassFlux.size()!=3*size_)
+        throw std::runtime_error("Eulerian transport needs bound rows and matching capacity, diffusivity, face, sink and diagonal layouts.");
+    known_.clear();
+    for(std::size_t index=0;index<layout_.size();++index) {
+        const auto& slots=layout_[index];
+        const int cell=slots.cell;
+        int i,j,k;field.getIJK(cell,i,j,k);
+        auto& values=matrix_.rows[index].values;
+        std::fill(values.begin(),values.end(),0.);
+        const double cellCapacity=capacity.values()[cell];
+        if(!std::isfinite(cellCapacity) || cellCapacity<=0.)
+            throw std::runtime_error("Eulerian transport capacity must remain positive.");
+        const double inverseVolume=Ops::inverseCellVolume(field,i,j,k,axisymmetric,radialCoordinate);
+        double diagonalValue=cellCapacity/timeStep;
+        if(implicitSink) {
+            const double sink=implicitSink->values()[cell];
+            if(!std::isfinite(sink) || sink<0.)
+                throw std::runtime_error("Eulerian implicit transport sink is invalid.");
+            diagonalValue+=sink;
         }
-
-        LinearAlgebra::SparseRow row;
-        row.globalRow = rowMap.global[(size_t)cell];
-        const double inverseVolume = Ops::inverseCellVolume(
-            field, i, j, k, axisymmetric, radialCoordinate);
-        double diagonalValue = cellCapacity / timeStep;
-        if (implicitSink) {
-            const double sink = implicitSink->values()[(size_t)cell];
-            if (!std::isfinite(sink) || sink < 0.0) {
-                throw std::runtime_error(
-                    "Eulerian implicit transport sink is invalid.");
-            }
-            diagonalValue += sink;
-        }
-        double rhs = previousConserved.values()[(size_t)cell] / timeStep
-                   + explicitSource.values()[(size_t)cell];
-
-        auto addColumn = [&](std::int64_t column, double value) {
-            for (size_t entry = 0; entry < row.columns.size(); ++entry) {
-                if (row.columns[entry] == column) {
-                    row.values[entry] += value;
-                    return;
-                }
-            }
-            row.columns.push_back(column);
-            row.values.push_back(value);
-        };
-
         for (int axis = 0; axis < 3; ++axis) {
             if (!Math::isDirectionActiveIndex(axis)) continue;
             for (int sign : {-1, 1}) {
@@ -112,13 +111,8 @@ LinearAlgebra::SparseSystem assembleTransportEquation(
                         "Eulerian diffusion coefficient is invalid.");
                 }
                 diagonalValue += diffusion;
-                const auto global = rowMap.global[(size_t)neighbour];
-                if (global >= 0) {
-                    addColumn(global, -diffusion);
-                } else {
-                    rhs += diffusion
-                        * unknown.values()[(size_t)neighbour];
-                }
+                const auto column=slots.neighbour[2*axis+(sign>0)];
+                if(column>=0)values[column]-=diffusion;
 
                 const size_t face = PhaseFaceFlux::index(
                     field, axis, lowerI, lowerJ, lowerK);
@@ -128,39 +122,40 @@ LinearAlgebra::SparseSystem assembleTransportEquation(
                         sign>0
                             ?Numerics::CanonicalFace::CellSide::LowerOwner
                             :Numerics::CanonicalFace::CellSide::UpperNeighbour);
-                const double convection =
-                    inverseVolume * outwardMassFlux;
-                if (!std::isfinite(convection)) {
-                    throw std::runtime_error(
-                        "Eulerian canonical mass flux is non-finite.");
-                }
-                if (convection >= 0.0) {
-                    diagonalValue += convection;
-                } else if (global >= 0) {
-                    addColumn(global, convection);
-                } else {
-                    rhs -= convection
-                        * unknown.values()[(size_t)neighbour];
-                }
+                const double convection=inverseVolume*outwardMassFlux;
+                if(!std::isfinite(convection))
+                    throw std::runtime_error("Eulerian canonical mass flux is non-finite.");
+                if(convection>=0.)diagonalValue+=convection;
+                else if(column>=0)values[column]+=convection;
+                // 已知邻点没有矩阵列。保留两项及原来的顺序，逐分量读取对应边界值。
+                if(column<0)known_.push_back({index,neighbour,diffusion,convection});
             }
         }
-
-        diagonal.values()[(size_t)cell] = diagonalValue;
-        addColumn(row.globalRow, diagonalValue);
-        matrix.rows.push_back(std::move(row));
-        matrix.rhs.push_back(rhs);
-        matrix.initialGuess.push_back(
-            unknown.values()[(size_t)cell]);
+        if(diagonal)diagonal->values()[cell]=diagonalValue;
+        values[slots.diagonal]+=diagonalValue;
     }
-    return matrix;
+    timeStep_=timeStep;
 }
 
-} // namespace SF::EulerianEulerian
+const LinearAlgebra::SparseSystem& TransportMatrix::withRightHandSide(
+        const ScalarField& unknown,const ScalarField& previousConserved,const ScalarField& explicitSource) {
+    if(!(timeStep_>0.))throw std::logic_error("Eulerian transport RHS needs current matrix coefficients.");
+    if(unknown.values().size()!=size_ || previousConserved.values().size()!=size_ ||
+       explicitSource.values().size()!=size_ || unknown.values().data()==previousConserved.values().data())
+        throw std::runtime_error("Eulerian transport old-time, source or unknown layout/alias is invalid.");
+    for(std::size_t index=0;index<layout_.size();++index) {
+        const int cell=layout_[index].cell;
+        matrix_.rhs[index]=previousConserved.values()[cell]/timeStep_+explicitSource.values()[cell];
+        matrix_.initialGuess[index]=unknown.values()[cell];
+    }
+    for(const auto& face:known_) {
+        const double value=unknown.values()[face.neighbour];
+        matrix_.rhs[face.row]+=face.diffusion*value;
+        if(face.convection<0.)matrix_.rhs[face.row]-=face.convection*value;
+    }
+    return matrix_;
+}
 
-
-
-
-namespace SF::EulerianEulerian {
 namespace {
 std::ofstream& turbulenceEvidence() {
     static std::ofstream output;
@@ -298,15 +293,13 @@ void PhaseEquationAssembler::solveTurbulence(double timeStep,std::uint64_t step,
             if (old.phaseIndex!=phase || old.physical!=&equation.variable || old.previousConserved.empty()
                 || old.physical->values().data()==old.previousConserved.values().data())
                 throw std::runtime_error("Eulerian turbulence old-time target/phase mismatch.");
-            auto matrix = assembleTransportEquation(
-                field, rowMap_, equation.variable,
-                old.previousConserved,
-                system_.phases()[phase].primary.phaseMass,
-                equation.diffusivity, equation.explicitSource,
-                workspace_.faceFlux[phase].mass, timeStep,
+            transport_.assemble(field,system_.phases()[phase].primary.phaseMass,
+                equation.diffusivity,workspace_.faceFlux[phase].mass,timeStep,
                 system_.config().eulerianEulerian.axisymmetric,
                 system_.config().eulerianEulerian.radialCoordinate,
-                diagonal, &equation.implicitSink);
+                &diagonal,&equation.implicitSink);
+            const auto& matrix=transport_.withRightHandSide(
+                equation.variable,old.previousConserved,equation.explicitSource);
             recordField("target",equation.variable);
             recordField("diffusivity",equation.diffusivity);
             recordField("source",equation.explicitSource);

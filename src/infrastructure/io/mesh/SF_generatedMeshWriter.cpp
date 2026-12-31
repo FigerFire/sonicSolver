@@ -82,6 +82,7 @@ void writeCellFaceSections(
         std::ofstream& sfm,
         int nx, int ny, int nz,
         const FacePatchRegions& facePatchSets,
+        const std::map<std::string, std::string>& patchTypes,
         int blockId) {
     const int nxCells = nx - 1;
     const int nyCells = ny - 1;
@@ -182,7 +183,7 @@ void writeCellFaceSections(
 
     sfm << "#Patch\n";
     for (const WriterPatch& patch : patches) {
-        sfm << patch.name << " patch " << patch.faces.size() << "\n";
+        sfm << patch.name << " " << patchTypes.at(patch.name) << " " << patch.faces.size() << "\n";
         for (std::size_t n = 0; n < patch.faces.size(); ++n) {
             sfm << patch.faces[n]
                 << ((n + 1) % 10 == 0 || n + 1 == patch.faces.size()
@@ -240,12 +241,10 @@ void writeMultiZoneSFM(
         const std::vector<int>& blockSizes,
         int nGhost,
         const FacePatchRegions& facePatchSets,
-        const std::vector<std::map<std::string, std::vector<int>>>& pointSets) {
+        const std::vector<std::map<std::string, std::vector<int>>>& pointSets,
+        const std::map<std::string, std::string>& patchTypes) {
     std::ofstream sfm(filename);
-    if (!sfm) {
-        broadcast("Error: ", "Cannot open " + filename);
-        return;
-    }
+    if (!sfm) throw std::runtime_error("Cannot create mesh file: " + filename);
 
     const int nBlocks = (int)blockSizes.size() / 3;
     size_t offset = 0;
@@ -264,10 +263,12 @@ void writeMultiZoneSFM(
         }
         sfm << "\n";
 
-        writeCellFaceSections(sfm, nx, ny, nz, facePatchSets, b);
+        writeCellFaceSections(sfm, nx, ny, nz, facePatchSets, patchTypes, b);
         writePointSetSections(sfm, pointSets, b);
         offset += nPts;
     }
+    sfm.close();
+    if (!sfm) throw std::runtime_error("Failed to write mesh file: " + filename);
 }
 
 void writeVTM(const std::string& filename,

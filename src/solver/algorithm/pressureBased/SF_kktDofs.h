@@ -2,6 +2,9 @@
 
 /// @file SF_kktDofs.h
 /// @brief KKT 数学自由度身份与本地解向量槽位的独立布局。
+///
+/// @par 接口约定
+/// 压力、速度、约束乘子及刚体自由度有各自编号。映射到线性解向量的局部槽位后才能把校正量写回相应状态。
 
 #include "solver/linearAlgebra/SF_globalDofSystem.h"
 #include "SF_immersedConstraint.h"

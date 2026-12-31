@@ -2,6 +2,9 @@
 
 /// @file SF_equationState.h
 /// @brief FluidStateModel/EOS-aware 状态合法性判断。
+///
+/// @par 接口约定
+/// 以当前守恒状态和指定的物性关系核对物理状态。调用者须区分直接给定 gamma 的入口与使用活动模型的入口。
 
 #include "SF_fluidStateModel.h"
 #include "SF_field.h"

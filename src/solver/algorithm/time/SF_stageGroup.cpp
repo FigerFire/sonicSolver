@@ -1,4 +1,9 @@
+/// @file
+/// @brief 把各时间参与者的快照、RHS、推进和发布回调绑定到已有阶段计划。
+
+#include "solver/system/SF_lowering.h"
 #include "SF_stageGroup.h"
+#include "SF_time.h"
 #include "solver/system/SF_methodObjects.h"
 #include "solver/system/SF_executionContract.h"
 #include <algorithm>
@@ -29,9 +34,9 @@ struct Epoch {
 }
 void bindStageGroup(Run::OpRegistry& ops,const System::CompiledSolvePlan& plan,
         const System::CompiledNumericalSystem& numerical,State::StateBundle& state,
-        System::StateRealization& views,const double& limit,std::vector<TemporalCallbacks> callbacks) {
+        System::StateRealization& views,const StepEvent& event,std::vector<TemporalCallbacks> callbacks) {
     System::validateCoefficientContracts(plan.compiledProgram);
-    const auto reason=System::validateTemporalPlan(plan,numerical.time.recipe.stageCount());
+    const auto reason=System::Lowering::validateTemporalPlan(plan,numerical.time.recipe.stageCount());
     if(!reason.empty())throw std::runtime_error(reason);
     const auto& participants=plan.compiledProgram.temporalParticipants;
     if (callbacks.size()!=participants.size() || callbacks.empty())
@@ -46,16 +51,17 @@ void bindStageGroup(Run::OpRegistry& ops,const System::CompiledSolvePlan& plan,
     auto epoch=std::make_shared<Epoch>(Epoch{state,views,numerical.time.recipe,std::move(callbacks),
         std::vector<int>(participants.size())});
     epoch->coefficientsReady.resize(participants.size());
-    ops.bind(System::TemporalOps::Dt,System::TemporalOps::Provider,[epoch,&limit,&numerical] {
+    ops.bind(System::TemporalOps::Dt,System::TemporalOps::Provider,[epoch,&event,&numerical] {
         if (epoch->active) throw std::runtime_error("Cannot restart an incomplete temporal step.");
-        double dt=std::min(limit,numerical.dt.maxDeltaT);
+        double dt=std::min(event.time-epoch->state.time,numerical.dt.maxDeltaT);
         for (const auto& p:epoch->callbacks) {
             const double proposal=p.stepSize();
             if (!std::isfinite(proposal) || proposal<=0) throw std::runtime_error("Invalid participant dt proposal.");
             dt=std::min(dt,proposal);
         }
-        if (!std::isfinite(dt) || dt<=0) throw std::runtime_error("Invalid common temporal dt.");
-        epoch->state.dt=dt;epoch->active=true;epoch->next=0;
+        epoch->state.dt=stepToEvent(epoch->state.time,event,dt,numerical.dt.stepAlignment);
+        epoch->active=true;epoch->next=0;
+        epoch->views.beginOldTime();
         epoch->snapshots=epoch->publications=0;epoch->publicationReady=false;
         std::fill(epoch->status.begin(),epoch->status.end(),0);
     });
@@ -65,6 +71,7 @@ void bindStageGroup(Run::OpRegistry& ops,const System::CompiledSolvePlan& plan,
             if (!epoch->active || epoch->status[i]!=0 || epoch->next!=0)
                 throw std::runtime_error("Duplicate/out-of-order temporal snapshot.");
             epoch->callbacks[i].snapshot();epoch->status[i]=1;++epoch->snapshots;
+            if(epoch->snapshots==(int)epoch->callbacks.size())epoch->views.publishOldTime();
         });
         ops.bind(p.prepareStage,p.provider,[epoch,i](const Run::ExecutionContext& c) {
             epoch->context(c);

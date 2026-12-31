@@ -1,5 +1,8 @@
 /// @file SF_factory.h
-/// @brief 守恒变量 FluidStateModel 与工厂实现。
+/// @brief 从已选流体和 EOS 描述创建实际的状态闭合对象。
+///
+/// @par 接口约定
+/// 工厂接收选定的模型描述，返回闭合对象或把对象绑定到字段。创建闭合对象本身不会推进流场。
 
 #pragma once
 
@@ -8,7 +11,7 @@
 #include "SF_perfectGasEOS.h"
 #include "SF_phaseProperties.h"
 #include "SF_field.h"
-#include "core/config/SF_equationComposition.h"
+#include "core/config/SF_configTypes.h"
 
 #include <memory>
 #include <algorithm>
@@ -21,7 +24,7 @@ namespace SF::Physics::FluidStateModel {
 inline std::shared_ptr<const SingleFluidStateModel>
 makeSingleFluidPerfectGas(
         double gamma,double gasConstant,
-        double dynamicViscosity,double prandtl) {
+        double dynamicViscosity,double prandtl,std::optional<SutherlandLaw> law=std::nullopt) {
     if (!std::isfinite(prandtl)||prandtl<=0.0) {
         throw std::runtime_error(
             "Single-fluid FluidStateModel requires positive finite Prandtl.");
@@ -30,7 +33,7 @@ makeSingleFluidPerfectGas(
     const double conductivity=dynamicViscosity*cp/prandtl;
     return std::make_shared<const SingleFluidStateModel>(
         std::make_shared<EOS::PerfectGasEOS>(gamma,gasConstant),
-        dynamicViscosity,conductivity);
+        dynamicViscosity,conductivity,law);
 }
 
 inline std::shared_ptr<const SingleFluidStateModel>
@@ -39,7 +42,7 @@ makeSingleFluidPerfectGas(const ThermophysicalContract& thermophysical) {
     if (thermophysical.selection.equationOfState!="perfectGas")
         throw std::runtime_error(thermophysical.source+": single-fluid conservative provider requires perfectGas; no EOS substitution.");
     return makeSingleFluidPerfectGas(thermophysical.gamma,thermophysical.gasConstant,
-        thermophysical.dynamicViscosity,thermophysical.prandtl);
+        thermophysical.dynamicViscosity,thermophysical.prandtl,thermophysical.sutherland);
 }
 
 /// @brief 用 rho/U 与显式 p 或 T 初值冷启动单流体守恒能量。
@@ -147,6 +150,35 @@ inline void initializeSingleFluidRestart(
         for (int j=ng;j<ng+field.NY();++j)
             for (int i=ng;i<ng+field.NX();++i)
                 (void)field.thermodynamicState(i,j,k);
+}
+
+inline std::shared_ptr<const SingleFluidStateModel> selectedSingleFluid(
+        const std::shared_ptr<const ThermophysicalContract>& selected) {
+    if (!selected)
+        throw std::runtime_error("Conservative single-fluid execution requires an explicitly configured thermophysical model.");
+    return makeSingleFluidPerfectGas(*selected);
+}
+
+enum class InitialState { ColdStart, Restart, Existing };
+
+inline std::shared_ptr<const SingleFluidStateModel> bindSingleFluid(
+        Field& field, const std::shared_ptr<const ThermophysicalContract>& selected,
+        const FDM::InitialConditionConfig& initial, InitialState mode) {
+    auto model = selectedSingleFluid(selected);
+    switch (mode) {
+    case InitialState::ColdStart:
+        initializeSingleFluidField(field,model,initial.pressure,initial.temperature);
+        break;
+    case InitialState::Restart:
+        if (initial.energy.empty())
+            throw std::runtime_error("Single-fluid restart requires an explicit rhoE field.");
+        initializeSingleFluidRestart(field,model);
+        break;
+    case InitialState::Existing:
+        field.setStateModel(model);
+        break;
+    }
+    return model;
 }
 
 inline EOS::ModelPtr makeEOS(const Multiphase::PhaseProperties& phase) {

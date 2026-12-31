@@ -1,5 +1,5 @@
 /// @file SF_phaseProperties.h
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 查询相系统类型、相的身份与符号约定。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -327,6 +327,10 @@ double temperaturePropertyValue(const TemperaturePropertyLaw& law,
                                 double fallback,
                                 double temperature,
                                 const std::string& propertyName);
+
+/// @brief 给定温度时，本相密度是否与压力成正比。显式 ρ(T) 和恒密度返回 false。
+/// @details 按实际密度定律选择。未支持的 EOS 直接报错，不能视为零压力导数。
+bool phaseDensityProportionalToPressure(const PhaseProperties& phase);
 
 /// @brief 计算相密度；rho(T) 优先，否则使用显式 EOS。
 double phaseDensity(const PhaseProperties& phase,

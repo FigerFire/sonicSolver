@@ -12,12 +12,13 @@
 
 namespace SF::Application::Execution {
 
-/// C++ contribution application entry after System::build. Uses the existing
-/// host/driver for any supported frozen provider; caller owns storage/services.
-int executeEquations(const FDM::SolverConfig& config,
-    const System::ResolvedSimulationSystem& system,State::StateBundle& bundle,
+/// @brief 装配完成后只从冻结系统绑定操作。调用方保活已解析系统、物理存储及借用的服务。
+/// @param[in] afterBind Optional initial output requiring bound spatial ports.
+/// Returning true ends an initial-output-only request before any plan step.
+int executeEquations(const System::ResolvedSimulationSystem& system,State::StateBundle& bundle,
     FDM::SolverServices services,const Time::RunControl& control,
-    const Time::DriverCallbacks& callbacks = {});
+    const Time::DriverCallbacks& callbacks = {},
+    const std::function<bool()>& afterBind = {});
 
 /// @brief 运行一次完整的单场时间推进。
 ///
@@ -26,7 +27,8 @@ int executeEquations(const FDM::SolverConfig& config,
 /// 翻译成 Driver 需要的 AdvanceResult。
 ///
 /// 方程装配、边界、状态与 MPI 语义全部由调用方已经完成的 setup 与传入的
-/// 回调负责；本函数不 bindServices、不做初始输出，也不触碰 physical state。
+/// 回调负责。需要已绑定空间视图的初始输出在第一步前调用一次。
+/// @param afterBind 可选的绑定后回调。返回 true 表示只输出初值，不进入时间循环。
 ///
 /// @param stepper        已 bindServices 的 NS 推进器。
 /// @param state          求解状态（其 bundle 已挂好）。
@@ -48,31 +50,7 @@ int flowLoop(
     std::function<void(double)> saveTime,
     std::function<void(int, const Time::AdvanceResult&)> report,
     std::function<bool(bool)> globallyFinished,
-    std::function<std::string(const FDM::StepResult&)> formatDetail);
-
-namespace Detail {
-
-/// Compose the shared conservative solver/state/service tail used by both
-/// single- and multi-patch application setup. Topology-specific setup remains
-/// with the caller; numerical lifecycle authority remains in the compiled plan.
-int runConservative(
-    const FDM::SolverConfig& config,
-    const System::ResolvedSimulationSystem& system,
-    const System::CompiledSolvePlan& plan,
-    State::StateBundle& state,
-    FDM::IBoundaryPipeline& boundary,
-    FDM::IExecutionRuntime& runtime,
-    FDM::ISolverObserver& observer,
-    FDM::ImmersedCouplingPorts immersed,
-    FDM::ITransportModel* transport,
-    FDM::IEquationSystemCoupling* equations,
-    const Time::RunControl& control,
-    const std::string& name,
-    std::function<void(int)> saveStep,
-    std::function<void(double)> saveTime,
-    std::function<bool(bool)> globallyFinished,
-        const FDM::ThermalEquationData* thermal = nullptr);
-
-} // namespace Detail
+    std::function<std::string(const FDM::StepResult&)> formatDetail,
+    const std::function<bool()>& afterBind = {});
 
 } // namespace SF::Application::Execution

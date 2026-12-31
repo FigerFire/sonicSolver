@@ -2,6 +2,9 @@
 
 /// @file SF_remoteStencilCommunication.h
 /// @brief IBM 等几何模块请求远端 stencil 数据的 mesh 通信抽象。
+///
+/// @par 接口约定
+/// 调用者提供待取的远端模板位置，通信后取得相应供体数据。数值重构仍由使用模板的方法完成。
 
 #include <string>
 #include <vector>

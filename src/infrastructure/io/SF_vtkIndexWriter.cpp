@@ -1,5 +1,5 @@
 /// @file SF_vtkIndexWriter.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 写出引用时序结果或分块数据文件的 VTK 索引。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/
@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <limits>
+#include <locale>
 #include <map>
 #include <sstream>
 
@@ -286,7 +288,7 @@ void ResultWriter::recordAndWritePVD(double timestep, const std::string& dataFil
 
     if (!pvdEntries_.empty() &&
         pvdEntries_.back().file == dataFileName &&
-        std::abs(pvdEntries_.back().timestep - timestep) < 1.0e-14) {
+        pvdEntries_.back().timestep == timestep) {
         return;
     }
 
@@ -308,9 +310,12 @@ void ResultWriter::flushPVD() const {
 
     out << "<?xml version=\"1.0\"?>\n";
     out << "<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">\n";
+    // 与文件名一样，XML 索引必须精确标识调用方提交的物理时刻。
+    out.imbue(std::locale::classic());
     out << "  <Collection>\n";
     for (const auto& entry : pvdEntries_) {
-        out << "    <DataSet timestep=\"" << std::scientific << std::setprecision(12)
+        out << "    <DataSet timestep=\"" << std::scientific
+            << std::setprecision(std::numeric_limits<double>::max_digits10 - 1)
             << entry.timestep << "\" group=\"\" part=\"0\" file=\""
             << entry.file << "\"/>\n";
     }

@@ -1,5 +1,8 @@
 /// @file SF_MultiBlockMesh.h
-/// @brief 结构/多块网格拓扑、度量与加载实现。
+/// @brief 保存已加载的结构块、分区与 halo 交换计划，供调用方按块访问几何和字段。
+///
+/// @par 接口约定
+/// 区分 mesh block、分区与 rank 的编号。使用当前网格配置建立的拓扑或交换计划，重分块后不应继续借用旧映射。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -63,6 +66,9 @@ struct MeshBlockField {
     std::vector<RawIBMPointData> ibmPointData;
     CellFaceMesh topology;
     Field field;
+    /// 分区前源区的整数点索引。未分区时尺寸为零，不能据浮点坐标推断分区关系。
+    std::array<int,3> sourceStart{}; ///< 本块首个真实点在源区中的下标，不含外层。
+    std::array<int,3> sourceSize{};  ///< 源区三个方向的真实点总数，含共享切分平面。
 };
 
 /// @brief 一个MPI rank拥有的复合网格partition。
@@ -80,6 +86,9 @@ public:
                    const std::vector<std::string>& meshFiles,
                    const MeshRuntimeConfig& config,
                    const CompositePreprocessor& preprocessor = {});
+
+    /// @brief 读取原始 SFM 区段，无需创建求解字段或 MPI 分区。
+    static bool readSFMFile(const std::string& path, std::vector<RawMeshBlock>& out);
 
     bool empty() const { return blocks_.empty(); }
     bool isSingleBlock() const { return blocks_.size() == 1; }
@@ -106,8 +115,6 @@ private:
                                    const std::string& meshFile);
     static std::string blockNameFromPath(const std::string& path,
                                          size_t fallbackId);
-    static bool readSFMFile(const std::string& path,
-                            std::vector<RawMeshBlock>& out);
     static bool appendSetFile(const RawMeshBlock& setFile, RawMeshBlock& target);
     static bool validateRawBlock(const RawMeshBlock& raw);
 };

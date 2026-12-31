@@ -1,5 +1,5 @@
 /// @file SF_phaseState.cpp
-/// @brief PhaseSystem 状态、边界、源项与双欧拉物理实现。
+/// @brief 构造各相守恒或原始变量的场存储与初始化数据。
 
 #include "SF_phaseState.h"
 

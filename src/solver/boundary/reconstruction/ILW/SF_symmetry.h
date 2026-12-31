@@ -16,11 +16,11 @@ namespace Symmetry {
 
 /// @brief 应用ILW标量对称边界。
 void applyScalar(Field& field, int i, int j, int k, int vIdx,
-                 int accuracyOrder, int axis);
+                 int accuracyOrder,int axis,double alpha=0.);
 
 /// @brief 应用ILW Vector3对称边界。
 void applyVector3(Field& field, int i, int j, int k, int vIdx,
-                  int accuracyOrder, int axis);
+                  int accuracyOrder,int axis,double alpha=0.);
 
 } // namespace Symmetry
 } // namespace ILW

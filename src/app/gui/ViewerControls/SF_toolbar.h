@@ -2,6 +2,9 @@
 
 /// @file SF_toolbar.h
 /// @brief 3D 可视化窗口工具栏。
+///
+/// @par 接口约定
+/// 这些控件属于 GUI 生命周期，调用者按 Qt 父子关系管理其寿命。
 
 #include "SF_viewerTypes.h"
 
@@ -30,10 +33,7 @@ public:
 
     /// @brief 根据当前构建是否支持 VTK 启停工具按钮。
     void setVtkAvailable(bool available);
-    /// @brief 把主窗口的模块下拉和 GEO/MESH 开关嵌入第一行工具栏。
-    void setNavigationControls(QWidget* moduleSelector,
-                               QWidget* viewModeSwitch);
-    /// @brief 在 GEO/MESH 两套工具组之间切换。
+    /// @brief 根据场景显示几何、网格和后处理工具。
     void setWorkspaceMode(ViewerWorkspaceMode mode);
     /// @brief 更新可显示的点数据标量列表。
     /// @param scalars 标量数组名。

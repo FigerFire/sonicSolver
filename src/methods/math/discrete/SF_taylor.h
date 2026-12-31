@@ -10,7 +10,8 @@
 /// 该文件只负责数学展开，不包含任何IBM、边界条件或物理模型。
 /// ILW模块把边界状态及其法向导数传入这里，再得到ghost侧外推值。
 
-#include <algorithm>
+#include <stdexcept>
+#include <string>
 #include <array>
 #include <vector>
 
@@ -27,14 +28,11 @@ inline double factorial(int n) {
     return value;
 }
 
-/// @brief 将用户请求阶数截断到已有导数表支持的最高阶。
-/// @param requestedOrder 用户请求的最高Taylor阶。
-/// @param derivativeCount 已有导数数量。
-/// @return 实际可使用的最高阶；导数表为空时返回-1。
-inline int usableOrder(int requestedOrder, int derivativeCount) {
-    if (derivativeCount <= 0) return -1;
-    const int requested = std::max(0, requestedOrder);
-    return std::min(requested, derivativeCount - 1);
+/// @brief 两种 Taylor 表都必须提供全部请求阶；位移的符号由边界调用者决定。
+inline void requireOrder(int requestedOrder, int coefficientCount) {
+    if (requestedOrder < 0 || requestedOrder >= coefficientCount)
+        throw std::invalid_argument("Taylor requested order=" + std::to_string(requestedOrder)
+            + ", available order=" + std::to_string(coefficientCount - 1));
 }
 
 /// @brief 顺序构造一维Taylor导数表。
@@ -55,7 +53,8 @@ inline bool buildDerivativeTable(
         Builder&& builder,
         std::vector<std::array<double, NVAR>>& derivatives) {
     derivatives.clear();
-    const int targetOrder = std::max(0, requestedOrder);
+    if (requestedOrder < 0) return false;
+    const int targetOrder = requestedOrder;
     derivatives.reserve((size_t)targetOrder + 1);
 
     for (int order = 0; order <= targetOrder; ++order) {
@@ -74,7 +73,7 @@ inline bool buildDerivativeTable(
 /// @tparam NVAR 变量个数。
 /// @param derivatives `derivatives[m][v]`表示第v个变量的m阶导数。
 /// @param displacement 从展开点到目标点的有符号距离。
-/// @param maxOrder 使用的最高导数阶数；会自动截断到derivatives可用范围。
+/// @param maxOrder 使用的最高导数阶数；缺少导数时拒绝外推。
 /// @return 目标点处的外推值。
 template <int NVAR>
 inline std::array<double, NVAR>
@@ -82,11 +81,10 @@ evaluate1D(const std::vector<std::array<double, NVAR>>& derivatives,
            double displacement,
            int maxOrder) {
     std::array<double, NVAR> value{};
-    const int order = usableOrder(maxOrder, (int)derivatives.size());
-    if (order < 0) return value;
+    requireOrder(maxOrder, (int)derivatives.size());
 
     double power = 1.0;
-    for (int m = 0; m <= order; ++m) {
+    for (int m = 0; m <= maxOrder; ++m) {
         const double coeff = power / factorial(m);
         for (int v = 0; v < NVAR; ++v) {
             value[v] += coeff * derivatives[m][v];
@@ -108,12 +106,11 @@ template <size_t NCOEFF>
 inline double evaluateScaled1D(const std::array<double, NCOEFF>& coefficients,
                                double displacement,
                                int maxOrder) {
-    const int order = usableOrder(maxOrder, (int)coefficients.size());
-    if (order < 0) return 0.0;
+    requireOrder(maxOrder, (int)coefficients.size());
 
     double value = coefficients[0];
     double power = 1.0;
-    for (int m = 1; m <= order; ++m) {
+    for (int m = 1; m <= maxOrder; ++m) {
         power *= displacement;
         value += power * coefficients[(size_t)m];
     }

@@ -2,6 +2,9 @@
 
 /// @file SF_mpiBackend.h
 /// @brief MPI 通信后端；头文件不暴露 mpi.h。
+///
+/// @par 接口约定
+/// 归约、广播和 owner 复制是不同操作。跨 rank 调用必须就实体布局、根或归约种类达成一致；串行实现保留同一接口。
 
 #include "SF_communicationBackend.h"
 
@@ -27,6 +30,10 @@ public:
     std::int64_t allReduceMin(std::int64_t localValue) const override;
     std::int64_t allReduceMax(std::int64_t localValue) const override;
     void allReduceSum(std::vector<double>& values) const override;
+    void allReduceMax(std::vector<double>& values) const override;
+    void globalIdentifierUnion(std::vector<std::int64_t>& ids) const override;
+    void routeEntities(const std::vector<int>& destinations, int components,
+                       std::vector<std::int64_t>& ids, std::vector<double>& values) const override;
     void copyCanonical(
         const std::vector<std::int64_t>& entityIds,
         std::vector<double>& values,
@@ -35,6 +42,16 @@ public:
     std::int64_t allReduceSum(std::int64_t localValue) const override;
     void broadcast(std::vector<double>& values, int root) const override;
     void barrier() const override;
+    void exchangeSlices(
+        const std::vector<double>& send,
+        const std::vector<NeighbourSlice>& slices,
+        int components, int tag,
+        std::vector<double>& received) const override;
+    void exchangeSlices(
+        const std::vector<std::int64_t>& send,
+        const std::vector<NeighbourSlice>& slices,
+        int components, int tag,
+        std::vector<std::int64_t>& received) const override;
     void exchangeNeighbours(
         const std::vector<double>& send,
         const std::vector<int>& counts,
@@ -42,13 +59,6 @@ public:
         const std::vector<int>& neighbours,
         int tag,
         std::vector<double>& received) const override;
-    void exchangeNeighbours(
-        const std::vector<std::int64_t>& send,
-        const std::vector<int>& counts,
-        const std::vector<int>& displacements,
-        const std::vector<int>& neighbours,
-        int tag,
-        std::vector<std::int64_t>& received) const override;
 
 private:
     bool requested_ = false;

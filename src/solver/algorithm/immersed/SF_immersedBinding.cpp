@@ -1,3 +1,6 @@
+/// @file
+/// @brief 把 IBM 约束和边界准备所需的运行资源接到计划已选的操作。
+
 #include "SF_immersedBinding.h"
 #include "solver/algorithm/immersed/SF_constraintOps.h"
 #include "solver/algorithm/immersed/SF_immersedStrategy.h"
@@ -11,7 +14,7 @@
 namespace SF::SolverAlgorithm {
 void bindImmersedOperations(Run::OpRegistry& operations,
     const System::RuntimeRequirements& requirements, const System::CompiledSolvePlan& plan,
-    const FDM::SolverConfig& config, State::StateBundle& state,
+    const FDM::PressureCorrectionConfig& pressure,double pressureGamma, State::StateBundle& state,
     const FDM::SolverServices& services, FDM::ImmersedConstraintResult& correction,
     std::function<void(const std::vector<Field*>&,double,double)> prepareBoundaryState) {
     const auto required=[&](std::string_view id) {
@@ -28,7 +31,7 @@ void bindImmersedOperations(Run::OpRegistry& operations,
     }
     std::shared_ptr<PressureBased::MonolithicKKT> kktProvider;
     if (required(System::OpIds::IbmKktSolve))
-        kktProvider=std::make_shared<PressureBased::MonolithicKKT>(config.pressure,config.numerics.idealGasGamma);
+        kktProvider=std::make_shared<PressureBased::MonolithicKKT>(pressure,pressureGamma);
     if (required(System::OpIds::IbmConstraintProject)
         && services.immersed.constraint && services.immersed.system) {
         operations.bind(System::OpIds::IbmConstraintProject,"ibm.constraint",[&state,&services,&correction,prepareBoundaryState,kktProvider] {
@@ -78,9 +81,6 @@ void bindImmersedOperations(Run::OpRegistry& operations,
         });
     }
 
-    if (System::requiresProvider(requirements,"ibm.boundary") && !services.immersed.boundary)
-        throw std::runtime_error("Compiled Ghost boundary has no bound closure port.");
-    System::validateImmersedBindings(plan,services.immersed.system,
-        System::requiresProvider(requirements,"ibm.boundary"));
+    System::validateImmersedBindings(plan,services.immersed.system);
 }
 }

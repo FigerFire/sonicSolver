@@ -2,6 +2,9 @@
 
 /// @file SF_rigidBody.h
 /// @brief 表面变分 IBM 的平动/转动刚体状态与构型更新。
+///
+/// @par 接口约定
+/// 刚体状态决定当前构型下的三角形和壁面速度。耦合推进接收本次的运动或载荷信息；查询速度本身不推进刚体。
 
 #include "solid/SF_bodyModel.h"
 

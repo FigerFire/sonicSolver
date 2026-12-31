@@ -3,77 +3,70 @@
 
 #include "SF_distributedRowMap.h"
 
-#include "SF_distributedField.h"
-
 #include <algorithm>
-#include <cmath>
+#include <optional>
 #include <stdexcept>
 
 namespace SF::LinearAlgebra {
+namespace {
 
-DistributedRowMap makeDistributedRowMap(
-        const Field& field,
-        FDM::IExecutionRuntime* runtime,
-        const CellSelector& selected) {
-    if (!selected) {
-        throw std::runtime_error(
-            "Distributed row-map requires an explicit cell selector.");
-    }
+// 失败返回空值，两个调用者分别在本次编号已有的全域 MIN 上共同拒绝，不在某个进程上单独抛出。
+std::optional<State::WorkspaceLayout> rowLayout(const Field& field,int xyPlane) {
+    try {return State::WorkspaceLayout(field,xyPlane);}
+    catch(const std::runtime_error&) {return std::nullopt;}
+}
 
-    DistributedRowMap map;
-    map.global.assign((size_t)field.TotalSize(), -1);
-    const int ng = field.NG();
-    std::vector<int> candidates;
-    for (int k = ng; k < ng + field.NZ(); ++k) {
-        for (int j = ng; j < ng + field.NY(); ++j) {
-            for (int i = ng; i < ng + field.NX(); ++i) {
-                if (selected(i, j, k)) {
-                    candidates.push_back(field.getIdx(i, j, k));
-                }
-            }
-        }
-    }
+} // namespace
 
-    map.localCells = runtime
-        ? runtime->canonicalOwnerCells(
-            const_cast<Field&>(field),candidates)
-        : std::move(candidates);
+FDM::DistributedIndexRange numberOwnedCells(
+        const Field& field,int blockId,FDM::IExecutionRuntime& runtime,
+        const std::vector<int>& cells,std::vector<std::int64_t>& global,int xyPlane) {
+    const auto layout=rowLayout(field,xyPlane);
+    const bool valid=layout && !cells.empty() &&
+        std::all_of(cells.begin(),cells.end(),[&](int c){return c>=0 && c<layout->stride;});
+    if(runtime.globalMinimum(valid?1.:0.)<.5)
+        throw std::runtime_error("Distributed matrix numbering needs owned rows on every partition and valid slots in the selected block or xy plane.");
+    const auto range=runtime.allocateDistributedIndices(static_cast<std::int64_t>(cells.size()));
+    global.assign(layout->stride,-1);
+    for(std::size_t i=0;i<cells.size();++i)
+        global[cells[i]]=range.first+static_cast<std::int64_t>(i);
+    runtime.synchronizeIdentifiers(field,blockId,global,xyPlane);
+    return range;
+}
 
-    const std::int64_t local = (std::int64_t)map.localCells.size();
-    const FDM::DistributedIndexRange ownership = runtime
-        ? runtime->allocateDistributedIndices(local)
-        : FDM::DistributedIndexRange{0, local - 1, local};
-    map.first = ownership.first;
-    map.last = ownership.first + local - 1;
-    map.total = ownership.total;
-    for (size_t n = 0; n < map.localCells.size(); ++n) {
-        map.global[(size_t)map.localCells[n]] =
-            ownership.first + (std::int64_t)n;
+std::int64_t referenceEntity(const Field& field,FDM::IExecutionRuntime& runtime,
+        const std::vector<int>& cells,std::int64_t total,std::int64_t ordinal,int xyPlane) {
+    const auto layout=rowLayout(field,xyPlane);
+    const bool valid=layout && ordinal>=0 && ordinal<total && !cells.empty();
+    constexpr auto invalid="Reference selection needs an active global ordinal and valid owned slots in the selected block or xy plane.";
+    // 排序和定标使用原始网格的实体身份。仅在访问网格时恢复物理层偏移。
+    if(!runtime.distributed()) {
+        if(!valid || static_cast<std::size_t>(ordinal)>=cells.size())throw std::runtime_error(invalid);
+        const int c=cells[static_cast<std::size_t>(ordinal)];
+        if(c<0 || c>=layout->stride)throw std::runtime_error(invalid);
+        return c+layout->firstCell();
     }
 
-    std::vector<double> encoded((size_t)field.TotalSize(), -1.0);
-    for (size_t n = 0; n < map.localCells.size(); ++n) {
-        encoded[(size_t)map.localCells[n]] =
-            (double)(ownership.first + (std::int64_t)n);
+    // 各分区只排序自己的网格身份。按实体号二分，计数只包含规范持有者。
+    std::vector<std::int64_t> entities;
+    entities.reserve(cells.size());
+    if(valid)for(int cell:cells) {
+        if(cell<0 || cell>=layout->stride) {entities.clear();break;}
+        int i,j,k;field.getIJK(cell+layout->firstCell(),i,j,k);
+        entities.push_back(field.globalDofId(i,j,k));
     }
-    if (runtime) {
-        auto view = State::workspaceView(
-            "legacyDistributedGlobalRow", 0, const_cast<Field&>(field),
-            encoded, 1, field.NG(), State::HaloSyncStage::None,
-            State::ExchangeKind::Identifier);
-        runtime->synchronizeTransient({view});
+    if(!std::is_sorted(entities.begin(),entities.end()))std::sort(entities.begin(),entities.end());
+    // 实体号非负。用原下界归约传播无效布局，所有分区在取上界和二分之前一致停止。
+    auto left=runtime.globalMinimum(entities.empty()?std::int64_t{-1}:entities.front());
+    if(left<0)throw std::runtime_error(invalid);
+    auto right=runtime.globalMaximum(entities.back());
+    while(left<right) {
+        const auto mid=left+(right-left)/2;
+        const std::int64_t count=std::upper_bound(entities.begin(),entities.end(),mid)-entities.begin();
+        if(runtime.globalSum(count)>ordinal)right=mid;
+        else left=mid+1;
     }
-    for (size_t n = 0; n < encoded.size(); ++n) {
-        if (encoded[n] < 0.0) continue;
-        const double rounded = std::round(encoded[n]);
-        if (std::abs(encoded[n] - rounded) > 1.0e-9
-            || rounded > 9007199254740992.0) {
-            throw std::runtime_error(
-                "Distributed row-map halo id is invalid.");
-        }
-        if (map.global[n] < 0) map.global[n] = (std::int64_t)rounded;
-    }
-    return map;
+    return left;
 }
 
 } // namespace SF::LinearAlgebra

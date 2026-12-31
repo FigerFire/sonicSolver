@@ -2,6 +2,9 @@
 
 /// @file SF_parallelCoordinator.h
 /// @brief MPI/Halo 实现对 Solver 暴露的统一注册状态协调器。
+///
+/// @par 接口约定
+/// 调用者应按对象语义选择通信。共享状态和同一物理面的数值通量从 owner 复制；同一自由度的残差贡献要求和。串行接口保留相同的调用边界。
 
 #include "core/interfaces/SF_parallelCoordinatorContract.h"
 #include "SF_domainDecomposition.h"
@@ -33,7 +36,7 @@ public:
         const std::vector<State::DistributedFieldView>& fields) override;
     void synchronizeIdentifiers(
         const Field& geometry, int blockId,
-        std::vector<std::int64_t>& values) override;
+        std::vector<std::int64_t>& values, int xyPlane = -1) override;
     void assembleCanonicalInterfaceFluxes(const std::vector<Field*>& fields,
                                           const std::vector<FluxField*>& fluxes,
                                           const std::vector<Residual*>& residuals) override;
@@ -43,6 +46,10 @@ public:
     double reduce(double localValue, Reduction operation) override;
     std::int64_t reduce(std::int64_t localValue, Reduction operation) override;
     void reduceSum(std::vector<double>& values) override;
+    void reduceMaximum(std::vector<double>& values) override;
+    void globalIdentifierUnion(std::vector<std::int64_t>& ids) override;
+    void routeEntities(const std::vector<int>& destinationBlocks, int components,
+                       std::vector<std::int64_t>& ids, std::vector<double>& values) override;
     void copyCanonicalEntities(
         const std::vector<std::int64_t>& entityIds,
         std::vector<double>& values,

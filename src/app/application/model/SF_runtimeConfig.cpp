@@ -11,6 +11,8 @@
 #include "app/application/model/SF_runtimeConfig.h"
 
 #include "SF_multiphase.h"
+#include "solver/system/SF_resolvedSimulationSystem.h"
+#include <stdexcept>
 
 #include <algorithm>
 #include <vector>
@@ -60,8 +62,9 @@ void appendMultiPhaseSetNames(
 
 MeshRuntimeConfig makeMeshRuntimeConfig(
         const CaseConfig& caseConfig,
-        const FDM::SolverConfig& solverConfig,
-        int requiredTermHaloWidth) {
+        const FDM::BoundaryConfig& exterior,
+        FDM::HaloWidths halo) {
+    const auto& solverConfig=caseConfig.solver;
     MeshRuntimeConfig config;
     solverConfig.validateThermophysicalProjection();
     config.initialConditions = solverConfig.initial;
@@ -70,16 +73,23 @@ MeshRuntimeConfig makeMeshRuntimeConfig(
     config.convectionScheme = solverConfig.numerics.recipes.convection
         ? FDM::toString(solverConfig.numerics.recipes.convection->id())
         : "unbound";
-    config.ilwOrder = solverConfig.numerics.ilwOrder;
-    config.requiredGhostLayers = std::max(
-        requiredTermHaloWidth,
-        FDM::requiredGhostLayersForILW(config.ilwOrder));
+    config.halo=halo;
     config.parallelEnabled = caseConfig.parallel.enabled;
     config.parallelProcessCount = caseConfig.parallel.processCount;
     config.automaticPartition = caseConfig.parallel.automaticPartition;
     config.partitionSplit = caseConfig.parallel.partitionSplit;
     config.haloTolerance = caseConfig.parallel.haloTolerance;
 
+    const auto addCoupledPatch=[&](const auto& patch) {
+        appendSetName(config.configuredSetNames,patch.name);
+        appendSetName(config.physicalBoundaryNames,patch.name);
+    };
+    for (const auto& patch:exterior.characteristics) addCoupledPatch(patch);
+    for (const auto& patch:exterior.fixedStates) addCoupledPatch(patch);
+    if(const auto& periodic=exterior.periodic) {
+        appendSetName(config.configuredSetNames,periodic->lower);
+        appendSetName(config.configuredSetNames,periodic->upper);
+    }
     appendSetNames(config.configuredSetNames, solverConfig.initial.velocity);
     appendSetNames(config.configuredSetNames, solverConfig.initial.pressure);
     appendSetNames(config.configuredSetNames, solverConfig.initial.density);
@@ -90,11 +100,11 @@ MeshRuntimeConfig makeMeshRuntimeConfig(
                    solverConfig.turbulence.scalars.epsilonInitial);
     appendSetNames(config.configuredSetNames,
                    solverConfig.turbulence.scalars.omegaInitial);
-    appendSetNames(config.configuredSetNames, solverConfig.boundaries.velocity);
+    appendSetNames(config.configuredSetNames, exterior.velocity);
     appendSetNames(config.configuredSetNames,
-                   solverConfig.boundaries.pressure);
-    appendSetNames(config.configuredSetNames, solverConfig.boundaries.density);
-    for (const auto& setting : solverConfig.boundaries.thermal) {
+                   exterior.pressure);
+    appendSetNames(config.configuredSetNames, exterior.density);
+    for (const auto& setting : exterior.thermal) {
         appendSetName(config.configuredSetNames, setting.name);
     }
     appendSetNames(config.configuredSetNames,
@@ -104,12 +114,12 @@ MeshRuntimeConfig makeMeshRuntimeConfig(
     appendSetNames(config.configuredSetNames,
                    solverConfig.turbulence.scalars.omegaBoundary);
     appendSetNames(config.physicalBoundaryNames,
-                   solverConfig.boundaries.density);
+                   exterior.density);
     appendSetNames(config.physicalBoundaryNames,
-                   solverConfig.boundaries.velocity);
+                   exterior.velocity);
     appendSetNames(config.physicalBoundaryNames,
-                   solverConfig.boundaries.pressure);
-    for (const auto& setting : solverConfig.boundaries.thermal) {
+                   exterior.pressure);
+    for (const auto& setting : exterior.thermal) {
         appendSetName(config.physicalBoundaryNames, setting.name);
     }
     appendSetNames(config.physicalBoundaryNames,
@@ -127,16 +137,25 @@ MeshRuntimeConfig makeMeshRuntimeConfig(
 
 IBM::IBMRuntimeConfig makeIBMRuntimeConfig(
         const FDM::SolverConfig& solverConfig,
-        int requiredTermHaloWidth) {
+        const System::ResolvedSimulationSystem& system) {
     IBM::IBMRuntimeConfig config;
     config.enabled = solverConfig.ibm.enabled;
-    config.requiredGhostLayers = std::max(
-        requiredTermHaloWidth,
-        FDM::requiredGhostLayersForILW(solverConfig.numerics.ilwOrder));
-    config.ilwEnabled =
-        solverConfig.numerics.ibmBoundary == FDM::IBMBoundaryScheme::ILW;
-    config.ilwAccuracyOrder = solverConfig.numerics.ilwOrder;
-    config.gamma = solverConfig.numerics.idealGasGamma;
+    const auto& numerical=system.numericalSystem;
+    if (config.enabled && solverConfig.ibm.method==FDM::IBMMethod::Ghost) {
+        config.boundaryReconstruction=numerical.boundaryInputs().ghostReconstruction;
+        if(config.boundaryReconstruction.method==FDM::GhostReconstruction::Method::None)
+            throw std::runtime_error("Missing compiled Ghost boundary inputs");
+        for(const auto& closure:system.executableSystem.boundaryClosures) {
+            if(!closure.publishesSamples()) continue;
+            if(config.viscousWall || !closure.viscousWall || (closure.packedState &&
+                (!numerical.conservative || closure.viscousWall->mu!=numerical.conservative->molecularViscosity)))
+                throw std::runtime_error(closure.id+": missing, repeated or incompatible immersed viscous wall law");
+            config.viscousWall=closure.viscousWall->method;
+        }
+        if(config.boundaryReconstruction.usesViscousCompatibility()!=config.viscousWall.has_value())
+            throw std::runtime_error("Ghost sampling needs exactly one compiled viscous wall law");
+    }
+    config.requiredGhostLayers=numerical.halo.storage();
     config.normalAngleDegrees = solverConfig.ibm.normalAngleDegrees;
     config.normalSearchMinLayers = solverConfig.ibm.normalSearchMinLayers;
     config.normalSearchMaxLayers = solverConfig.ibm.normalSearchMaxLayers;

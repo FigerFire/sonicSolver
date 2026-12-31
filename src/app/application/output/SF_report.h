@@ -16,17 +16,17 @@
 #include <string>
 
 namespace SF {
+namespace System { struct CompiledNumericalSystem; }
 namespace Physics::Multiphase { struct MultiPhaseConfig; }
 namespace Application::Report {
 
 /// @brief 多相模型摘要；flowLabel 是兼容输入标签（可为空），不是求解器身份。
-std::string multiPhaseSummary(
-    const Physics::Multiphase::MultiPhaseConfig& config,
-    const std::string& flowLabel);
 std::string formatTimeValue(double value);
 std::string formatTimeStepStatus(double time, double dt);
+/// @brief 逐项显示已编译的空间配方，配置只提供输入参数和模型选项。
 void broadcastSolverConfig(
     const FDM::SolverConfig& config,
+    const System::CompiledNumericalSystem& numerics,
     bool eulerianEulerian = false);
 std::string formatRunControl(const CaseConfig& config);
 

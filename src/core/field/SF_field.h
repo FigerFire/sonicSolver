@@ -1,5 +1,8 @@
 /// @file SF_field.h
-/// @brief canonical 场数据、索引与状态存储实现。
+/// @brief 持有网格点上的守恒数组、坐标、度量及边界元数据。
+///
+/// @par 接口约定
+/// 坐标索引包含 halo，数据视图借用对应场的存储。重新分配后须重新取视图，调用者按实际布局选择连续访问方式。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -9,6 +12,9 @@
 
 #pragma once
 #include <array>
+#include "core/mesh/SF_periodicAxis.h"
+#include <cmath>
+#include <stdexcept>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -72,6 +78,24 @@ namespace SF {
         }
 
     public:
+        /// 网格装配后只读，局部平移不产生第二份物理状态。
+        PeriodicAxis periodic;
+        /// @brief 将半开周期内的守恒状态复制到另一端和 halo。调用方负责标记热力缓存失效。
+        void copyPeriodicState() {
+            periodic.copy([&](auto a,auto b){
+                for(int v=0;v<NVar();++v)
+                    (*this)(b[0],b[1],b[2],v)=(*this)(a[0],a[1],a[2],v);
+            });
+        }
+        /// @brief 原位同步同布局的节点标量，调用方保有数组所有权。
+        void copyPeriodicScalar(std::vector<double>& values) const {
+            if(periodic.axis>=0 && values.size()!=static_cast<std::size_t>(TotalSize()))
+                throw std::invalid_argument("Periodic scalar layout differs from mesh");
+            periodic.copy([&](auto a,auto b){
+                values[getIdx(b[0],b[1],b[2])]=values[getIdx(a[0],a[1],a[2])];
+            });
+        }
+
         /// @brief 默认构造,不分配内存。
         explicit Field(
             FieldStorageLayout layout = FieldStorageLayout::AoS);
@@ -89,6 +113,7 @@ namespace SF {
         const double* componentData(int variable) const;
 
         /// @brief 初始化Field的维度和存储空间。
+        /// @param[in] nVar 每点守恒分量数。零表示采用已绑定模型的分量数，无模型时为五。
         /// @param nx, ny, nz 内部物理网格点数(不含虚胞)。
         /// @param ghost 虚胞层数(每侧)。
         void setup(int nx, int ny, int nz, int ghost, int nVar = 0);
@@ -108,6 +133,11 @@ namespace SF {
 
         /// @brief 读取一个点的 EOS-aware 派生热力学状态。
         Physics::FluidStateModel::ThermodynamicState thermodynamicState(int i, int j, int k) const;
+        /// @brief 分子动力黏度 [Pa s]。常物性调用方传入冻结系数，变物性读取当前 Q 的同一闭合。
+        double molecularViscosity(int i,int j,int k,double constant) const {
+            return stateModel_ && stateModel_->variableTransport()
+                ? thermodynamicState(i,j,k).dynamicViscosity : constant;
+        }
 
         /// @brief 声明守恒时间层已写入，使 EOS 派生缓存失效。
         /// @details 时间积分、边界、IBM、halo 和压力修正完成写入后必须调用。
@@ -157,6 +187,15 @@ namespace SF {
 
         /// @brief 清空由BC set生成的求解边界mask。
         void clearSolverBoundaryMask();
+
+        /// @brief 静止平壁半体积的外法向，符号乘以 (axis+1)。
+        int slipWallNormal(int i,int j,int k) const {
+            return boundary_.slipWallNormals.empty() ? 0
+                : boundary_.slipWallNormals[static_cast<std::size_t>(getIdx(i,j,k))];
+        }
+        bool hasIntegratedSlipWall() const { return !boundary_.slipWallNormals.empty(); }
+        void bindSlipWallPoint(int i,int j,int k,int normal);
+
 
         /// @brief 将一个BC集合标记为真实物理边界求解边界。
         /// @param name BC配置中引用的集合名。
@@ -294,6 +333,13 @@ namespace SF {
         inline double wallDistance(int i, int j, int k) const {
             return geometry_.wallDistance[idxS(i, j, k)];
         }
+        /// @brief SST 读取已发布壁距。零为真实壁点，负值表示未准备。
+        double requireWallDistance(int i,int j,int k) const {
+            const double d=wallDistance(i,j,k);
+            if(!std::isfinite(d) || d<0.) throw std::runtime_error("SST needs wallDistance at "+
+                std::to_string(i)+","+std::to_string(j)+","+std::to_string(k));
+            return d;
+        }
         inline void setWallDistance(int i, int j, int k, double d) {
             geometry_.wallDistance[idxS(i, j, k)] = d;
         }
@@ -330,7 +376,7 @@ namespace SF {
         /// @brief 为接口半面写入唯一 canonical cofactor/Jacobian。
         void setCanonicalFaceMetrics(int dir, int i, int j, int k,
                                      const std::array<double, 4>& metrics);
-        /// @brief 查询接口半面是否有 canonical geometry。
+        /// @brief 查询半面是否已有规范度量。分区前的全网格度量也满足此条件。
         bool hasCanonicalFaceMetrics(int dir, int i, int j, int k) const;
         /// @brief 读取接口半面的 canonical geometry。
         void canonicalFaceMetrics(int dir, int i, int j, int k,
@@ -338,12 +384,17 @@ namespace SF {
         /// @brief 标记当前结构半面是否为 GlobalFace 的唯一计算 owner。
         void setCanonicalFaceOwner(
             int dir, int i, int j, int k, bool isOwner);
-        /// @brief 查询当前结构半面是否负责计算 canonical 数值通量。
+        /// @brief 查询结构面是否参加双端点共享通量 COPY。与度量存储是否可读无关。
+        bool isSharedFace(int dir, int i, int j, int k) const;
+        /// @brief 本地面和共享面持有者返回真，通信副本返回假。物理边界的单侧行需额外核对。
         bool isCanonicalFaceOwner(int dir, int i, int j, int k) const;
 
 
         // 在 Field 类中
         /// @brief 读取一个变量组：Vector3 由 v 指定第一个分量。
+        /// @param[in] i 节点的 i 索引。
+        /// @param[in] j 节点的 j 索引。
+        /// @param[in] k 节点的 k 索引。
         /// @param v 变量组的第一个连续分量索引（例如 rhoU 组为 1）。
         /// @details Vector3 的布局由调用方通过 StateModel/StorageBinding
         ///          给出的分量起点决定；这里不再假定 RU/RV/RW 固定为 1/2/3，

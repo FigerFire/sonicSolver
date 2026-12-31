@@ -2,6 +2,9 @@
 
 /// @file SF_GeometryPanel.h
 /// @brief 配置树几何节点用的小组件：圆环单选、顶点下拉、三格数值。
+///
+/// @par 接口约定
+/// 组合控件使用索引、顶点编号或三分量值传递选择；编辑事件通过对应的 changed 信号发布。
 
 #include <QComboBox>
 #include <QDoubleSpinBox>

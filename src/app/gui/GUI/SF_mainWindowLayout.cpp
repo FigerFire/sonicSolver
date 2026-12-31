@@ -1,12 +1,11 @@
 /// @file SF_mainWindowLayout.cpp
-/// @brief GUI 主窗口布局、控件或视图切换实现。
+/// @brief 创建主窗口各区域及其布局。
 
 #include "SF_mainWindow.h"
+#include <QTabBar>
+#include <QColor>
+#include <QTextCursor>
 
-#include "SF_Geometry.h" // GeometryEditor 几何编辑器
-#include "SF_toolbar.h" // ViewerToolbar 顶部工具栏
-#include "SF_viewModeSwitch.h" // GEO/MESH 切换开关
-#include "SF_VTKView.h"  // VTKView 可视化窗口      
 
 #include <QFileDialog> // 文件/文件夹选择框
 #include <QHeaderView> // 表头控件，比如树的
@@ -18,7 +17,6 @@
 #include <QMessageBox> // 弹窗
 #include <QPlainTextEdit> // 多行纯文本框
 #include <QPushButton> // 普通按钮
-#include <QSignalBlocker> // 临时屏蔽信号
 #include <QSplitter> // 可拖动分割器
 #include <QStackedWidget> // 叠放页面控件
 #include <QTabWidget> // 标签页控件
@@ -30,27 +28,14 @@
 
 namespace SF::GUI {
 
-// 右侧工作区文件：顶部模块栏、GEO/MESH 切换、中间视图、底部输出/终端/日志。
-
-// 构建主窗口的 UI 结构，所有控件都在这里创建。
 void MainWindow::buildUi()
 {
-    // 整体结构：
-    // QSplitter(水平)
-    //   左：sidebar，放“算例设置”和配置树
-    //   右：rightWorkspace
-    //       上：modeBar，放模块下拉和 GEO/MESH 开关
-    //       中：viewerStack，几何编辑器或 VTK 视图二选一
-    //       下：bottomTabs，求解器输出/终端/日志
-
-    // 最外层分割器：左右分割，左侧 sidebar，右侧 rightWorkspace。
-    // 左侧 sidebar 固定宽度，右侧 rightWorkspace 可拉伸。
-    // auto*表示编译器自动推导指针类型，->表示指针调用，对象调用是.
     auto* workspaceSplitter = new QSplitter(Qt::Horizontal, this);
     workspaceSplitter->setChildrenCollapsible(false);// 设置分割器的子控件不可折叠到最小
 
     // 左侧 sidebar：放“算例设置”标题、工作目录按钮、当前工作目录文字、配置树。
     auto* sidebar = new QWidget(workspaceSplitter); // 创建一个 QWidget 作为左侧 sidebar 的容器
+    sidebar->setAttribute(Qt::WA_StyledBackground);
     sidebar->setObjectName(QStringLiteral("sidebar"));// 设置对象名称，便于样式表和调试
     // 左侧 sidebar 的布局：垂直布局，间距 9，边距 12。
     auto* sidebarLayout = new QVBoxLayout(sidebar); // 创建一个垂直布局管理器，管理 sidebar 内的控件
@@ -109,45 +94,74 @@ void MainWindow::buildUi()
     configTree_->header()->setSectionResizeMode(0, QHeaderView::Fixed);
     configTree_->header()->setStretchLastSection(true);
     sidebarLayout->addWidget(configTree_, 1);
+    sidebarPages_ = new QStackedWidget(sidebar);
+    sidebarPages_->setObjectName(QStringLiteral("sidebarPages"));
+    sidebarPages_->setAttribute(Qt::WA_StyledBackground);
+    sidebarLayout->addWidget(sidebarPages_, 2);
 
     auto* rightWorkspace = new QWidget(workspaceSplitter);
+    rightWorkspace->setObjectName("workspaceSurface");
+    rightWorkspace->setAttribute(Qt::WA_StyledBackground);
     auto* rightLayout = new QVBoxLayout(rightWorkspace);
     rightLayout->setContentsMargins(0, 0, 0, 0);
     rightLayout->setSpacing(0);
 
-    viewerToolbar_ = new ViewerToolbar(rightWorkspace);
-
-    // 顶部模块下拉按钮，类似“当前正在看哪个设置模块”。
-    // 菜单内容在 setProject() 里根据 modules_ 动态生成。
-    moduleSelector_ = new QToolButton(viewerToolbar_);
-    moduleSelector_->setObjectName(QStringLiteral("moduleSelector"));
-    moduleSelector_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    moduleSelector_->setPopupMode(QToolButton::InstantPopup);
-    moduleSelector_->setIconSize(QSize(22, 22));
-    moduleSelector_->setMinimumWidth(100);
-    moduleSelectorMenu_ = new QMenu(moduleSelector_);
-    moduleSelector_->setMenu(moduleSelectorMenu_);
-
-    // GEO/MESH 开关：放在模块下拉旁边，作为当前模块视图的快速切换。
-    // 它不直接保存任何配置，只切换中间 viewerStack_ 当前页面。
-    viewModeSwitch_ = new ViewModeSwitch(viewerToolbar_);
-    viewModeSwitch_->setToolTip(
-        QStringLiteral("在几何编辑与网格/结果显示之间切换"));
-    viewerToolbar_->setNavigationControls(moduleSelector_, viewModeSwitch_);
-    rightLayout->addWidget(viewerToolbar_);
+    workspaceModes_ = new QTabBar(rightWorkspace);
+    workspaceModes_->setExpanding(false);
+    workspaceModes_->setObjectName("workspaceTabs");
+    for (auto* page : pages_) workspaceModes_->addTab(page->title());
+    workspaceModes_->setVisible(pages_.size() > 1);
+    rightLayout->addWidget(workspaceModes_);
 
     auto* rightSplitter = new QSplitter(Qt::Vertical, rightWorkspace);
     rightSplitter->setObjectName(QStringLiteral("rightWorkspaceSplitter"));
     rightSplitter->setHandleWidth(5);
     rightSplitter->setChildrenCollapsible(false);
 
-    // viewerStack_ 是“叠放页面”：同一块区域里只能显示一个页面。
-    // showGeometryView() 选择 geometryEditor_，showVisualizationView() 选择 vtkView_。
     viewerStack_ = new QStackedWidget(rightSplitter);
-    geometryEditor_ = new GeometryEditor(viewerStack_);
-    vtkView_ = new VTKView(viewerToolbar_, viewerStack_);
-    viewerStack_->addWidget(geometryEditor_);
-    viewerStack_->addWidget(vtkView_);
+    viewerStack_->setObjectName("workspaceCanvas");
+    viewerStack_->setAttribute(Qt::WA_StyledBackground);
+    if (auto* settings = setting()) {
+        settings->setSolverEditingAvailable(workspace(WorkspaceKind::Solver) != nullptr);
+        connect(settings, &SettingPage::customSolverRequested, this, [this](bool enabled) {
+            customSolver_ = enabled;
+            updateSolverLock();
+        });
+    }
+    for (auto* page : pages_) {
+        page->setObjectName(QStringLiteral("workspacePage"));
+        page->setAttribute(Qt::WA_StyledBackground);
+        viewerStack_->addWidget(page);
+        auto* controls = page->createSidebar(sidebarPages_);
+        if (!controls) {
+            controls = new QWidget(sidebarPages_);
+            controls->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        }
+        controls->setObjectName(QStringLiteral("workspaceSidebarPage"));
+        controls->setAttribute(Qt::WA_StyledBackground);
+        sidebarPages_->addWidget(controls);
+        connect(page, &WorkspacePage::generateMeshRequested, this, &MainWindow::generateMeshRequested);
+        connect(page, &WorkspacePage::defaultSettingsRequested, this, &MainWindow::defaultSettingsRequested);
+        connect(page, &WorkspacePage::documentEdited, this, &MainWindow::configValueEdited);
+        connect(page, &WorkspacePage::operationRecorded, this, &MainWindow::operationRecorded);
+        connect(page, &WorkspacePage::logMessage, this, &MainWindow::appendLog);
+        connect(page, &WorkspacePage::outputMessage, this, [this](const QString& message, bool error) {
+            if (message.isEmpty()) return;
+            QTextCursor cursor(solverConsole_->document());
+            cursor.movePosition(QTextCursor::End);
+            const QTextCharFormat normal;
+            if (!solverConsole_->document()->isEmpty()) cursor.insertBlock(QTextBlockFormat{}, normal);
+            QTextCharFormat format;
+            if (error) format.setForeground(QColor(QStringLiteral("#b42318")));
+            cursor.insertText(message, format);
+            cursor.setCharFormat(normal);
+            solverConsole_->setTextCursor(cursor);
+            solverConsole_->ensureCursorVisible();
+            bottomTabs_->setCurrentWidget(solverConsole_);
+        });
+        connect(page, &WorkspacePage::sidebarChanged, this, &MainWindow::filterWorkspaceModules);
+    }
+    connect(workspaceModes_, &QTabBar::currentChanged, this, &MainWindow::setWorkspaceMode);
 
     bottomTabs_ = new QTabWidget(rightSplitter);
     bottomTabs_->setObjectName(QStringLiteral("bottomOutputTabs"));
@@ -222,36 +236,13 @@ void MainWindow::buildUi()
     connect(terminalInput_, &QLineEdit::returnPressed, this, runTerminal);
 }
 
-void MainWindow::showGeometryView()
-{
-    // Geometry 与 Mesh 共用同一 VTK 上下文；Geometry 只切换为参数化 native mesh 预览。
-    // QSignalBlocker 防止 setChecked(false) 反过来再次触发 toggled 信号。
-    viewerStack_->setCurrentWidget(vtkView_);
-    vtkView_->showGeometryScene();
-    viewerToolbar_->setWorkspaceMode(ViewerWorkspaceMode::Geometry);
-    const QSignalBlocker blocker(viewModeSwitch_);
-    viewModeSwitch_->setChecked(false);
-    viewModeSwitch_->update();
-}
-
-void MainWindow::showVisualizationView()
-{
-    // 外部调用或菜单选择“网格与结果”时，切到 VTKView 并刷新 result。
-    viewerStack_->setCurrentWidget(vtkView_);
-    vtkView_->showResultScene();
-    viewerToolbar_->setWorkspaceMode(ViewerWorkspaceMode::Mesh);
-    const QSignalBlocker blocker(viewModeSwitch_);
-    viewModeSwitch_->setChecked(true);
-    viewModeSwitch_->update();
-    vtkView_->activateMeshDefaults();
-    vtkView_->refreshResult();
-}
-
 void MainWindow::setSolverRunning(bool running)
 {
     // Controller 在启动/结束求解器时调用这里，控制“停止”动作能否点击。
     solverRunning_ = running;
-    stopAction_->setEnabled(running);
+    for (auto* page : pages_) page->setProcessRunning(running);
+    updateSolverLock();
+    if (stopAction_) stopAction_->setEnabled(running);
     if (submitOutputTaskAction_) submitOutputTaskAction_->setEnabled(!running);
     rebuildTree();
 }
@@ -279,44 +270,6 @@ void MainWindow::appendLog(const QString& text)
 {
     // GUI 自身日志，例如“已导入 SFM”“PVD 解析失败”等。
     logConsole_->appendPlainText(text);
-}
-
-bool MainWindow::loadVisualization(const QString& path, QString* error)
-{
-    // 文件菜单“打开 PVD/VTK 结果”最终会到这里。
-    focusModule(ProjectModuleKind::Mesh);
-    showVisualizationView();
-    return vtkView_->loadFile(path, error);
-}
-
-void MainWindow::setVisualizationLoadedHandler(
-    std::function<void(const QString&)> handler)
-{
-    vtkView_->setVisualizationLoadedHandler(std::move(handler));
-}
-
-bool MainWindow::loadGeometry(const QString& path, QString* error)
-{
-    // native mesh generation 是 Geometry 的唯一数据源；VTK 表示只是即时派生预览。
-    return vtkView_->loadNativeGeometry(path, error);
-}
-
-void MainWindow::watchResultDirectory(const QString& directory)
-{
-    // 打开项目后监听 result 目录，计算产生新 PVD 时可自动刷新。
-    vtkView_->watchResultDirectory(directory);
-}
-
-void MainWindow::refreshVisualization()
-{
-    // 例如初始输出完成后，Controller 调用这里刷新 VTKView。
-    vtkView_->refreshResult();
-}
-
-bool MainWindow::vtkAvailable() const
-{
-    // GUI 可以在没有 VTK 的构建中运行，只是中间预览不可用。
-    return vtkView_->vtkAvailable();
 }
 
 QString MainWindow::chooseWorkingDirectory(const QString& initialDirectory)

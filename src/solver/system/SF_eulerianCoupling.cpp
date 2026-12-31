@@ -1,21 +1,19 @@
+/// @file
+/// @brief 把分相耦合预制展开为有序的方程调用、循环和提交。
+
 #include "SF_eulerianCoupling.h"
+#include "core/system/SF_how.h"
 #include <stdexcept>
 #include <algorithm>
 namespace SF::System {
 void applyEulerianExecution(ExecutionProgram& program,std::vector<NumericalBinding>& bindings,
         const CouplingPresetRequest& request) {
-    if (!request.explicitlyRegistered || request.presetKind!=FDM::PressureCouplingPreset::PIMPLE)
-        throw std::runtime_error("Unsupported Eulerian shared-pressure coupling: explicitly selected PIMPLE is required; HOW was not replaced.");
-    if (request.outerCorrectors<1 || request.pressureCorrectors<1 || request.nonOrthogonalCorrectors<0)
-        throw std::runtime_error("Invalid Eulerian HOW loop counts.");
+    const int pressurePasses=request.pressurePassesPerCorrection();
     const Provenance origin=request.origin;
-    const auto scope=[&](ExecutionKind kind,const std::string& id,int count=1) {
-        ExecutionScope node;node.kind=kind;node.id=id;node.origin=origin;node.repetitions=count;return node;
-    };
     const auto call=[&](const std::string& equation,Target target,const std::string& method) {
-        auto node=scope(ExecutionKind::EquationCall,equation+".call");
-        node.step={equation,std::move(target),node.id};
-        bindings.push_back({equation,method,{},node.id});return node;
+        const auto occurrence=equation+".call";
+        bindings.push_back({equation,method,{},occurrence});
+        return How::call({equation,std::move(target),occurrence},0,origin);
     };
     std::vector<ExecutionScope> mass,momentum,energy,closures,turbulence;
     for (auto node:program.root.children) {
@@ -35,7 +33,7 @@ void applyEulerianExecution(ExecutionProgram& program,std::vector<NumericalBindi
     if (mass.size()<2 || mass.size()!=momentum.size() || mass.size()!=energy.size())
         throw std::runtime_error("Eulerian HOW requires complete phase transport groups.");
     const auto group=[&](const std::string& id,const std::vector<ExecutionScope>& members) {
-        auto node=scope(ExecutionKind::Sequence,id);node.children=members;
+        auto node=How::scope(ExecutionKind::Sequence,id,members,0,origin);
         std::vector<std::string> targets;
         for (const auto& member:members) targets.push_back(member.step.target.symbol);
         for (auto& binding:bindings)
@@ -44,13 +42,7 @@ void applyEulerianExecution(ExecutionProgram& program,std::vector<NumericalBindi
                     binding.inputs=targets;
         return node;
     };
-    auto outer=scope(ExecutionKind::Loop,"EE.outer",request.outerCorrectors);
-    if (!closures.empty()) outer.children.push_back(group("phase.turbulence.closure",closures));
-    outer.children.push_back(group("phase.continuity",mass));
-    outer.children.push_back(group("phase.momentum",momentum));
-    auto pressure=scope(ExecutionKind::Loop,"EE.pressure",request.pressureCorrectors);
-    auto nonOrth=scope(ExecutionKind::Loop,"EE.nonOrthogonal",request.nonOrthogonalCorrectors+1);
-    nonOrth.children.push_back(call("E_SHARED_PRESSURE",{"p",TargetKind::Correction},"EulerianSharedPressureCorrection"));
+    auto pressureSolve=call("E_SHARED_PRESSURE",{"deltaP",TargetKind::Correction},"EulerianSharedPressureCorrection");
     std::vector<ExecutionScope> corrections,fluxes;
     for (const auto& item:momentum) {
         const auto suffix=item.step.equation.substr(std::string("momentum").size());
@@ -58,15 +50,20 @@ void applyEulerianExecution(ExecutionProgram& program,std::vector<NumericalBindi
         fluxes.push_back(call("correctPhaseFlux"+suffix,{"volumeFaceFlux"+suffix,TargetKind::Workspace},"EulerianPhaseFluxCorrection"));
     }
     corrections.push_back(call("correctSharedP",{"p"},"EulerianPhaseCorrection"));
-    nonOrth.children.push_back(group("phase.correction",corrections));
-    nonOrth.children.push_back(group("phase.fluxCorrection",fluxes));
-    pressure.children.push_back(std::move(nonOrth));outer.children.push_back(std::move(pressure));
+    auto pass=How::loop("EE.nonOrthogonal",pressurePasses,{
+        std::move(pressureSolve),
+        group("phase.correction",corrections),
+        group("phase.fluxCorrection",fluxes)
+    },0,origin);
+    auto pressure=How::loop("EE.pressure",request.pressureCorrectors,{std::move(pass)},0,origin);
+    auto outer=How::loop("EE.outer",request.outerCorrectors,{},0,origin);
+    if (!closures.empty()) outer.children.push_back(group("phase.turbulence.closure",closures));
+    outer.children.push_back(group("phase.continuity",mass));
+    outer.children.push_back(group("phase.momentum",momentum));
+    outer.children.push_back(std::move(pressure));
     outer.children.push_back(group("phase.enthalpy",energy));
     if (!turbulence.empty()) outer.children.push_back(group("phase.turbulence.transport",turbulence));
-    if (!closures.empty()) program.requirements.push_back({"EE.outer","phase.turbulence.closure",{}, {"phase.continuity","phase.momentum"}});
-    if (!turbulence.empty()) program.requirements.push_back({"EE.outer","phase.turbulence.transport",{"phase.enthalpy"},{}});
-    program.root=scope(ExecutionKind::Sequence,"EE.step");
-    program.root.children.push_back(std::move(outer));
-    program.root.children.push_back(scope(ExecutionKind::Commit,"EE.commit"));
+    program.root=How::scope(ExecutionKind::Push,"EE.step",{std::move(outer)},0,origin);
+    program.recipeScopes=true;
 }
 }

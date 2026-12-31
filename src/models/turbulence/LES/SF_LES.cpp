@@ -35,6 +35,7 @@ void SmagorinskyModel::refreshClosure(const Field& flow,
     for (int k = ng; k < nz + ng; ++k) {
         for (int j = ng; j < ny + ng; ++j) {
             for (int i = ng; i < nx + ng; ++i) {
+                if (!flow.isGlobalDofOwner(i,j,k)) continue;
                 if (flow.CellFlag(i, j, k) != FLUID_CELL) {
                     state.EddyMu(i, j, k) = 0.0;
                     continue;
@@ -56,7 +57,11 @@ double SmagorinskyModel::eddyDynamicViscosity(const Field& flow,
     double delta = characteristicFilterWidth(flow, i, j, k, config.coefficients.filterScale);
     double sMag = strainRateMagnitude(flow, i, j, k);
     double cs = config.coefficients.cSmagorinsky;
-    return rho * (cs * delta) * (cs * delta) * sMag;
+    const double mu=rho*(cs*delta)*(cs*delta)*sMag;
+    if(!std::isfinite(mu) || (mu==0. && cs>0. && sMag>0.))
+        throw std::runtime_error("Smagorinsky eddy viscosity is outside the representable range at ("
+            +std::to_string(i)+","+std::to_string(j)+","+std::to_string(k)+")");
+    return mu;
 }
 
 } // namespace LES

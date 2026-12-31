@@ -1,5 +1,5 @@
 /// @file SF_RPI.cpp
-/// @brief RPI 壁面沸腾闭式模型与热流分配实现。
+/// @brief 校验壁面沸腾模型输入并计算 RPI 相变传递率。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

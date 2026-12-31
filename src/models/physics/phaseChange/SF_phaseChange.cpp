@@ -1,5 +1,5 @@
 /// @file SF_phaseChange.cpp
-/// @brief 相变模型、饱和性质与守恒传递实现。
+/// @brief 从相变模型选择、相状态和参数组织质量传递计算。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

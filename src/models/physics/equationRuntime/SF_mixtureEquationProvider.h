@@ -9,6 +9,9 @@
 ///       -> RHS and closure contribution
 ///
 /// 调用者是 execution composition；本文件不拥有 timestep loop 或 runner selection。
+///
+/// @par 接口约定
+/// 使用当前相状态和模型设置提供所需的物性或源项。每相数据、混合量与共享压力量具有不同归属；上层按方程请求相应结果。
 
 #include "core/interfaces/SF_equationCoupling.h"
 #include "core/interfaces/SF_executionRuntime.h"
@@ -41,10 +44,11 @@ public:
     double dynamicViscosity(
         const Field& field, int i, int j, int k,
         double laminarMu) const override;
+    /// @brief 按已绑定的热流关系叠加涡热导率 [W/(m K)]。不更新主状态或系数。
+    double thermalConductivity(const Field&,int,int,int,double molecular) const override;
+    bool hasStageViscosityPublication() const override;
     std::vector<std::string> stageScalarTargets() const override;
-    FDM::TransportStageCoefficients stageCoefficients(const Field&,const FDM::TransportStageSamples&,int,int,int) const override;
     FDM::ScalarEquationData stageScalarData(const Field&,const std::string&) const override;
-    void publishStageViscosity(const Field&,const std::vector<double>&) override;
     std::vector<std::string> distributedReadFields() const override;
     std::vector<std::string> distributedWriteFields() const override;
     int distributedHaloDepth() const override;

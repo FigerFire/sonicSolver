@@ -1,5 +1,5 @@
 /// @file SF_kEpsilonEquation.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 为 k–ε 模型提供输运方程的数值操作。
 
 #include "SF_equationModels.h"
 

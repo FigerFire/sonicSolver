@@ -4,10 +4,19 @@
 
 #include "core/state/SF_valueTypes.h"
 
+#include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace SF::FDM {
+/// @brief 从一对守恒应力和总能量散度共同编译的涡黏度贡献。模型只借用数值，不选择输运方法。
+struct EddyTransport {
+    bool stress=false; ///< 牵引与应力功同时用 μ+μ_t。
+    std::optional<double> heatPerViscosity; ///< 若有热反馈，为 c_p/Pr_t [J/(kg K)]。
+};
+
 /// @brief 湍流模型大类。
 enum class TurbulenceFamily { None, RAS, LES, DNS };
 
@@ -53,6 +62,13 @@ struct TurbulenceCoefficients {
 struct TurbulenceConfig {
     bool enabled = false;
     bool stageConservativeTransport = false;
+    bool fixedVolumeTransport = false;
+    std::string sharedVolumeFlux;
+    /// @brief 受力方程和已有黏性项 occurrence，由控制层解析。
+    std::string stressEquation,stressOccurrence;
+    /// @brief 逻辑输出可另命名，原模型数组的存储键保持独立。
+    std::string viscosityOutput,viscosityEquation;
+    std::string closureDensity,closureVelocity;
     double laminarDynamicViscosity = 0.0;
     TurbulenceFamily family = TurbulenceFamily::None;
     TurbulenceModelKind model = TurbulenceModelKind::None;
@@ -60,9 +76,12 @@ struct TurbulenceConfig {
     std::vector<std::string> wallPatches;
     double turbulentPrandtl = 0.9;
     bool coupleMomentum = true;
-    bool coupleEnergy = true;
+    /// 既有守恒量方程缺省只含分子热流。分相能量和定容 SST 的既有契约缺省请求热反馈。
+    std::optional<bool> coupleEnergy;
     TurbulenceScalarConfig scalars;
     TurbulenceCoefficients coefficients;
+    /// @return 与方程声明和运行对象共用的模型类型。停用时返回 None，活动家族与模型不匹配时报告错误。
+    TurbulenceModelKind selectedModel() const;
 };
 /// @brief 转换湍流大类到稳定日志字符串。
 /// @param family 强类型湍流大类。
@@ -88,6 +107,21 @@ inline const char* toString(TurbulenceModelKind model) {
         case TurbulenceModelKind::DNS: return "DNS";
     }
     return "None";
+}
+
+inline TurbulenceModelKind TurbulenceConfig::selectedModel() const {
+    if(!enabled)return TurbulenceModelKind::None;
+    using Kind=TurbulenceModelKind;
+    if(family==TurbulenceFamily::RAS && model==Kind::kEpsilon) {
+        for(double sigma:{coefficients.sigmaK,coefficients.sigmaEpsilon})
+            if(!(sigma>0.) || !std::isfinite(sigma) || !std::isfinite(1./sigma))
+                throw std::invalid_argument("kEpsilon diffusion requires positive finite sigmaK and sigmaEpsilon with representable reciprocals.");
+    }
+    if((family==TurbulenceFamily::RAS && (model==Kind::kEpsilon || model==Kind::kOmegaSST)) ||
+       (family==TurbulenceFamily::LES && model==Kind::Smagorinsky) ||
+       (family==TurbulenceFamily::DNS && model==Kind::DNS))return model;
+    throw std::invalid_argument(std::string("Turbulence ")+toString(family)+"/"+toString(model)+
+        " has no matching equation and storage contract. RAS requires kEpsilon or kOmegaSST, LES requires Smagorinsky, DNS requires DNS.");
 }
 } // namespace SF::FDM
 

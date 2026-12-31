@@ -1,5 +1,5 @@
 /// @file SF_phaseSource.cpp
-/// @brief PhaseSystem 状态、边界、源项与双欧拉物理实现。
+/// @brief 登记相方程的源项，并向相的源项工作区累加各项贡献。
 
 #include "SF_phaseSource.h"
 

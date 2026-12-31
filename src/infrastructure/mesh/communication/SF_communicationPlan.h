@@ -1,5 +1,8 @@
 /// @file SF_communicationPlan.h
 /// @brief 网格接口通信计划与 donor/receiver 拓扑描述。
+///
+/// @par 接口约定
+/// 区分 mesh block、分区与 rank 的编号。使用当前网格配置建立的拓扑或交换计划，重分块后不应继续借用旧映射。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -8,6 +11,7 @@
 #pragma once
 
 #include "SF_meshInterface.h"
+#include "core/config/types/SF_haloWidths.h"
 
 #include <array>
 #include <string>
@@ -112,8 +116,8 @@ struct HaloBlockPlan {
 
 struct HaloExchangePlan {
     double tolerance = 1.0e-8;
-    /// @brief 本次数值格式实际需要交换的 halo 层数。
-    int haloWidth = 1;
+    /// @brief 真实可用深度依赖 COPY 类型，外层存储容量不代表已交换层数。
+    FDM::HaloWidths halo{1,0};
     int searchedGhostCells = 0;
     int mappedGhostCells = 0;
     int directMappedGhostCells = 0;
@@ -136,7 +140,7 @@ struct HaloExchangePlan {
     std::vector<PatchInterfaceTopology> interfaces;
 
     void clear() {
-        haloWidth = 1;
+        halo = {1,0};
         searchedGhostCells = 0;
         mappedGhostCells = 0;
         directMappedGhostCells = 0;
@@ -157,8 +161,7 @@ struct HaloExchangePlan {
 
 struct HaloPreprocessOptions {
     double tolerance = 1.0e-8;
-    /// @brief 由 convection/ILW numerics policy 决定，不能写死为 Field::NG。
-    int requiredHaloWidth = 1;
+    FDM::HaloWidths halo{1,0}; ///< 由已编译的空间算子和边界提供，不能由外层容量反推。
     /// @brief 当前主线只允许完全对应接口；非匹配接口必须显式拒绝。
     bool allowNonMatchingInterfaces = false;
     bool useDeclaredHaloSets = true;

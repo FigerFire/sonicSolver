@@ -2,6 +2,9 @@
 
 /// @file SF_fieldAdapter.h
 /// @brief IBM 方法访问 canonical Field 状态的内部适配器。
+///
+/// @par 接口约定
+/// 按已选状态布局读取密度和动量。setMomentum 写回守恒动量；调用方须明确给定的是速度还是动量。
 
 #include "SF_fluidStateModel.h"
 #include "SF_field.h"

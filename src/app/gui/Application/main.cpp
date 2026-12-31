@@ -1,5 +1,5 @@
 /// @file main.cpp
-/// @brief GUI 应用生命周期与主窗口启动职责。
+/// @brief 桌面应用的进程入口，将启动参数交给 GUI 应用。
 
 #include "SF_application.h"
 

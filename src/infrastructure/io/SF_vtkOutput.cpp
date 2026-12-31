@@ -1,5 +1,5 @@
 /// @file SF_vtkOutput.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 组织 VTK 输出的路径、字段和结果写出操作。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/
@@ -10,8 +10,11 @@
 #include "core/interfaces/SF_parallelCoordinatorContract.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 
 namespace SF {
 
@@ -27,17 +30,17 @@ static std::string formatStepName(const std::string& prefix, int step) {
     return oss.str();
 }
 
-/// @brief 按时间格式化文件名 (不含扩展名)。
+/// @brief 用可往返的最短十进制区分相邻时刻，所有分区独立形成相同文件名。
 static std::string formatTimeName(const std::string& prefix, double time) {
-    std::ostringstream oss;
-    oss << prefix << "_t" << std::fixed << std::setprecision(6) << time;
-    std::string s = oss.str();
-    // 去掉末尾无意义的零
-    if (s.find('.') != std::string::npos) {
-        while (!s.empty() && s.back() == '0') s.pop_back();
-        if (!s.empty() && s.back() == '.') s.pop_back();
-    }
-    return s;
+    if (!std::isfinite(time)) throw std::invalid_argument("VTK output needs a finite physical time");
+    // 常规秒数保留原来的小数形式。极端指数用科学计数，避免路径分量随指数增长。
+    const double t = std::abs(time);
+    const auto format = (t == 0. || (t >= 1.e-12 && t < 1.e16))
+        ? std::chars_format::fixed : std::chars_format::scientific;
+    char digits[48];
+    const auto converted = std::to_chars(digits, digits + sizeof digits, time, format);
+    if (converted.ec != std::errc{}) throw std::runtime_error("Cannot encode VTK output time");
+    return prefix + "_t" + std::string(digits, converted.ptr);
 }
 
 void ResultWriter::configurePieces(std::vector<PieceLayout> pieces) {

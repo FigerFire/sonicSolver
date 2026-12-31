@@ -2,6 +2,9 @@
 
 /// @file SF_interfaceModel.h
 /// @brief 锐界面表示模型的统一物理接口与工厂。
+///
+/// @par 接口约定
+/// phi 改写后要区分原始标量、法向、曲率和材料系数各自是否已发布。采样或记录其中一个量不会更新其他量。
 
 #include "core/interfaces/SF_equationCoupling.h"
 #include "SF_phaseProperties.h"

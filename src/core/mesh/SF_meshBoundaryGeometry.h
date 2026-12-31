@@ -6,6 +6,9 @@
 
 /// @file SF_meshBoundaryGeometry.h
 /// @brief 中立结构网格边界拓扑和几何查询。
+///
+/// @par 接口约定
+/// 方向和面编号属于结构网格索引。构造物理法向时使用实际节点坐标和活动维度；不能用分量编号代替物理面法向。
 
 #include "core/field/SF_field.h"
 #include "core/mesh/SF_dimension.h"
@@ -14,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -55,9 +59,27 @@ inline bool isPhysicalPoint(const Field& field, int i, int j, int k) {
         && k >= ng && k < ng + field.NZ();
 }
 
+/// @brief 仅查询存储位置与通信映射。数据是否已按当前版本 COPY 仍由外层计划保证。
+inline bool isMappedPoint(const Field& field,int i,int j,int k) {
+    if(i<0 || i>=field.MX() || j<0 || j>=field.MY() || k<0 || k>=field.MZ()) return false;
+    return isPhysicalPoint(field,i,j,k) || field.isCommunicationHalo(i,j,k);
+}
+
+/// @brief 仅物理流体节点可充当内部模板的读点。通信副本不产生第二个物理读点。
+inline bool isPhysicalFluidPoint(const Field& field,int i,int j,int k) {
+    return isPhysicalPoint(field,i,j,k) && field.CellFlag(i,j,k)==FLUID_CELL;
+}
+
+/// @brief 识别已分类的非流体点。沿用周期缝的映射副本语义，普通域外层不参与分类。
+inline bool isClassifiedNonFluidPoint(const Field& field,int i,int j,int k) {
+    return (isPhysicalPoint(field,i,j,k) || (field.periodic.axis>=0 && isMappedPoint(field,i,j,k)))
+        && field.CellFlag(i,j,k)!=FLUID_CELL;
+}
+
 inline std::array<double, 3> normalized(std::array<double, 3> v) {
-    const double mag = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (mag <= 1.0e-14) return {0.0, 0.0, 1.0};
+    const double mag = std::hypot(v[0],v[1],v[2]);
+    if (!(mag>0.) || !std::isfinite(mag))
+        throw std::invalid_argument("Boundary normal requires a finite, nonzero geometric direction.");
     return {v[0] / mag, v[1] / mag, v[2] / mag};
 }
 
@@ -141,34 +163,45 @@ inline std::array<double, 3> estimateAxisNormal(const Field& field, int axis) {
     return normalized(cross(ta, tb));
 }
 
+/// @brief 由实体点集合确定唯一结构法向。网格通信与边界闭合共用此判断。
+/// @param[in] activeOnly 为真时排除已由 empty 声明的计算方向。
+/// @return 唯一的轴号，空集、棱角或仍有歧义时返回 -1。不读取幽灵值。
+inline int structuredBoundaryAxis(const Field& field,const std::vector<int>& indices,
+                                  bool activeOnly=false) {
+    std::array<int,3> ends{};
+    for(int id:indices) {
+        int i,j,k;
+        field.getIJK(id,i,j,k);
+        if(!isPhysicalPoint(field,i,j,k))continue;
+        for(int d=0;d<3;++d) {
+            const int pos=coordinateIndexForAxis(i,j,k,d)-field.NG();
+            ends[d]|=pos==0 ? 1 : pos==axisSize(field,d)-1 ? 2 : 4;
+        }
+    }
+    int axis=-1,count=0,thin=-1,both=0;
+    for(int d=0;d<3;++d) {
+        if(activeOnly && !Math::isDirectionActiveIndex(d))continue;
+        if(!ends[d] || (ends[d]&4))continue;
+        // 两点宽的切向跨距也只有两个端面。仅这一事实不能与已确定的法向并列。
+        // 一个集合仍可同时登记某轴两侧。只有无其他候选且该轴唯一时，才能这样解释两点轴。
+        if(ends[d]==3 && axisSize(field,d)==2) { thin=d; ++both; }
+        else { axis=d; ++count; }
+    }
+    if(count==1)return axis;
+    return count==0 && both==1 ? thin : -1;
+}
+
 inline BoundarySetInfo analyzeBoundarySet(const Field& field,
                                           const std::string& name) {
     const auto& sets = field.getAllSets();
     auto it = sets.find(name);
     if (it == sets.end() || it->second.empty()) return {};
 
-    std::vector<int> candidates;
-    for (int axis = 0; axis < 3; ++axis) {
-        bool allOnBoundary = true;
-        int nPhysical = 0;
-        for (int idx : it->second) {
-            int i = 0, j = 0, k = 0;
-            field.getIJK(idx, i, j, k);
-            if (!isPhysicalPoint(field, i, j, k)) continue;
-            ++nPhysical;
-            if (!onAxisBoundary(field, i, j, k, axis)) {
-                allOnBoundary = false;
-                break;
-            }
-        }
-        if (nPhysical > 0 && allOnBoundary) candidates.push_back(axis);
-    }
-
-    if (candidates.size() != 1) return {};
-
+    const int axis=structuredBoundaryAxis(field,it->second);
+    if(axis<0)return {};
     BoundarySetInfo info;
-    info.valid = true;
-    info.axis = candidates.front();
+    info.valid=true;
+    info.axis=axis;
     info.normal = estimateAxisNormal(field, info.axis);
     return info;
 }
@@ -184,41 +217,19 @@ inline int boundaryAxisForSet(const Field& field, const std::string& name) {
     return info.axis;
 }
 
+/// @brief 返回唯一的活动法向，缺少支撑或法向不唯一时由绑定方报告错误。
 inline int activeBoundaryAxisForSet(const Field& field,
                                     const std::string& name) {
     const auto& sets = field.getAllSets();
     auto it = sets.find(name);
     if (it == sets.end() || it->second.empty()) {
-        std::cerr << "[SF FATAL] Boundary set '" << name
-                  << "' is not a mesh set." << std::endl;
-        std::exit(1);
+        throw std::invalid_argument("Empty or missing boundary set: "+name);
     }
 
-    std::vector<int> candidates;
-    for (int axis = 0; axis < 3; ++axis) {
-        if (!Math::isDirectionActiveIndex(axis)) continue;
-        bool allOnBoundary = true;
-        int nPhysical = 0;
-        for (int idx : it->second) {
-            int i = 0, j = 0, k = 0;
-            field.getIJK(idx, i, j, k);
-            if (!isPhysicalPoint(field, i, j, k)) continue;
-            ++nPhysical;
-            if (!onAxisBoundary(field, i, j, k, axis)) {
-                allOnBoundary = false;
-                break;
-            }
-        }
-        if (nPhysical > 0 && allOnBoundary) candidates.push_back(axis);
-    }
-
-    if (candidates.size() != 1) {
-        std::cerr << "[SF FATAL] Boundary set '" << name
-                  << "' is not located on one active structured boundary "
-                  << "direction." << std::endl;
-        std::exit(1);
-    }
-    return candidates.front();
+    const int axis=structuredBoundaryAxis(field,it->second,true);
+    if(axis<0)
+        throw std::invalid_argument("Boundary set must have one active structured normal: "+name);
+    return axis;
 }
 
 } // namespace SF::StructuredMesh::BoundaryGeometry

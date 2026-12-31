@@ -1,3 +1,6 @@
+/// @file
+/// @brief 调度算例验证、网格创建和求解运行的应用入口。
+
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
 /*----------code by LPF, 2026.07.30-----------*/
@@ -30,9 +33,13 @@
 #include "app/application/SF_inspection.h"
 #include "SF_systemPrinter.h"
 #include "core/interfaces/SF_log.h"
+#include "infrastructure/io/mesh/SF_meshParameters.h"
+#include "infrastructure/mesh/createMesh/SF_meshGen.h"
 
 #include <algorithm>
 #include <exception>
+#include <filesystem>
+#include <stdexcept>
 #include <optional>
 #include <iostream>
 #include <string>
@@ -56,17 +63,41 @@ bool validateProgram(const System::ResolvedSimulationSystem& system) {
 
 } // namespace
 
+
+/// @brief 独立网格生成
+/// @param generation 
+/// @param output 
+/// @return 
+int createMesh(const std::string& generation, const std::string& output) {
+    namespace fs = std::filesystem; // 创建文件系统别名
+    fs::path target(output);
+    if (target.extension() != ".sfm")
+        throw std::runtime_error("createMesh output must have a .sfm extension");
+    MeshParameters parameters; // 创建网格参数对象
+    MeshIO::readParameters(generation, parameters); // 读取网格参数
+    if (!target.parent_path().empty()) fs::create_directories(target.parent_path());
+    const auto base = target.replace_extension().string();
+    std::vector<double> x, y, z; // 与数学中的向量不是完全相同的概念。它可以存放任意数量的同类型数据
+    std::vector<int> sizes;
+    MeshGen::generateStructuredMesh(parameters, x, y, z, sizes);// 读取到的网格参数交给网格生成函数，由它计算网格坐标及规模信息。
+    if (!MeshGen::writeCombinedMesh(base, parameters, x, y, z, sizes, parameters.nGhost)
+        // 网格写入 SFM 文件，并检查输出文件是否真实存在且不为空
+        || !fs::is_regular_file(output) || fs::file_size(output) == 0)
+        throw std::runtime_error("createMesh failed to write " + output);
+    return 0;
+}
+
 // Application 层真正执行一个算例的主入口
 int run(const RunRequest& request) {
-    CaseConfig caseConfig = ModelLoader::read(request.casePath);
+    CaseConfig caseConfig = ModelLoader::read(request.casePath);// 读取算例配置文件，求解器从外部文件走向内部数据的起点。
     if (request.stepLimit > 0) {
+        // 防止用户临时指定的计算步数超过算例本身已经设置的步数上限。
         caseConfig.time.endStep = caseConfig.time.endStep > 0
             ? std::min(request.stepLimit, caseConfig.time.endStep)
             : request.stepLimit;
     }
 
-    ResultWriter resultWriter(caseConfig.output);
-    ModelLoader::configureOutput(resultWriter, caseConfig);
+    ResultWriter resultWriter(caseConfig.output);//创建一个对象的同时传入构造参数
 
     int runtimeArgc = request.argc;
     char** runtimeArgv = request.argv;
@@ -86,10 +117,11 @@ int run(const RunRequest& request) {
         return -1;
     }
 
+    ModelLoader::configureOutput(resultWriter,caseConfig,&inspection->system.executableSystem.state);
+
     SF::broadcast("Compiled plan     : ",
                   inspection->system.solvePlan.root.name);
-    SF::broadcast("", System::describe(inspection->system)
-                    + IBM::renderExplain(inspection->ibmExplain));
+    SF::broadcast("", describeCase(*inspection));
 
     if (!validateProgram(inspection->system)) {
         return -1;

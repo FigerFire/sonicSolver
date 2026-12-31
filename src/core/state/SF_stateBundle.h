@@ -2,6 +2,9 @@
 
 /// @file SF_stateBundle.h
 /// @brief workflow 可提交的非拥有物理状态包。
+///
+/// @par 接口约定
+/// singlePatch() 借用已绑定的唯一 patch；多 patch 调用方应遍历 patches。物理时钟由 StateBundle 持有。
 
 #include "SF_variableRegistry.h"
 #include "SF_distributedField.h"

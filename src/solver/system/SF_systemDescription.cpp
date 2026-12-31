@@ -45,8 +45,14 @@ const char* toString(OperationStage stage) {
 
 const char* toString(OperationCapability capability) {
     switch (capability) {
+        case OperationCapability::PhysicalTimeCommit:return "physical.time.commit";
         case OperationCapability::LevelSetExecution: return "interface.levelSet";
+        case OperationCapability::SparseLinearSolve:return "linear.sparse";
+        case OperationCapability::EulerianTurbulenceExecution:return "eulerian.turbulence";
+        case OperationCapability::ParticleExplicit: return "particle.explicit";
+        case OperationCapability::ParticleDragSolve: return "particle.drag.solve";
         case OperationCapability::ScalarExplicit: return "scalar.explicit";
+        case OperationCapability::StatePublication: return "state.publication";
         case OperationCapability::TemporalSynchronization: return "temporal.synchronization";
         case OperationCapability::ConservativeExplicit: return "conservative.explicit";
         case OperationCapability::SingleFluidTurbulenceClosure: return "singleFluid.turbulence.algebraicClosure";
@@ -56,6 +62,9 @@ const char* toString(OperationCapability capability) {
         case OperationCapability::MomentumPredictor: return "momentum.predictor";
         case OperationCapability::PressureCorrection: return "pressure.correction";
         case OperationCapability::PressureLinearSolve: return "pressure.linearSystem";
+        case OperationCapability::ElectricLinearSolve: return "electric.linearSystem";
+        case OperationCapability::MagneticLinearSolve: return "magnetic.linearSystem";
+        case OperationCapability::ThermalLinearSolve: return "thermal.linearSystem";
         case OperationCapability::PressureBoundary: return "pressure.boundary";
         case OperationCapability::VelocityCorrection: return "velocity.correction";
         case OperationCapability::FluxCorrection: return "flux.correction";
@@ -80,8 +89,10 @@ const char* toString(VariableLocation value) {
     switch (value) {
         case VariableLocation::EulerianCell: return "EulerianCell";
         case VariableLocation::EulerianFace: return "EulerianFace";
+        case VariableLocation::EulerianEdge: return "EulerianEdge";
         case VariableLocation::BodyConstraint: return "BodyConstraint";
         case VariableLocation::SurfaceConstraint: return "SurfaceConstraint";
+        case VariableLocation::LagrangianParticle: return "LagrangianParticle";
         case VariableLocation::SolidGlobal: return "SolidGlobal";
     }
     return "UnknownLocation";
@@ -91,7 +102,9 @@ const char* toString(OwnershipKind value) {
     switch (value) {
         case OwnershipKind::EulerianGlobalDof: return "EulerianGlobalDof";
         case OwnershipKind::CanonicalFace: return "CanonicalFace";
+        case OwnershipKind::CanonicalEdge: return "CanonicalEdge";
         case OwnershipKind::ConstraintGlobalDof: return "ConstraintGlobalDof";
+        case OwnershipKind::HostCell: return "HostCell";
         case OwnershipKind::SolidGlobalDof: return "SolidGlobalDof";
     }
     return "UnknownOwnership";

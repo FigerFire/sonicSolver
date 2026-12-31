@@ -10,10 +10,12 @@
 ///   - SF_numericalSelection.h   (source WHICH), SF_numericalSystem.h (compiled numerics)
 ///   - SF_runtimeRequirements.h  (RUNTIME: capabilities / requirements)
 ///   - SF_transformation.h       (raw -> executable transformation IR)
+///
+/// @par 接口约定
+/// 从解析结果中查询同一份程序、所需操作和运行资源。枚举操作集合不包含实际执行或推进时钟的副作用。
 
 #include "SF_caseClassification.h"
 #include "SF_configTypes.h"
-#include "SF_couplingStatus.h"
 #include "core/system/SF_equationIR.h"
 #include "SF_numericalSystem.h"
 #include "SF_numericalSelection.h"
@@ -30,17 +32,17 @@
 namespace SF::System {
 
 struct ResolvedSimulationSystem {
+    /// @brief 整体时间选择。计划及执行只使用由此编译出的 numericalSystem.time.recipe。
     FDM::TimeRecipe timeRecipe;
     /// @brief STATE role/storage summary; requested views are in compiledProgram.stateViews.
     ///        它不是 solver family，也不选择运行时路径。
     CompiledStateRealization realization;
-    /// @brief 压力耦合 preset 注册状态（active/inactive/invalid/unsupported）。
-    CouplingReport coupling;
     /// EXPLAIN-ONLY：不参与执行，也不在 Program 中可见。
     CaseClassification classification;
     RawEquationSystem rawSystem;
     ExecutableEquationSystem executableSystem;
-    NumericalSelection numericalSelection;
+    /// @brief 输入中每次调用的数值选择与出处。编译后不再保留含时间配方的整个选项集。
+    std::vector<NumericalBinding> configuredBindings;
     CompiledNumericalSystem numericalSystem;
     std::vector<TransformationRecord> transformations;
     CompiledSolvePlan solvePlan;
@@ -57,11 +59,13 @@ struct CompilationResult {
     Program program;
 };
 
+/// @brief 借用方程、数值系统、计划及运行需求。视图不得比传入的系统存活更久。
 inline Program programOf(const ResolvedSimulationSystem& system) {
     return Program{system.executableSystem, system.numericalSystem,
                    system.solvePlan, system.runtime};
 }
 
+/// @brief 借用原始系统、变换记录及编译程序，供解释和检查；不复制或重新编译数学描述。
 inline CompilationResult compilationOf(const ResolvedSimulationSystem& system) {
     return CompilationResult{system.rawSystem, system.transformations,
                              programOf(system)};

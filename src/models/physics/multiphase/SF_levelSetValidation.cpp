@@ -1,5 +1,5 @@
 /// @file SF_levelSetValidation.cpp
-/// @brief 多相配置、物性与模型一致性校验实现。
+/// @brief 核对水平集配置的参数、模型和适用条件。
 
 #include "SF_phaseValidation.h"
 

@@ -9,6 +9,9 @@
 ///
 /// 本文件实现 CENTRAL2/CENTRAL4 共享的黏性通量组装工具，由
 /// `discretization/diffusion/SF_laplacian.h` 调度调用。
+///
+/// @par 接口约定
+/// 从当前阶段节点值形成面梯度及黏性牵引，再把面贡献装配到残差。曲壁拟合中的诊断导数不能直接替代此处的离散梯度。
 
 #include "core/interfaces/SF_transportModel.h"
 #include "SF_field.h"
@@ -189,6 +192,7 @@ inline Vector3 physicalGradientAt(const SF::Field& field,
         field, i, j, k, component, order, TransportProperties{});
 }
 
+/// @brief 在面两端分别求物理梯度，返回二者的算术平均。读者须先准备所选阶数的邻域。
 inline Vector3 faceGradient(const SF::Field& field,
                             int i, int j, int k,
                             Math::Dir faceDir,
@@ -238,6 +242,21 @@ inline Tensor3 faceVelocityGradient(
     return result;
 }
 
+/// @brief 读取同一节点的分子热导率及 WHAT 选择的附加热流系数 [W/(m K)]，边界与邻区须已准备。
+inline double thermalConductivityAt(const Field& field,int i,int j,int k,
+                                   const TransportProperties& transport,const Primitive& q) {
+    double value=q.thermalConductivity;
+    if(!field.hasStateModel()) {
+        const double cp=transport.idealGasGamma*transport.idealGasConstant/(transport.idealGasGamma-1.);
+        value=transport.mu*cp/transport.pr;
+    }
+    if(transport.transportModel)
+        value=transport.transportModel->thermalConductivity(field,i,j,k,value);
+    if(!(value>0.) || !std::isfinite(value))
+        throw std::runtime_error("Viscous heat flux requires finite positive effective thermal conductivity");
+    return value;
+}
+
 inline Primitive facePrimitive(const SF::Field& field, int i, int j, int k,
                                Math::Dir faceDir,
                                const TransportProperties& transport) {
@@ -253,16 +272,32 @@ inline Primitive facePrimitive(const SF::Field& field, int i, int j, int k,
     f.w   = 0.5 * (a.w + b.w);
     f.p   = 0.5 * (a.p + b.p);
     f.T   = 0.5 * (a.T + b.T);
-    f.thermalConductivity =
-        0.5 * (a.thermalConductivity + b.thermalConductivity);
+    f.thermalConductivity=0.5*(thermalConductivityAt(field,i,j,k,transport,a)
+        +thermalConductivityAt(field,i+di,j+dj,k+dk,transport,b));
     return f;
 }
 
+/// @brief 写入该面经几何投影的黏性守恒通量。积分静滑移壁只保留法向牵引，切向牵引、热通量和壁面机械功为零。
 inline void viscousFluxAtFace(const SF::Field& field, int i, int j, int k,
                               Math::Dir faceDir, CentralOrder order,
                               const TransportProperties& transport,
                               std::vector<double>& flux) {
     flux.assign((size_t)field.NVar(), 0.0);
+    int wi,wj,wk;
+    if (Math::slipWallFaceNode(field,i,j,k,faceDir,wi,wj,wk)) {
+        const auto gradient=velocityGradientAt(field,wi,wj,wk,order,transport);
+        const auto stress=Constitutive::Newtonian::stress(
+            dynamicViscosityAt(field,wi,wj,wk,transport),gradient);
+        double cofactor[4];
+        Math::faceMetrics(field,i,j,k,faceDir,cofactor);
+        const int n=static_cast<int>(faceDir);
+        // Stationary free slip: only normal viscous traction, zero wall
+        // mechanical work, and zero normal heat flux.
+        const Vector3 area(cofactor[0],cofactor[1],cofactor[2]);
+        const auto traction=Constitutive::Newtonian::traction(stress,area);
+        flux[RU+n]=n==0?traction.x:n==1?traction.y:traction.z;
+        return;
+    }
     Primitive q = facePrimitive(field, i, j, k, faceDir, transport);
 
     const Tensor3 gradU = faceVelocityGradient(
@@ -279,20 +314,7 @@ inline void viscousFluxAtFace(const SF::Field& field, int i, int j, int k,
                   << transport.pr << std::endl;
         std::exit(1);
     }
-    double kappa = 0.0;
-    if (field.hasStateModel()) {
-        kappa = q.thermalConductivity;
-        if (!std::isfinite(kappa) || kappa <= 0.0) {
-            std::cerr << "[SF FATAL] FluidStateModel viscous heat flux requires "
-                      << "finite positive phase thermal conductivity, got k="
-                      << kappa << std::endl;
-            std::exit(1);
-        }
-    } else {
-        double cp = transport.idealGasGamma * transport.idealGasConstant
-            / (transport.idealGasGamma - 1.0);
-        kappa = localMu * cp / transport.pr;
-    }
+    const double kappa=q.thermalConductivity;
 
     const SymmTensor3 stress =
         Constitutive::Newtonian::stress(localMu, gradU);
@@ -326,28 +348,36 @@ inline void viscousFluxAtFace(const SF::Field& field, int i, int j, int k,
     }
 }
 
+/// @brief 在规范持有者上形成有向总通量 F = F_c − F_v。密度分量的 F_v 恒为零。
+/// @param[in,out] residual 半面方向槽持有对流候选，扣除黏性通量后供本地面差使用。
+/// @param[out] faces 生产装配把同一结果写回面工作区，随后按规范方向 COPY。独立单块算子可只读残差。
 inline void subtractFlux(SF::Field& field, SF::Residual& residual,
                          int i, int j, int k,
-                         Math::Dir d, const std::vector<double>& flux) {
+                         Math::Dir d, const std::vector<double>& flux, FluxField* faces) {
     if ((int)flux.size() != field.NVar()) {
         throw std::runtime_error("Viscous flux size differs from Field NVar.");
     }
-    for (int v = 0; v < field.NVar(); ++v) {
-        if (d == Math::XI)       residual.x(i, j, k, v) -= flux[(size_t)v];
-        else if (d == Math::ETA) residual.y(i, j, k, v) -= flux[(size_t)v];
-        else                     residual.z(i, j, k, v) -= flux[(size_t)v];
+    const auto face=static_cast<std::size_t>(d)*field.TotalSize()+field.getIdx(i,j,k);
+    for (int v=0;v<field.NVar();++v) {
+        auto& value=d==Math::XI?residual.x(i,j,k,v):d==Math::ETA?residual.y(i,j,k,v):residual.z(i,j,k,v);
+        value-=flux[static_cast<std::size_t>(v)];
+        if(!std::isfinite(value))throw std::runtime_error("Non-finite combined conservative face flux");
+        if(faces)(*faces)(face,v)=value;
     }
 }
 
-inline void computeCentralViscousRHS(SF::Field& field, SF::Residual& residual,
+/// @brief 在已准备的模板上求二、四阶黏性项，只更新本区持有的面和对应方向槽，不更新 Q。
+/// @details 调用者负责准备物理边界及邻层。副本不求导，等完整有向通量 COPY 后才能作面差。
+inline void computeCentralViscousRHS(SF::Field& field, FluxField& faces, SF::Residual& residual,
                                      CentralOrder order,
                                      const TransportProperties& transport) {
     auto computeDir = [&](Math::Dir d) {
         if (!Math::isDirectionActive(d)) return;
+        std::vector<double> flux;
         Math::forFaces(field, d, [&](int i, int j, int k) {
-            std::vector<double> flux;
+            if(!Math::shouldCalculateFaceFlux(field,d,i,j,k))return;
             viscousFluxAtFace(field, i, j, k, d, order, transport, flux);
-            subtractFlux(field, residual, i, j, k, d, flux);
+            subtractFlux(field, residual, i, j, k, d, flux,&faces);
         });
     };
 

@@ -1,6 +1,8 @@
 add_library(SF_guiIO STATIC
     SF_configDocument.cpp
     SF_configDocument.h
+    SF_blockMesh.cpp
+    SF_blockMesh.h
     SF_project.cpp
     SF_project.h
     SF_IO.h

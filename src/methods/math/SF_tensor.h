@@ -2,6 +2,9 @@
 
 /// @file SF_tensor.h
 /// @brief 三维张量的纯代数算子；不依赖 Field、Mesh 或通信模块。
+///
+/// @par 接口约定
+/// 向量或张量的分量顺序是代数接口的一部分。返回引用时写入会修改原对象；返回数值的代数运算不需要 Field。
 
 #include <array>
 #include <cstddef>

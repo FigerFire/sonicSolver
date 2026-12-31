@@ -1,5 +1,5 @@
 /// @file SF_state.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 保存水平集、法向、曲率、窄带及材料属性的数组与就绪状态。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -27,6 +27,7 @@ std::string bcTypeName(BCType type) {
     case ZERO_GRADIENT: return "ZERO_GRADIENT";
     case SYMMETRY: return "SYMMETRY";
     case EMPTY: return "EMPTY";
+    case SLIP_WALL: return "SLIP_WALL";
     }
     return "UNKNOWN";
 }
@@ -319,6 +320,8 @@ void LevelSetField::applyBoundaryConditions(
             }
             case EMPTY:
                 break;
+            case SLIP_WALL:
+                throw std::runtime_error("slipWall applies to velocity, not the LevelSet scalar.");
             case SYMMETRY:
                 throw std::runtime_error(
                     "LevelSet boundary: SYMMETRY for [phi] is not implemented; "

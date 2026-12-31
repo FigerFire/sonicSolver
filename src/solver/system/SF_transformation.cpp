@@ -5,6 +5,7 @@
 #include "SF_transformation.h"
 #include "SF_eulerianRelations.h"
 #include "SF_pressureCoupling.h"
+#include "SF_pressureWhat.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -15,8 +16,8 @@ namespace {
 
 class PressureConstraintTransformer final : public IEquationSystemTransformer {
 public:
-    explicit PressureConstraintTransformer(std::string momentumTarget)
-        : momentumTarget_(std::move(momentumTarget)), descriptor_{"pressureConstraint","pressure constraint",100,false,
+    explicit PressureConstraintTransformer(PressureCouplingInputs inputs,bool fixedTime)
+        : inputs_(std::move(inputs)), fixedTime_(fixedTime), descriptor_{"pressureConstraint","pressure constraint",100,false,
                       {OriginKind::BuiltinPreset,"pressure coupling"}} {}
 
     const TransformationDescriptor& descriptor() const override {
@@ -24,11 +25,11 @@ public:
     }
 
     TransformationMatch match(const RawEquationSystem& raw) const override {
-        if (!hasConstraint(raw,"C_INCOMPRESSIBILITY")) {
+        if (!hasConstraint(raw,inputs_.constraint)) {
             return {TransformationState::RegisteredButNotApplicable,
                     "required incompressibility constraint not present"};
         }
-        if (!hasEquation(raw,"momentum") || !hasUnknown(raw,"p")) {
+        if (!hasEquation(raw,inputs_.predictor.equation) || !hasUnknown(raw,"p")) {
             return {TransformationState::RegisteredButInvalid,
                     "requires Momentum equation and pressure multiplier p"};
         }
@@ -40,6 +41,14 @@ public:
             const RawEquationSystem& raw,
             ExecutableEquationSystemBuilder& executable,
             TransformationRecord& record) const override {
+        StateSymbol correction;correction.id="deltaP";correction.name="pressure increment";
+        correction.role=StateRole::Algebraic;correction.signature=PressureMathematics::signature("deltaP");
+        correction.storageBinding=StorageBinding::TransientWorkspace;correction.storageKey="pressureCorrection";
+        correction.initializationRequired=correction.boundaryRequired=correction.outputEligible=correction.runtimeStorageRequired=correction.restartEligible=false;
+        correction.origin={OriginKind::Generated,"pressure-constraint correction workspace"};
+        executable.addState(std::move(correction));
+        std::vector<std::string> priorEquations;
+        for (const auto& equation:executable.system().registry.entries()) priorEquations.push_back(equation.id);
         const auto velocity = std::find_if(
             raw.state.symbols().begin(),raw.state.symbols().end(),
             [](const StateSymbol& unknown) { return unknown.id == "U"; });
@@ -47,69 +56,54 @@ public:
             throw std::runtime_error(
                 "Pressure constraint requires a declared mathematical U unknown.");
         }
-        const bool primitiveTarget=momentumTarget_=="U";
-        if (!primitiveTarget && momentumTarget_!="rhoU")
+        const bool primitiveTarget=inputs_.representation==PressurePredictorKind::Velocity;
+        if (inputs_.predictorTarget.symbol!=(primitiveTarget ? "U" : "rhoU"))
             throw std::runtime_error("Pressure transformation requires an explicit momentum solution target.");
+        const auto relation=[&](const EquationCall& call,Equation equation,bool builtinDefault=false) {
+            if (call.equation.empty()) throw std::runtime_error("Pressure transformation requires an explicit relation reference.");
+            // Authored flux mathematics is retained and checked by the selected
+            // numerical method, never overwritten by the preset declaration.
+            if(builtinDefault && executable.system().registry.contains(call.equation))return;
+            equation.id=call.equation;executable.addEquation(std::move(equation));
+        };
         if (!primitiveTarget) {
-            for (auto equation:conservativePressureRelations()) {
-                record.generatedEquations.push_back(equation.id);
-                executable.addEquation(std::move(equation));
+            const auto& equations=conservativePressureRelations();
+            const std::vector<EquationCall> references{inputs_.correction,inputs_.velocityUpdate,inputs_.pressureUpdate,
+                inputs_.fluxUpdate,inputs_.publication,inputs_.relaxation,inputs_.fluxConsistency,inputs_.convergence};
+            for (std::size_t i=0;i<equations.size();++i) {
+                auto equation=equations[i];
+                if (!fixedTime_ && (equation.id=="relaxIterate" || equation.id=="restoreFlux" || equation.id=="checkConvergence")) continue;
+                relation(references[i],std::move(equation));
             }
         }
         if (primitiveTarget) {
-            using Expr=FormulaExpr;
-            const Provenance origin{OriginKind::Generated,"pressureConstraint"};
-            // These formulas describe the operations implemented by the
-            // current pressure provider. rAU, HbyA, and faceResponse are
-            // derived numerical workspace, not physical state authorities.
-            executable.addEquation({"pSimple",
-                Expr::negate(Expr::op("div",{
-                    Expr::multiply(Expr::symbol("faceResponse"),
-                        Expr::op("grad",{Expr::symbol("pPrime")}))},
-                    "pressureLaplacian")),
-                Expr::negate(Expr::op("div",{Expr::symbol("correctedFlux")},
-                                     "continuityDefect")),origin});
-            executable.addEquation({"correctP",Expr::symbol("p"),
-                Expr::add(Expr::symbol("p"),Expr::symbol("pPrime")),origin});
-            executable.addEquation({"correctU",Expr::symbol("U"),
-                Expr::subtract(Expr::symbol("U"),
-                    Expr::multiply(Expr::symbol("rAU"),
-                        Expr::op("grad",{Expr::symbol("pPrime")},
-                                 "correction.pressureGradient"))),origin});
-            executable.addEquation({"correctFluxp",Expr::symbol("phi"),
-                Expr::subtract(Expr::symbol("phi"),
-                    Expr::op("pressureFlux",{
-                        Expr::symbol("faceResponse"),Expr::symbol("pPrime")},
-                        "correction.faceFlux")),origin});
-        }
-        if (primitiveTarget) {
-            using Expr=FormulaExpr;
-            const Provenance origin{OriginKind::Generated,"pressure coupling relations"};
-            executable.addEquation({"relaxIterate",Expr::symbol("iterate"),
-                Expr::op("relax",{Expr::symbol("iterate"),Expr::symbol("laggedIterate")}),origin});
-            executable.addEquation({"restoreFlux",Expr::symbol("phi"),
-                Expr::op("consistentFlux",{Expr::symbol("U"),Expr::symbol("p")}),origin});
-            executable.addEquation({"checkConvergence",Expr::symbol("converged"),
-                Expr::op("residualConvergence",{Expr::symbol("iterate"),Expr::symbol("laggedIterate")}),origin});
+            const auto& equations=velocityPressureRelations();
+            const std::vector<EquationCall> references{inputs_.fluxPrediction,inputs_.correction,inputs_.pressureUpdate,
+                inputs_.velocityUpdate,inputs_.fluxUpdate,inputs_.relaxation,inputs_.fluxConsistency,inputs_.convergence};
+            for (std::size_t i=0;i<(fixedTime_?equations.size():5);++i)
+                relation(references[i],equations[i],i==0 || i==4);
         }
         executable.addOperator({
-            "OP_PRESSURE_UPDATE","pressure update",{"pPrime"},{"p"},
+            "OP_PRESSURE_UPDATE","pressure update",{"deltaP"},{"p"},
             {OriginKind::Generated,"pressureConstraint"}});
         executable.addOperator({
             "OP_VELOCITY_CORRECTION","velocity correction",
-            {"pPrime",primitiveTarget ? "U" : "rhoU"},{primitiveTarget ? "U" : "rhoU"},
+            {"deltaP",primitiveTarget ? "U" : "rhoU"},{primitiveTarget ? "U" : "rhoU"},
             {OriginKind::Generated,"pressureConstraint"}});
         executable.addOperator({
-            "OP_FLUX_CORRECTION","flux correction",{"pPrime"},
+            "OP_FLUX_CORRECTION","flux correction",{"deltaP"},
             {primitiveTarget ? "faceFlux" : "fluxValidity"},
             {OriginKind::Generated,"pressureConstraint"}});
-        if (primitiveTarget) record.generatedEquations.push_back("pSimple");
+        for (const auto& equation:executable.system().registry.entries())
+            if (std::find(priorEquations.begin(),priorEquations.end(),equation.id)==priorEquations.end())
+                record.generatedEquations.push_back(equation.id);
         record.generatedOperators.insert(record.generatedOperators.end(),{
             "OP_PRESSURE_UPDATE","OP_VELOCITY_CORRECTION","OP_FLUX_CORRECTION"});
     }
 
 private:
-    std::string momentumTarget_;
+    PressureCouplingInputs inputs_;
+    bool fixedTime_;
     TransformationDescriptor descriptor_;
 };
 
@@ -147,7 +141,6 @@ public:
             TransformationRecord& record) const override {
         for (auto equation:eulerianPressureRelations()) {
             equation.origin={OriginKind::Generated,"sharedPressureConstraint"};
-            equation.authored=true;
             executable.addEquation(equation);
             record.generatedEquations.push_back(equation.id);
         }
@@ -191,10 +184,12 @@ void ExecutableEquationSystemBuilder::addState(StateSymbol unknown) {
 }
 
 void ExecutableEquationSystemBuilder::replaceEquation(Equation formula) {
+    system_.state.validateSymbols(formula.lhs);system_.state.validateSymbols(formula.rhs);
     system_.registry.replace(std::move(formula));
 }
 
 void ExecutableEquationSystemBuilder::addEquation(Equation formula) {
+    system_.state.validateSymbols(formula.lhs);system_.state.validateSymbols(formula.rhs);
     system_.registry.add(std::move(formula));
 }
 
@@ -313,8 +308,8 @@ ExecutableEquationSystem TransformationPipeline::apply(
     return executable.finish();
 }
 
-std::unique_ptr<IEquationSystemTransformer> makePressureConstraintTransformer(std::string momentumTarget) {
-    return std::make_unique<PressureConstraintTransformer>(std::move(momentumTarget));
+std::unique_ptr<IEquationSystemTransformer> makePressureConstraintTransformer(PressureCouplingInputs inputs,bool fixedTime) {
+    return std::make_unique<PressureConstraintTransformer>(std::move(inputs),fixedTime);
 }
 
 std::unique_ptr<IEquationSystemTransformer> makeSharedPressureTransformer() {

@@ -2,6 +2,9 @@
 
 /// @file SF_stageFlux.h
 /// @brief 借用 solver workspace 的 canonical stage 质量通量；无独立数值数组。
+///
+/// @par 接口约定
+/// 流场仍由物理状态持有，阶段快照、面数组或残差属于求解工作区。发布的阶段通量只对相应 patch、stage 和代次有效。
 #include "core/field/SF_field.h"
 #include "core/flux/SF_flux.h"
 #include <cmath>
@@ -28,8 +31,11 @@ struct StageFluxPublication {
     int massComponent=-1,total=0,nvar=0;
     unsigned long generation=0;
     bool canonicalReady=false,finalized=false;
+    /// @brief 递增发布代次并撤销就绪标志，使旧视图在下一次读取时失效。
     void invalidate() { canonicalReady=finalized=false;++generation; }
+    /// @brief 记录 canonical 面准备已完成，须由完成计算及必要 COPY 的调用者触发。此方法本身不通信。
     void finalizeCanonical() {if(canonicalReady)throw std::runtime_error("Duplicate canonical finalize.");canonicalReady=true;}
+    /// @brief 检查同一阶段的 canonical 完成标志，再登记通量数组、质量分量和时刻；数值仍留在 patch 工作区。
     void publish(const Field& f,const FluxField& storage,StageFluxIdentity stamp,std::string selectedRecipe) {
         if(!canonicalReady)throw std::runtime_error("Canonical mass flux publication before finalize/COPY barrier.");
         if (finalized) throw std::runtime_error("Duplicate canonical mass flux publication in one stage.");
@@ -73,6 +79,7 @@ public:
             throw std::runtime_error("Canonical mass flux consumer patch/layout/provider recipe mismatch.");
         return s;
     }
+    /// @brief 读取给定计算方向和 lower 节点的阶段质量通量，已经包含面度量。过期视图不可读取。
     double at(int direction,int i,int j,int k) const {
         auto s=validate();
         if(direction<0 || direction>2 || i<0 || j<0 || k<0 || i>=field_->MX() || j>=field_->MY() || k>=field_->MZ())

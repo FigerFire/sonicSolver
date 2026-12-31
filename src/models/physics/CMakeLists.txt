@@ -1,6 +1,5 @@
 add_library(SF_physics STATIC
     equationRuntime/SF_equationCoupling.cpp
-    SF_physics.cpp
     SF_sourceContribution.cpp
     SF_sourceContribution.h
     gravity/SF_accelerationProvider.cpp

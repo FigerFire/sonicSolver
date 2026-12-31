@@ -14,7 +14,7 @@
 /// │ 算子         │ 可用命名空间                               │
 /// ├──────────────┼────────────────────────────────────────────┤
 /// │ ddt          │ lowered by TimeRecipe into CompiledSolvePlan │
-/// │ div          │ WENO3, WENO5, TENO5, WENO7 + flux method   │
+/// │ div          │ WENO3, WENO5, TENO5, TENO6, WENO7 + flux   │
 /// │ grad/curl    │ CENTRAL2                                   │
 /// │ laplacian    │ CENTRAL2, CENTRAL4                         │
 /// │ Sp           │ SourceTerm                                 │

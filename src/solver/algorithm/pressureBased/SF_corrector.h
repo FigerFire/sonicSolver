@@ -1,7 +1,10 @@
 #pragma once
 
 /// @file SF_corrector.h
-/// @brief 单流体压力基 HYPRE 压力—速度修正。
+/// @brief 在守恒字段上装配压力修正并发布动量与总能量。
+///
+/// @par 接口约定
+/// 分别准备压力边界、求修正、修正速度和通量、发布结果。入口顺序由外层计划安排，收敛指标针对当前迭代。
 
 #include "SF_config.h"
 #include "SF_field.h"
@@ -9,6 +12,7 @@
 #include "core/interfaces/SF_equationCoupling.h"
 #include "core/state/SF_distributedField.h"
 #include "solver/linearAlgebra/SF_linearAlgebra.h"
+#include "solver/system/SF_numericalSystem.h"
 
 #include <functional>
 #include <memory>
@@ -38,8 +42,10 @@ public:
     using InterfaceJumpProvider = std::function<
         const FDM::IInterfaceJumpCondition*(const Field&)>;
 
-    Corrector(FDM::BoundaryConfig boundaries,
-              FDM::PressureCorrectionConfig config,
+    /// @brief 借用编译后的压力边界和数值参数。其所属系统须在本工作区销毁后再释放。
+    /// @param[in] idealGasGamma 守恒装配绑定的比热比，仅供使用该物性的路径读取。
+    Corrector(const std::vector<BCSetting<double>>& pressureBoundary,
+              const System::PressureNumericalConfig& config,
               double idealGasGamma);
     ~Corrector();
 
@@ -69,9 +75,9 @@ public:
     }
 
 private:
-    FDM::BoundaryConfig boundaries_;
-    FDM::PressureCorrectionConfig config_;
-    double idealGasGamma_ = 1.4;
+    const std::vector<BCSetting<double>>& pressureBoundary_;
+    const System::PressureNumericalConfig& config_;
+    double idealGasGamma_;
     LinearAlgebra::SolverSession linearSolver_;
     FDM::IExecutionRuntime* runtime_ = nullptr;
     InterfaceJumpProvider interfaceJumpProvider_;

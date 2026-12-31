@@ -2,6 +2,9 @@
 
 /// @file SF_capability.h
 /// @brief 可组合求解模块使用的能力标识和值集合。
+///
+/// @par 接口约定
+/// 此处描述构建或组件可用的能力。查询成功只表示声明的能力存在，运行仍需绑定到相应的实现与资源。
 
 #include <initializer_list>
 #include <set>

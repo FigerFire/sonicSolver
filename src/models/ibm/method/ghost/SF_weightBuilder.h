@@ -6,6 +6,9 @@
 
 /// @file SF_weightBuilder.h
 /// @brief IBM ghost-cell 分类、ILW样本缓存和插值权重构建。
+///
+/// @par 接口约定
+/// 几何准备阶段保存供体索引和重构计划；后续重构需从这些位置读取当前阶段的场值。网格或物体位置变化后要重新核对计划。
 
 #include "core/mesh/SF_dimension.h"
 #include "SF_ibmConfig.h"
@@ -13,6 +16,7 @@
 #include "SF_field.h"
 #include "SF_ilwClosure.h"
 #include "SF_viscousWall.h"
+#include <sstream>
 #include "SF_ibmTopology.h"
 #include "geoProcessing/SF_STLGeometry.h"
 #include <algorithm>
@@ -58,11 +62,14 @@ struct BuildTiming {
 class WeightBuilder {
 public:
     /// @brief 构建IBM分类和ghost-cell权重。
+    /// @param[in] config 本次 Ghost 几何预处理使用的重构与供体设置。
     /// @param field 结构网格场；CellFlag、IBMFluidMask会被更新。
     /// @param geometry 已加载的STL几何和SDF查询器；IBM拓扑几何写入本类geometry()。
     void build(Field& field,
                const STLGeometry& geometry,
-               const IBMRuntimeConfig& config) {
+               const IBMRuntimeConfig& config,double time=0.,bool requireSameMask=false,bool migrate=false,double previousTime=0.) {
+        changed_=false;
+        std::vector<int> fresh,covered;
         config_ = config;
         using Clock = std::chrono::steady_clock;
         auto secondsSince = [](Clock::time_point start, Clock::time_point end) {
@@ -87,28 +94,67 @@ public:
                       "using 2D projected STL distance for EMPTY direction");
         }
 
+        const auto& motion=config.boundaryReconstruction.motion;
+        const auto pose=motion.at(time),prior=motion.at(previousTime);
+        if (motion.moving() && time==0.) nearest_.assign(field.TotalSize(),{});
+        std::size_t queries=0,reused=0;
+        if (motion.moving() && (Math::activeDimensionCount()!=3 || !geometry.watertight()))
+            throw std::runtime_error("Rotating quadratic ghost requires closed 3D geometry");
         auto phaseStart = Clock::now();
         for (int k = field.NG(); k < field.NG() + field.NZ(); ++k) {
             for (int j = field.NG(); j < field.NG() + field.NY(); ++j) {
                 for (int i = field.NG(); i < field.NG() + field.NX(); ++i) {
-                    SDFResult sdf = signedDistanceForActiveGeometry(
-                        field, geometry, i, j, k);
+                    SDFResult sdf;
+                    const auto id=field.getIdx(i,j,k);
+                    ++queries;
+                    if (motion.moving() && time!=0.) {
+                        // 向参考系反查同一棵 BVH，再把最近点和法向转回当前阶段。
+                        const auto x=pose.reference({field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)});
+                        const auto old=prior.reference({field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)});
+                        const double margin=128*std::numeric_limits<double>::epsilon()*
+                            (1.+Math::norm(x)+Math::norm(old)+Math::norm(pose.center)+Math::norm(prior.center)+Math::norm(pose.origin));
+                        bool hit=false;
+                        sdf=geometry.movedDistance(Point{x.x,x.y,x.z},Math::norm(x-old)+margin,
+                                                   field.CellFlag(i,j,k)!=FLUID_CELL,nearest_.at(id),hit);
+                        reused+=hit;
+                        const auto b=sdf.closestPoint,n=sdf.normal;
+                        const auto q=pose.world({b.x,b.y,b.z}),v=pose.rotate({n.x,n.y,n.z});
+                        sdf.closestPoint=Point{q.x,q.y,q.z};
+                        sdf.normal=Point{v.x,v.y,v.z};
+                    } else if (motion.moving()) {
+                        sdf=geometry.signedDistance(Point{field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)},&nearest_[id]);
+                    } else sdf=signedDistanceForActiveGeometry(field,geometry,i,j,k);
                     sdfCache[(size_t)field.getIdx(i, j, k)] = sdf;
                     // An exact surface node is a boundary value, not a positive-distance
                     // SST transport unknown. Preserve the old slip classification.
                     const double coordinateScale=std::max({1.0,std::abs(field.X(i,j,k)),std::abs(field.Y(i,j,k)),std::abs(field.Z(i,j,k))});
-                    const bool onWall=config_.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic
+                    const bool onWall=config_.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip
                         && sdf.distance<=32*std::numeric_limits<double>::epsilon()*coordinateScale;
                     inside[(size_t)field.getIdx(i, j, k)] = sdf.inside || onWall ? 1 : 0;
+                    if (migrate && (sdf.inside || onWall)!=(field.CellFlag(i,j,k)!=FLUID_CELL))
+                        (inside[field.getIdx(i,j,k)]?covered:fresh).push_back(field.getIdx(i,j,k));
+                    if (requireSameMask && (sdf.inside || onWall)!=(field.CellFlag(i,j,k)!=FLUID_CELL))
+                        throw std::runtime_error("Rotating Ghost: node crossing needs conservative state remapping");
                     geometry_.signedDistance(i, j, k) = sdf.signedDistance;
-                    if (config_.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic)
+                    if (config_.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlip)
                         field.setWallDistance(i,j,k,std::abs(sdf.signedDistance));
                 }
             }
         }
         timing_.sdfSeconds = secondsSince(phaseStart, Clock::now());
+        if (motion.moving()) {
+            std::ostringstream stats;
+            stats<<time<<" nearestBVH="<<queries-reused<<" directProjection="<<reused<<" seconds="<<timing_.sdfSeconds;
+            broadcast("IBM geometry t=",stats.str());
+        }
 
         phaseStart = Clock::now();
+        const auto periodicCopy=[&](auto& values) {
+            field.periodic.copy([&](auto a,auto b) {
+                values[field.getIdx(b[0],b[1],b[2])]=values[field.getIdx(a[0],a[1],a[2])];
+            });
+        };
+        periodicCopy(inside);
         const int ghostDepth = config_.requiredGhostLayers;
         for (int layer = 1; layer <= ghostDepth; ++layer) {
             for (int k = field.NG(); k < field.NG() + field.NZ(); ++k) {
@@ -123,6 +169,7 @@ public:
                     }
                 }
             }
+            periodicCopy(ghostLayer);
         }
         timing_.ghostLayerSeconds = secondsSince(phaseStart, Clock::now());
 
@@ -154,14 +201,60 @@ public:
                 }
             }
         }
+        field.periodic.copy([&](auto a,auto b) {
+            const auto [i,j,k]=b;
+            if(!isAvailable(field,i,j,k)) return;
+            field.CellFlag(i,j,k)=field.CellFlag(a[0],a[1],a[2]);
+            field.setIBMFluidMask(i,j,k,field.CellFlag(i,j,k)==FLUID_CELL);
+            field.setWallDistance(i,j,k,field.wallDistance(a[0],a[1],a[2]));
+        });
         timing_.classifySeconds = secondsSince(phaseStart, Clock::now());
 
         phaseStart = Clock::now();
+        changed_=!fresh.empty() || !covered.empty();
+        if (changed_) {
+            // 先收集所有计划，再写回，保证新节点不互相充当供体。
+            std::vector<ViscousWallPlan> plans;
+            std::vector<unsigned char> exposed(field.TotalSize(),0);
+            for (int id:fresh) exposed[id]=1;
+            const auto reference=[&](int id) {
+                int i,j,k;field.getIJK(id,i,j,k);
+                const auto x=pose.reference({field.X(i,j,k),field.Y(i,j,k),field.Z(i,j,k)});
+                return Point{x.x,x.y,x.z};
+            };
+            for (int id:fresh) {
+                int i,j,k;field.getIJK(id,i,j,k);
+                const auto& sdf=sdfCache[id];
+                const auto b=sdf.closestPoint,n=sdf.normal;
+                geometry_.setGeometry(i,j,k,Vector3(b.x,b.y,b.z),Vector3{},Vector3(n.x,n.y,n.z),Vector3{});
+                const auto x=reference(id);
+                std::vector<int> donors;
+                for (int donor:collectILWFluidSamples(field,geometry_,i,j,k)) {
+                    if (!exposed[donor] && geometry.visible(x,reference(donor))) donors.push_back(donor);
+                    if (donors.size()==48) break;
+                }
+                ilwStorage_.setFluidSamples(id,donors);
+                plans.push_back(buildViscousWallPlan(field,ilwStorage_,geometry_,i,j,k,true));
+            }
+            applyViscousWall(field,plans,pose);
+            std::array<double,5> change{};
+            const auto add=[&](int id,double sign) {
+                int i,j,k;field.getIJK(id,i,j,k);
+                for(int v=0;v<5;++v) change[v]+=sign*field(i,j,k,v);
+            };
+            for(int id:covered) add(id,-1.);
+            for(int id:fresh) add(id,1.);
+            std::ostringstream report;
+            report.precision(16);
+            report<<time<<" fresh="<<fresh.size()<<" covered="<<covered.size()<<" nodal delta(rho,rhoU,rhoE)=";
+            for(double value:change) report<<" "<<value;
+            broadcast("IBM migration t=",report.str());
+        }
         buildILWLocalSampleCache(field, geometry_, ilwStorage_, timing_);
         timing_.ilwSampleCacheSeconds = secondsSince(phaseStart, Clock::now());
 
         ilwStats_ = {};
-        if (config_.ilwEnabled) {
+        if (config_.usesEulerILW()) {
             broadcast("IBM ILW preprocessing: ", "start");
             phaseStart = Clock::now();
             ilwStats_ = SF::IBM::GhostILW::preprocessIBMGeometry(
@@ -184,22 +277,26 @@ public:
                     GhostCellWeight w;
                     w.ghostI = i;
                     w.ghostJ = j;
+                    if(field.periodic.axis>=0 && PeriodicAxis::Index{i,j,k}[field.periodic.axis]==field.periodic.last)
+                        continue;
                     w.ghostK = k;
                     w.boundaryIntercept = sdf.closestPoint;
                     w.wallNormal = sdf.normal;
                     w.wallDistance = sdf.distance;
                     w.imagePoint = mirrorPoint(sdf);
-                    if (config_.wallClosure==FDM::ImmersedWallClosure::StationaryNoSlipAdiabatic) {
+                    if (config_.boundaryReconstruction.method == FDM::GhostReconstruction::Method::ConstrainedPolynomial) {
                         viscousPlans_.push_back(buildViscousWallPlan(field,ilwStorage_,geometry_,i,j,k));
                         weights_.push_back(w);
                         continue;
                     }
-                    w.donors = interpolationWeights(field, w.imagePoint, i, j, k);
-                    if (w.donors.empty()) {
-                        DonorWeight donor;
-                        nearestFluidCell(field, w.imagePoint, donor.i, donor.j, donor.k);
-                        donor.weight = 1.0;
-                        w.donors.push_back(donor);
+                    if (!config_.usesEulerILW()) {
+                        w.donors = interpolationWeights(field, w.imagePoint, i, j, k);
+                        if (w.donors.empty()) {
+                            DonorWeight donor;
+                            nearestFluidCell(field, w.imagePoint, donor.i, donor.j, donor.k);
+                            donor.weight = 1.0;
+                            w.donors.push_back(donor);
+                        }
                     }
                     weights_.push_back(w);
                 }
@@ -213,6 +310,8 @@ public:
     ///
     /// 该路径不重新分类物理点，只建立ILW样本、局部投影计划和ghost donor。
     /// donor允许位于已映射的MPI内部halo；找不到donor时直接失败。
+    /// @param[in] config 本次 Ghost 几何预处理使用的重构与供体设置。
+    /// @param[in] geometry 当前壁面几何，供网格点分类或供体选择使用。
     /// @param field 已携带IBM分类和内部halo标记的结构patch。
     /// @return 所有IBM ghost均建立有效donor时返回true。
     bool buildFromPreclassified(Field& field,
@@ -256,13 +355,16 @@ public:
             secondsSince(phaseStart, Clock::now());
 
         ilwStats_ = {};
-        if (config_.ilwEnabled) {
+        if (config_.usesEulerILW()) {
             broadcast("IBM ILW preprocessing: ", "start");
             phaseStart = Clock::now();
-            ilwStats_ = SF::IBM::GhostILW::preprocessIBMGeometry(
-                field, ilwStorage_, geometry, config_,
-                config_.requestedTaylorOrder(),
-                true);
+            try {
+                ilwStats_ = SF::IBM::GhostILW::preprocessIBMGeometry(
+                    field, ilwStorage_, geometry, config_, config_.requestedTaylorOrder(), true);
+            } catch (const std::runtime_error& error) {
+                std::cerr << "[SF FATAL] " << error.what() << std::endl;
+                return false;
+            }
             timing_.ilwPlanSeconds =
                 secondsSince(phaseStart, Clock::now());
             broadcast("IBM ILW preprocessing: ", "complete");
@@ -294,16 +396,18 @@ public:
                     w.imagePoint = {image.x, image.y, image.z};
                     w.wallNormal = {normal.x, normal.y, normal.z};
                     w.wallDistance = std::abs(geometry.signedDistance(i, j, k));
-                    w.donors = interpolationWeights(
-                        field, w.imagePoint, i, j, k);
-                    if (w.donors.empty()) {
-                        std::cerr
-                            << "[SF FATAL] no fluid donor for preclassified IBM ghost at ("
-                            << i << "," << j << "," << k
-                            << "), imagePoint=(" << image.x << ","
-                            << image.y << "," << image.z << ")"
-                            << std::endl;
-                        return false;
+                    if (!config_.usesEulerILW()) {
+                        w.donors = interpolationWeights(
+                            field, w.imagePoint, i, j, k);
+                        if (w.donors.empty()) {
+                            std::cerr
+                                << "[SF FATAL] no fluid donor for preclassified IBM ghost at ("
+                                << i << "," << j << "," << k
+                                << "), imagePoint=(" << image.x << ","
+                                << image.y << "," << image.z << ")"
+                                << std::endl;
+                            return false;
+                        }
                     }
                     weights_.push_back(std::move(w));
                 }
@@ -335,10 +439,13 @@ public:
 
     /// @brief 返回本 patch 的 IBM 拓扑几何（ghost 层、壁面/镜像点、法向）。
     const IBMGeometry& geometry() const { return geometry_; }
+    bool classificationChanged() const { return changed_; }
     const std::vector<ViscousWallPlan>& viscousPlans() const { return viscousPlans_; }
 
 private:
     std::vector<GhostCellWeight> weights_;
+    std::vector<STLGeometry::NearestCache> nearest_;
+    bool changed_=false;
     std::vector<ViscousWallPlan> viscousPlans_;
     ClassificationCounts counts_;
     SF::IBM::GhostILW::PreprocessStats ilwStats_;
@@ -508,14 +615,13 @@ private:
                     timing.ilwFluidSampleSeconds +=
                         secondsSince(sampleStart, Clock::now());
 
-                    sampleStart = Clock::now();
-                    const std::vector<int> normalSamples =
-                        collectILWNormalSamples(field, geometry, i, j, k);
-                    timing.ilwNormalSampleSeconds +=
-                        secondsSince(sampleStart, Clock::now());
-
                     const size_t cell = (size_t)field.getIdx(i, j, k);
                     storage.setFluidSamples(cell, fluidSamples);
+                    // 二次无滑移投影只取流体样本，法向候选仅供 Euler ILW 闭合使用。
+                    if (!config_.usesEulerILW()) continue;
+                    sampleStart = Clock::now();
+                    const auto normalSamples=collectILWNormalSamples(field, geometry, i, j, k);
+                    timing.ilwNormalSampleSeconds += secondsSince(sampleStart, Clock::now());
                     storage.setNormalSamples(cell, normalSamples);
                 }
             }
@@ -648,6 +754,8 @@ private:
     ///
     /// 替代原先的全局 O(N) 暴力扫描。IBM法向样本通常聚集在壁面附近，
     /// BFS 可在很小的半径内完成收集。
+    /// @param[in] geometry 当前壁面几何，供网格点分类或供体选择使用。
+    /// @param[in] normal 锚点处朝向流体的壁面法向。
     /// @param field 结构网格场。
     /// @param ibmI,ibmJ,ibmK IBM ghost/solid单元索引。
     /// @param wall IBM壁面截距点。

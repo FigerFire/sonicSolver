@@ -6,6 +6,9 @@
 
 /// @file SF_scalarField.h
 /// @brief 与几何 patch 同网格的通用标量场存储；不要求流体 Q 或 EOS。
+///
+/// @par 接口约定
+/// 坐标索引包含 halo，数据视图借用对应场的存储。重新分配后须重新取视图，调用者按实际布局选择连续访问方式。
 
 #include "SF_field.h"
 
@@ -84,6 +87,18 @@ private:
     int ng_ = 0;
     int totalSize_ = 0;
     std::vector<double> values_;
+};
+
+/// @brief 数值workspace的借用视图，复用集合边界与bounds；无分配、无物理owner。
+struct ScalarArrayView {
+    const Field& geometry;std::vector<double>& data;const std::string& label;
+    bool isCompatibleWith(const Field& field)const{return &field==&geometry && data.size()==(size_t)field.TotalSize();}
+    const std::string& name()const{return label;}
+    int getIdx(int i,int j,int k)const{return geometry.getIdx(i,j,k);}
+    double& operator()(int i,int j,int k){return data[(size_t)getIdx(i,j,k)];}
+    double operator()(int i,int j,int k)const{return data[(size_t)getIdx(i,j,k)];}
+    std::vector<double>& values(){return data;}
+    const std::vector<double>& values()const{return data;}
 };
 
 } // namespace SF

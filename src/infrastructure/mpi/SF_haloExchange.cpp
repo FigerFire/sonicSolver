@@ -1,12 +1,11 @@
 /// @file SF_haloExchange.cpp
-/// @brief halo、GlobalDof 汇总与并行协调基础设施实现。
+/// @brief 按网格交换计划准备 halo、共享面及自由度残差的通信。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
 /*----------code by LPF, 2026.03.23-----------*/
 
 #include "SF_haloExchange.h"
-#include "SF_globalDofResidual.h"
 #include "SF_MultiBlockMesh.h"
 #include "SF_canonicalFace.h"
 #include "SF_lxF.h"
@@ -21,9 +20,11 @@
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace SF {
 namespace Parallel {
@@ -37,7 +38,7 @@ void HaloExchange::assembleGlobalDofResiduals(
         throw std::runtime_error(
             "GlobalDof residual assembly requires a communication plan.");
     }
-    GlobalDofResidualAssembler::assemble(*plan_, blocks, residuals, backend_);
+    residualAssembler_.assemble(*plan_, blocks, residuals, backend_);
 }
 
 void HaloExchange::assembleGlobalDofResiduals(
@@ -50,7 +51,7 @@ void HaloExchange::assembleGlobalDofResiduals(
         throw std::runtime_error(
             "GlobalDof residual assembly requires a configured local block.");
     }
-    GlobalDofResidualAssembler::assemble(
+    residualAssembler_.assemble(
         *plan_, localField, residual, localBlockId_, backend_);
 }
 
@@ -58,6 +59,12 @@ void HaloExchange::configure(
         const HaloExchangePlan* plan,
         int localBlockId,
         const Backend::CommunicationBackend* backend) {
+    residualAssembler_ = {};
+    faceCopy_ = {};
+    faceBatches_.clear();
+    stateCopy_ = {};
+    boxCopies_.clear();
+    identifierCopies_.clear();
     plan_ = plan;
     localBlockId_ = localBlockId;
     backend_ = backend;
@@ -66,6 +73,20 @@ void HaloExchange::configure(
     mpiRank_ = rank_;
     mpiSize_ = size_;
     mpiEnabled_ = backend && backend->active();
+    communicationRanks_ = mpiEnabled_ ? buildCommunicationRanks() : std::vector<int>{};
+    // 仅用每个进程都拥有的全局块信息选择面协议。不得以局部视图数量、类型或
+    // 持有面数决定标签，尤其是只接收不发送的进程也必须使用同一份紧凑计划。
+    soleFaceBlock_ = -1;
+    if (mpiEnabled_ && plan_ && plan_->blockInfos.size() == static_cast<std::size_t>(size_)) {
+        std::vector<int> byRank(size_, -1);
+        for (int b = 0; b < size_; ++b) {
+            const int owner = ownerRank(b);
+            if (plan_->blockInfos[b].blockId != b || owner < 0 || owner >= size_
+                || byRank[owner] >= 0) return;
+            byRank[owner] = b;
+        }
+        soleFaceBlock_ = byRank[rank_];
+    }
 }
 
 int HaloExchange::ownerRank(int blockId) const {
@@ -88,16 +109,18 @@ const HaloBlockPlan* HaloExchange::blockPlan(int blockId) const {
     return nullptr;
 }
 
-std::vector<int> HaloExchange::communicationRanks() const {
+std::vector<int> HaloExchange::buildCommunicationRanks() const {
     std::set<int> ranks;
     if (!plan_) return {};
     auto connect = [&](int firstBlock, int secondBlock) {
         const int first = ownerRank(firstBlock);
         const int second = ownerRank(secondBlock);
-        if (first == rank_ && second >= 0 && second != rank_) {
+        if (first < 0 || first >= size_ || second < 0 || second >= size_)
+            throw std::runtime_error("Halo neighbour plan references an invalid rank.");
+        if (first == rank_ && second != rank_) {
             ranks.insert(second);
         }
-        if (second == rank_ && first >= 0 && first != rank_) {
+        if (second == rank_ && first != rank_) {
             ranks.insert(first);
         }
     };
@@ -164,7 +187,7 @@ void HaloExchange::exchangeNeighbourPayload(
     std::copy(send.begin(), send.end(),
               received.begin() + displacements[(size_t)rank_]);
     backend_->exchangeNeighbours(
-        send, counts, displacements, communicationRanks(), tag, received);
+        send, counts, displacements, communicationRanks_, tag, received);
 }
 
 namespace {
@@ -670,6 +693,401 @@ void HaloExchange::exchange(Field& field) const {
 #endif
 }
 
+namespace {
+
+bool alignedConformal(const PatchInterfaceTopology& edge) {
+    return edge.kind == PatchBoundaryKind::CoupledConformal
+        && edge.relation == InterfaceRelation::FaceToFace
+        && edge.vectorComponentsAreGlobalCartesian
+        && edge.ownerSide.axis == edge.neighbourSide.axis
+        && edge.indexTransform.neighbourAxisForOwner == std::array<int,3>{0,1,2}
+        && edge.indexTransform.orientation == std::array<int,3>{1,1,1};
+}
+
+// 只用全局拓扑检验层号。各块的外层容量可能不同，接口端点取不含外层的结构坐标。
+void requireXYPlane(const HaloExchangePlan& plan, int plane) {
+    if (plane < 0 || plan.blockInfos.empty() || plan.interfaces.empty()
+        || plan.interpolatedMappedGhostCells != 0)
+        throw std::runtime_error("Single-plane COPY requires a conformal xy partition and a real layer.");
+    const int nz = plan.blockInfos.front().nz;
+    for (const auto& block : plan.blockInfos)
+        if (block.nz != nz || plane >= block.nz)
+            throw std::runtime_error("Single-plane COPY requires the same interior z range on all blocks.");
+    for (const auto& edge : plan.interfaces)
+        if (!alignedConformal(edge) || edge.ownerSide.axis < 0 || edge.ownerSide.axis > 1
+            || edge.ownerSide.begin[2] != edge.neighbourSide.begin[2]
+            || edge.ownerSide.end[2] != edge.neighbourSide.end[2])
+            throw std::runtime_error("Single-plane COPY requires aligned xy interfaces without z offset or rotation.");
+}
+
+// 在分区前的同一整数格网求交。棱角外层也只读原持有者，不经相邻分区转发。
+// 单层请求仍只扩展 xy，整块请求按三个方向各自的源区起点换算。
+template<class Add>
+std::size_t addBoxStateLinks(const std::vector<MeshBlockField>& blocks,
+                             int rank, int width, int xyPlane, const Add& add) {
+    const auto& size = blocks.front().sourceSize;
+    struct Extent {
+        std::array<int,3> lower, upper; // 源区下标的半开区间，包含请求的域内外层。
+    };
+    std::vector<Extent> targets(blocks.size());
+    for (std::size_t b = 0; b < blocks.size(); ++b) {
+        const auto& block = blocks[b];
+        const auto& f = block.field;
+        const auto& p = block.sourceStart;
+        const std::array<int,3> n{f.NX(), f.NY(), f.NZ()};
+        if (block.sourceSize != size || width < 0 || width > f.NG())
+            throw std::runtime_error("BoxState COPY needs one source size and sufficient halo on each block.");
+        auto& target = targets[b];
+        for (int d = 0; d < 3; ++d) {
+            // 目标按全域编号与所有供给块求交，窄块无需独自覆盖 width 层。只准取源区域内的真实点。
+            if (n[d] <= 0 || n[d] > size[d] || p[d] < 0 || p[d] > size[d]-n[d])
+                throw std::runtime_error("BoxState COPY needs a nonempty block inside its source extent.");
+            // 先按源域边界确定可扩展宽度，避免在全局坐标上越过 int 上限。
+            const int end = p[d] + n[d];
+            target.lower[d] = p[d] - std::min(p[d], width);
+            target.upper[d] = end + std::min(size[d]-end, width);
+        }
+        if (xyPlane >= 0) {
+            if (p[2] != 0 || n[2] != size[2] || xyPlane >= n[2])
+                throw std::runtime_error("Single-plane BoxState COPY requires unsplit z and a real xyPlane.");
+            target.lower[2] = xyPlane;
+            target.upper[2] = xyPlane+1;
+        }
+    }
+
+    auto connect = [&](int from, int to) {
+        const auto& a = blocks[from].sourceStart;
+        const auto& b = blocks[to].sourceStart;
+        const auto& src = blocks[from].field;
+        const auto& dst = blocks[to].field;
+        const std::array<int,3> n{src.NX(), src.NY(), src.NZ()};
+        const auto& target = targets[to];
+        std::array<int,3> lo, hi;
+        for (int d = 0; d < 3; ++d) {
+            lo[d] = std::max(a[d], target.lower[d]);
+            hi[d] = std::min(a[d]+n[d], target.upper[d]);
+            if (lo[d] >= hi[d]) return;
+        }
+        const int gs = src.NG(), gd = dst.NG();
+        for (int z = lo[2]; z < hi[2]; ++z)
+            for (int y = lo[1]; y < hi[1]; ++y)
+                for (int x = lo[0]; x < hi[0]; ++x) {
+                    const int i = x-a[0]+gs, j = y-a[1]+gs, k = z-a[2]+gs;
+                    if (!src.isGlobalDofOwner(i,j,k)) continue;
+                    const int u = x-b[0]+gd, v = y-b[1]+gd, w = z-b[2]+gd;
+                    if (u >= gd && u < gd + dst.NX() && v >= gd && v < gd + dst.NY()
+                        && w >= gd && w < gd + dst.NZ()
+                        && (dst.isGlobalDofOwner(u,v,w)
+                            || src.globalDofId(i,j,k) != dst.globalDofId(u,v,w)))
+                        throw std::runtime_error("BoxState COPY found inconsistent shared point identities.");
+                    add(from, src.getIdx(i,j,k), to, dst.getIdx(u,v,w));
+                }
+    };
+    for (int peer = 0; peer < static_cast<int>(blocks.size()); ++peer) {
+        if (peer == rank) continue;
+        connect(rank, peer);
+        connect(peer, rank);
+    }
+
+    // 每个域内目标恰有一个来源。扣除本块自己的持有点，剩余均须由其他持有者 COPY。
+    const auto& t = targets[rank];
+    const auto& f = blocks[rank].field;
+    std::size_t expected = 1;
+    for (int d = 0; d < 3; ++d) expected *= t.upper[d]-t.lower[d];
+    const int g = f.NG();
+    const int begin = xyPlane < 0 ? g : g+xyPlane;
+    const int end = xyPlane < 0 ? g+f.NZ() : begin+1;
+    for (int k = begin; k < end; ++k)
+        for (int j = g; j < g + f.NY(); ++j)
+            for (int i = g; i < g + f.NX(); ++i)
+                if (f.isGlobalDofOwner(i,j,k)) --expected;
+    return expected;
+}
+
+} // namespace
+
+HaloExchange::StateCopyPlan HaloExchange::makeStateCopyPlan(
+        const std::vector<MeshBlockField>& blocks, State::ExchangeKind kind, int boxDepth, int xyPlane) const {
+    const bool box = kind == State::ExchangeKind::BoxState;
+    if (!active() || size_ <= 1 || localBlockId_ != rank_
+        || blocks.size() != static_cast<std::size_t>(size_)
+        || blocks.front().sourceZoneId < 0 || plan_->interfaces.empty()
+        || plan_->blockPlans.size() != blocks.size()
+        || plan_->interpolatedMappedGhostCells != 0) return {};
+    if (xyPlane != -1) {
+        requireXYPlane(*plan_,xyPlane);
+    } else {
+        const int axis = plan_->interfaces.front().ownerSide.axis;
+        if (axis < 0 || axis > 2) return {};
+        for (const auto& edge : plan_->interfaces)
+            if (!alignedConformal(edge) ||
+                (box ? (edge.ownerSide.axis < 0 || edge.ownerSide.axis > 2) : edge.ownerSide.axis != axis))
+                return {};
+    }
+    for (int b = 0; b < size_; ++b) {
+        if (blocks[b].sourceZoneId != blocks.front().sourceZoneId
+            || blocks[b].ownerRank != b || ownerRank(b) != b
+            || plan_->blockPlans[b].blockId != b) return {};
+    }
+
+    // 发送方与接收方均从全局拓扑生成同一有序对 (源完整下标, 目标完整下标)。
+    using Link = std::pair<int,int>;
+    struct Neighbour { std::vector<Link> outgoing, incoming; };
+    std::map<int, Neighbour> peers;
+    auto add = [&](int from, int source, int to, int target) {
+        if (from == rank_) peers[to].outgoing.emplace_back(source, target);
+        if (to == rank_) peers[from].incoming.emplace_back(source, target);
+    };
+    std::size_t expected = 0;
+    if (box) {
+        expected = addBoxStateLinks(blocks, rank_, boxDepth, xyPlane, add);
+    } else {
+        auto interiorCell = [&](int block, int interior) {
+            const auto& field = blocks.at(block).field;
+            const int nx = field.NX(), ny = field.NY(), g = field.NG();
+            if (interior < 0 || interior >= nx * ny * field.NZ())
+                throw std::runtime_error("State COPY references an invalid interior point.");
+            return field.getIdx(interior % nx + g, (interior / nx) % ny + g,
+                                interior / (nx * ny) + g);
+        };
+        // 原标量交换先统一共享点，再从快照取 halo。若 halo 读取共享副本，
+        // 两步间存在真实依赖，不能把它们合并为一次传输。
+        std::set<std::pair<int,int>> replicas;
+        for (const auto& group : plan_->interfaceSyncGroups) {
+            if (group.points.size() != 2) return {};
+            if (group.canonicalOwner < 0 || group.canonicalOwner > 1)
+                throw std::runtime_error("State COPY requires a unique shared point owner.");
+            const auto& owner = group.points[group.canonicalOwner];
+            const auto& replica = group.points[1 - group.canonicalOwner];
+            if (owner.blockId == replica.blockId || group.ownerRank != owner.blockId) return {};
+            const int source = interiorCell(owner.blockId, owner.interiorIndex);
+            const int target = interiorCell(replica.blockId, replica.interiorIndex);
+            replicas.emplace(replica.blockId, target);
+            add(owner.blockId, source, replica.blockId, target);
+        }
+        for (const auto& block : plan_->blockPlans) {
+            for (const auto& mapping : block.cells) {
+                if (mapping.kind != HaloMappingKind::DirectCopy
+                    || mapping.ownerBlock != block.blockId
+                    || mapping.ownerBlock == mapping.donorBlock) return {};
+                const int source = interiorCell(mapping.donorBlock, mapping.donorInteriorIndex);
+                if (replicas.count({mapping.donorBlock, source})) return {};
+                const auto& field = blocks[mapping.ownerBlock].field;
+                const auto& ijk = mapping.ownerIJK;
+                if (source != mapping.donorIndex || ijk[0] < 0 || ijk[0] >= field.MX()
+                    || ijk[1] < 0 || ijk[1] >= field.MY() || ijk[2] < 0 || ijk[2] >= field.MZ()
+                    || field.getIdx(ijk[0], ijk[1], ijk[2]) != mapping.ownerIndex)
+                    throw std::runtime_error("State COPY has inconsistent direct point indices.");
+                add(mapping.donorBlock, source, mapping.ownerBlock, mapping.ownerIndex);
+            }
+        }
+    }
+    StateCopyPlan copy;
+    copy.supported = true;
+    copy.boxDepth = boxDepth;
+    const auto& field = blocks[rank_].field;
+    copy.shape = {field.NX(), field.NY(), field.NZ(), field.NG()};
+    for (auto& [peer, links] : peers) {
+        std::sort(links.outgoing.begin(), links.outgoing.end());
+        std::sort(links.incoming.begin(), links.incoming.end());
+        copy.slices.push_back({peer, copy.producers.size(), links.outgoing.size(),
+                              copy.targets.size(), links.incoming.size()});
+        for (const auto& link : links.outgoing) copy.producers.push_back(link.first);
+        for (const auto& link : links.incoming) copy.targets.push_back(link.second);
+    }
+    if (xyPlane >= 0) {
+        const State::WorkspaceLayout layer(field,xyPlane);
+        const auto inside = [&](int cell) { return layer.contains(cell); };
+        if (!std::all_of(copy.producers.begin(),copy.producers.end(),inside)
+            || !std::all_of(copy.targets.begin(),copy.targets.end(),inside))
+            throw std::runtime_error("BoxState COPY references a point outside the requested xyPlane.");
+    }
+    if (std::set<int>(copy.targets.begin(), copy.targets.end()).size() != copy.targets.size())
+        throw std::runtime_error("State COPY found multiple producers for one target.");
+    if (box && copy.targets.size() != expected)
+        throw std::runtime_error("BoxState COPY does not cover every in-domain replica and halo point.");
+    return copy;
+}
+
+int HaloExchange::registeredDepth(const State::DistributedFieldView& field) const {
+    if (!active()) return field.haloDepth;
+    using Kind=State::ExchangeKind;
+    if (field.exchange==Kind::BoxState) {
+        // 持久盒式视图没有逐次请求范围，一次传输覆盖完整计划。局部缩短会使两端计数不同。
+        const int full=plan_->halo.box;
+        return full>0 && field.haloDepth>=full ? full : -1;
+    }
+    if (field.exchange==Kind::State || field.exchange==Kind::Identifier)
+        return std::min(field.haloDepth,plan_->halo.direct());
+    return 0;
+}
+
+HaloExchange::StateCopyPlan& HaloExchange::stateCopyPlan(
+        const std::vector<MeshBlockField>& blocks, const State::DistributedFieldView& view) const {
+    const bool box = view.exchange == State::ExchangeKind::BoxState;
+    if (!box && view.xyPlane != -1)
+        throw std::runtime_error("Single-plane state COPY requires BoxState geometry.");
+    // 深度来自同序请求。各块的存储容量可不同，不能用本地 NG 推断另一端的消息长度。
+    int depth = 0;
+    if (box) {
+        if (!plan_ || plan_->halo.box <= 0 || view.boxDepth < 0 || view.boxDepth > plan_->halo.box)
+            throw std::runtime_error("BoxState COPY depth exceeds the configured communication plan.");
+        // 旧请求未指定深度时仍用完整计划。共享副本的实际外层数为 0，独立缓存。
+        if (!view.sharedOnly) depth = view.boxDepth == 0 ? plan_->halo.box : view.boxDepth;
+    }
+    auto& copy = box ? boxCopies_[{depth,view.xyPlane}] : stateCopy_;
+    if (!copy.compiled) {
+        copy = makeStateCopyPlan(blocks, view.exchange, depth, view.xyPlane);
+        copy.compiled = true;
+    }
+    if (box && (!copy.supported || (depth > 0 && copy.slices.empty())))
+        throw std::runtime_error("BoxState COPY requires one conformal source zone with aligned partitions.");
+    return copy;
+}
+
+bool HaloExchange::exchangeDirectState(
+        const std::vector<MeshBlockField>& blocks,
+        const State::DistributedFieldView& view) const {
+    const bool box = view.exchange == State::ExchangeKind::BoxState;
+    auto& copy = stateCopyPlan(blocks, view);
+    if (!box) {
+        // 自定义写入可能推进工作版本。当前读写器可被替换，不能把其资格缓存到拓扑计划。
+        // -1 为损坏的标准数组，0 为原逐分量协议，1 才允许所有进程用 4114。
+        std::int64_t local = 0;
+        try {
+            if (view.location == State::FieldLocation::Cell && view.workspaceAccess()) local = 1;
+        } catch (const std::runtime_error&) {
+            local = -1;
+        }
+        const auto choice = copy.supported ? backend_->allReduceMin(local) : local;
+        if (choice < 0)
+            throw std::runtime_error("State COPY found a changed workspace layout for " + view.name);
+        if (!copy.supported || choice == 0) return false;
+    }
+    transferState(copy, blocks.at(rank_).field, &view, 1);
+    return true;
+}
+
+void HaloExchange::exchangeBoxStateBatch(
+        const std::vector<MeshBlockField>& blocks,
+        const std::vector<State::DistributedFieldView>& fields) const {
+    if (!active() || size_ <= 1) return;
+    if (fields.size() < 2 || fields.front().exchange != State::ExchangeKind::BoxState)
+        throw std::runtime_error("A rectangular state batch requires multiple BoxState workspaces.");
+    auto& copy = stateCopyPlan(blocks, fields.front());
+    transferState(copy, blocks.at(rank_).field, fields.data(), fields.size());
+}
+
+void HaloExchange::transferState(
+        StateCopyPlan& copy, const Field& field,
+        const State::DistributedFieldView* fields, std::size_t count) const {
+    const int g = field.NG();
+    const auto kind = fields[0].exchange;
+    const bool box = kind == State::ExchangeKind::BoxState;
+    if ((!box && kind != State::ExchangeKind::State)
+        || copy.shape != std::array<int,4>{field.NX(), field.NY(), field.NZ(), g})
+        throw std::runtime_error("State COPY layout changed. Reconfigure halo exchange.");
+
+    // 单个矩形视图可直接借用 Field。批量 COPY 仍须能核实所有数组互不重叠。
+    // 读写不匹配的标准数组不能当作另一种存储布局。
+    const bool callbacks = box && count == 1 && !fields->workspaceAccess();
+    if (callbacks) {
+        fields->validate();
+        if (fields->blockId != rank_ || fields->read.target<State::WorkspaceAccess>()
+            || fields->write.target<State::WorkspaceAccess>())
+            throw std::runtime_error("BoxState COPY needs a local callback pair or matching workspace accessors for " + fields->name);
+    }
+
+    // 每条记录按字段顺序串接各分量。计划不保存借用地址或回调。
+    std::size_t width = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& view = fields[i];
+        if (count > 1) view.validate();
+        const auto* access = view.workspaceAccess();
+        if ((!access && !callbacks) || view.geometry != &field || view.exchange != kind
+            || view.location != State::FieldLocation::Cell || view.components <= 0
+            || (box && (view.haloDepth < copy.boxDepth || view.sharedOnly != fields[0].sharedOnly
+                        || view.boxDepth != fields[0].boxDepth
+                        || view.xyPlane != fields[0].xyPlane))
+            || (count > 1 && view.blockId != rank_))
+            throw std::runtime_error("State COPY requires compatible local cell views with the same requested extent and xyPlane and sufficient capacity.");
+        for (std::size_t j = 0; j < i; ++j)
+            if (fields[j].name == view.name || fields[j].workspaceAccess()->values == access->values)
+                throw std::runtime_error("BoxState batch field names and storage must be distinct.");
+        if (width > static_cast<std::size_t>(std::numeric_limits<int>::max() - view.components))
+            throw std::runtime_error("State COPY record exceeds the backend component range.");
+        width += view.components;
+    }
+    if (copy.producers.size() > copy.send.max_size() / width
+        || copy.targets.size() > copy.received.max_size() / width)
+        throw std::runtime_error("State COPY payload exceeds local storage range.");
+    copy.send.resize(copy.producers.size() * width);
+    copy.received.resize(copy.targets.size() * width);
+
+    std::size_t channel = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& view = fields[i];
+        if (callbacks) {
+            // 与全块数组一样先核对真实点。共享副本和外层只在收齐快照后写入。
+            const auto read = [&](int cell, int c) {
+                const double value = view.read(cell,c);
+                if (!std::isfinite(value))
+                    throw std::runtime_error("State COPY found a non-finite value in " + view.name);
+                return value;
+            };
+            for (int c = 0; c < view.components; ++c, ++channel) {
+                for (int k = g; k < g + field.NZ(); ++k)
+                    for (int j = g; j < g + field.NY(); ++j)
+                        for (int x = g; x < g + field.NX(); ++x)
+                            read(field.getIdx(x,j,k), c);
+                for (std::size_t n = 0; n < copy.producers.size(); ++n)
+                    copy.send[n * width + channel] = read(copy.producers[n], c);
+            }
+            continue;
+        }
+        const auto& access = *view.workspaceAccess();
+        const int first = access.layout.firstCell();
+        // 全块数组仍检查全部真实点。单层数组只存本层，未映射的 ghost 仍不参与检查。
+        const int begin = access.layout.singlePlane() ? g + view.xyPlane : g;
+        const int end = access.layout.singlePlane() ? begin + 1 : g + field.NZ();
+        for (int c = 0; c < view.components; ++c, ++channel) {
+            const double* values = access.values->data() + static_cast<std::size_t>(c)*access.layout.stride;
+            for (int k = begin; k < end; ++k)
+                for (int j = g; j < g + field.NY(); ++j) {
+                    const double* row = values + (field.getIdx(g,j,k)-first);
+                    if (!std::all_of(row, row + field.NX(), [](double v){ return std::isfinite(v); }))
+                        throw std::runtime_error("State COPY found a non-finite value in " + view.name);
+                }
+            for (std::size_t n = 0; n < copy.producers.size(); ++n)
+                copy.send[n * width + channel] = values[copy.producers[n]-first];
+        }
+    }
+    backend_->exchangeSlices(copy.send, copy.slices, static_cast<int>(width), box ? 4115 : 4114, copy.received);
+    channel = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& view = fields[i];
+        const auto unpack = [&](const auto& write) {
+            for (std::size_t n = 0; n < copy.targets.size(); ++n) {
+                const double value = copy.received[n * width + channel];
+                if (!std::isfinite(value))
+                    throw std::runtime_error("State COPY received a non-finite value in " + view.name);
+                write(copy.targets[n], value);
+            }
+        };
+        if (callbacks) {
+            for (int c = 0; c < view.components; ++c, ++channel)
+                unpack([&](int cell, double value) { view.write(cell,c,value); });
+            continue;
+        }
+        const auto& access = *view.workspaceAccess();
+        const int first = access.layout.firstCell();
+        for (int c = 0; c < view.components; ++c, ++channel) {
+            double* values = access.values->data() + static_cast<std::size_t>(c)*access.layout.stride;
+            unpack([&](int cell, double value) { values[cell-first] = value; });
+        }
+    }
+}
+
 void HaloExchange::exchangeScalarValues(
         const Field& field,
         std::vector<double>& values) const {
@@ -983,94 +1401,179 @@ void HaloExchange::exchangeScalarIdentifiers(
     exchangeScalarBlockValues(views, true);
 }
 
+HaloExchange::IdentifierCopyPlan HaloExchange::makeIdentifierCopyPlan(
+        const Field& geometry, int xyPlane) const {
+    if (xyPlane != -1) requireXYPlane(*plan_,xyPlane);
+    const State::WorkspaceLayout layout(geometry,xyPlane);
+    IdentifierCopyPlan copy;
+    copy.shape = {geometry.NX(), geometry.NY(), geometry.NZ(), geometry.NG()};
+    std::vector<int> blockOf(size_, -1);
+    for (const auto& info : plan_->blockInfos) {
+        const int r = ownerRank(info.blockId);
+        if (r < 0 || r >= size_ || blockOf[r] >= 0 || info.interiorPointCount <= 0
+            || info.nx <= 0 || info.ny <= 0 || info.nz <= 0
+            || info.interiorPointCount % info.nz != 0 || info.interiorPointCount / info.nz % info.ny != 0
+            || info.interiorPointCount / info.nz / info.ny != info.nx)
+            throw std::runtime_error("Integer identifier COPY requires one block per rank.");
+        blockOf[r] = info.blockId;
+        if (r == rank_ && (info.blockId != localBlockId_
+            || copy.shape != std::array<int,4>{info.nx, info.ny, info.nz, info.ng}))
+            throw std::runtime_error("Integer identifier COPY found inconsistent local geometry.");
+    }
+    if (std::find(blockOf.begin(), blockOf.end(), -1) != blockOf.end() || !localPlan())
+        throw std::runtime_error("Integer identifier COPY has an incomplete block plan.");
+    const auto counts = rankInteriorCounts(1);
+    const auto rankFor = [&](int block) {
+        const int r = ownerRank(block);
+        if (r < 0 || r >= size_ || blockOf[r] != block)
+            throw std::runtime_error("Integer identifier COPY references an invalid block.");
+        return r;
+    };
+
+    // 同一进程只有一块。两端按真实持有点的 interiorIndex 排序，同一值到同一进程只发一次。
+    // 保留目标原有次序，区间顺序只决定读哪一个快照槽，不改变共享点或外层的写回顺序。
+    using Point = std::pair<int,int>; // 块号、仅真实点的平铺下标
+    // 各进程的 nx、ny 可不同。未切分的 z 范围相同，每块的一层真实点数由该块计数确定。
+    const auto layerOf = [&](const Point& point) {
+        const int count = counts[rankFor(point.first)];
+        if (point.second < 0 || point.second >= count)
+            throw std::runtime_error("Single-plane identifier COPY references an invalid interior point.");
+        return point.second / (count / geometry.NZ());
+    };
+    struct Peer {
+        std::set<int> outgoing;
+        std::map<int,std::size_t> incoming;
+    };
+    struct Target { int cell, rank, interior; };
+    std::map<int,Peer> peers;
+    std::vector<Target> targets;
+    auto link = [&](const Point& source, int block, int cell) {
+        const int from = rankFor(source.first), to = rankFor(block);
+        if (source.second < 0 || source.second >= counts[from])
+            throw std::runtime_error("Integer identifier COPY has an invalid source point.");
+        if (from == rank_ && to != rank_) peers[to].outgoing.insert(source.second);
+        if (to != rank_) return;
+        if (!layout.contains(cell))
+            throw std::runtime_error("Integer identifier COPY has an invalid target point.");
+        peers[from].incoming.emplace(source.second, 0);
+        targets.push_back({cell, from, source.second});
+    };
+    std::map<Point,Point> canonical;
+    const int nx = geometry.NX(), ny = geometry.NY(), g = geometry.NG();
+    const auto fullIndex = [&](int p) {
+        const int cell = geometry.getIdx(p % nx + g, p / nx % ny + g, p / (nx * ny) + g);
+        if (!layout.contains(cell))
+            throw std::runtime_error("Integer identifier COPY references a point outside the stored layer.");
+        return cell;
+    };
+    for (const auto& group : plan_->interfaceSyncGroups) {
+        if (group.canonicalOwner < 0 || group.canonicalOwner >= static_cast<int>(group.points.size()))
+            throw std::runtime_error("Integer identifier COPY has no canonical owner.");
+        const auto& owner = group.points[group.canonicalOwner];
+        const Point source{owner.blockId, owner.interiorIndex};
+        if (xyPlane >= 0) {
+            const int z = layerOf(source);
+            for (const auto& point : group.points)
+                if (layerOf({point.blockId,point.interiorIndex}) != z)
+                    throw std::runtime_error("Single-plane identifier COPY requires all replicas in the same layer.");
+            if (z != xyPlane) continue;
+        }
+        for (const auto& point : group.points) {
+            const int b = point.blockId, p = point.interiorIndex;
+            if (p < 0 || p >= counts[rankFor(b)]
+                || !canonical.emplace(Point{b,p}, source).second)
+                throw std::runtime_error("Integer identifier COPY found an invalid or repeated shared point.");
+            if (Point{b,p} == source) continue;
+            const int cell = b == localBlockId_ ? fullIndex(p) : -1;
+            link(source, b, cell);
+        }
+    }
+    for (const auto& block : plan_->blockPlans) {
+        for (const auto& mapping : block.cells) {
+            if (mapping.kind != HaloMappingKind::DirectCopy || mapping.ownerBlock != block.blockId)
+                throw std::runtime_error("Integer identifier COPY requires direct block mappings.");
+            // 最外层可能落在几何供给块另一侧的共享副本上。不能从该副本的旧快照转发。
+            const Point donor{mapping.donorBlock, mapping.donorInteriorIndex};
+            if (xyPlane >= 0) {
+                const int z = layerOf(donor);
+                // 每个目标块核对自身绝对格号。双方均按供给点筛选，不能由各自本地的 NG 推测远端格号。
+                if (block.blockId == localBlockId_) {
+                    const auto& ijk = mapping.ownerIJK;
+                    if (ijk[0] < 0 || ijk[0] >= geometry.MX() || ijk[1] < 0 || ijk[1] >= geometry.MY()
+                        || ijk[2] != g+z || geometry.getIdx(ijk[0],ijk[1],ijk[2]) != mapping.ownerIndex)
+                        throw std::runtime_error("Single-plane identifier COPY needs matching z and valid target indices.");
+                }
+                if (z != xyPlane) continue;
+            }
+            const auto it = canonical.find(donor);
+            link(it == canonical.end() ? donor : it->second, block.blockId, mapping.ownerIndex);
+        }
+    }
+    std::size_t received = 0;
+    for (auto& [rank, peer] : peers) {
+        if (rank == rank_) {
+            // 同进程供给点也必须在覆写任何目标之前取值，不依赖遍历顺序或相邻映射的方向。
+            for (auto& [p, record] : peer.incoming) {
+                record = copy.localFrom.size();
+                copy.localFrom.push_back(fullIndex(p));
+            }
+            continue;
+        }
+        copy.slices.push_back({rank, copy.sendFrom.size(), peer.outgoing.size(),
+                               received, peer.incoming.size()});
+        for (int p : peer.outgoing) copy.sendFrom.push_back(fullIndex(p));
+        for (auto& entry : peer.incoming) entry.second = received++;
+    }
+    if (copy.slices.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) / 2)
+        throw std::runtime_error("Integer identifier COPY exceeds the MPI request range.");
+    copy.targets.reserve(targets.size());
+    for (const auto& t : targets)
+        copy.targets.push_back({t.cell, peers.at(t.rank).incoming.at(t.interior), t.rank == rank_});
+    copy.send.resize(copy.sendFrom.size());
+    copy.received.resize(received);
+    copy.local.resize(copy.localFrom.size());
+    copy.compiled = true;
+    return copy;
+}
+
 void HaloExchange::exchangeIdentifiers(
         const Field& geometry, int blockId,
-        std::vector<std::int64_t>& values) const {
+        std::vector<std::int64_t>& values, int xyPlane) const {
     if (!plan_ || !backend_ || !backend_->active()) return;
 #if SF_USE_MPI
-    const bool localValid = blockId == localBlockId_
-        && values.size() == static_cast<std::size_t>(geometry.TotalSize());
-    if (!backend_->allRanksAgree(localValid)) {
-        throw std::runtime_error(
-            "Integer identifier COPY received inconsistent local geometry or block ID.");
+    // 布局和缓冲可复用，编号和活动掩码随装配过程改变，每次必须在写回前取得新快照。
+    IdentifierCopyPlan* selected = nullptr;
+    int first = 0;
+    std::string localError;
+    try {
+        const State::WorkspaceLayout layout(geometry,xyPlane);
+        first = layout.firstCell();
+        if (blockId != localBlockId_ || values.size() != static_cast<std::size_t>(layout.stride))
+            throw std::runtime_error("Integer identifier COPY received inconsistent local size or block ID.");
+        selected = &identifierCopies_[xyPlane];
+        if (!selected->compiled) *selected = makeIdentifierCopyPlan(geometry,xyPlane);
+        if (selected->shape != std::array<int,4>{geometry.NX(), geometry.NY(), geometry.NZ(), geometry.NG()})
+            throw std::runtime_error("Integer identifier COPY shape changed. Reconfigure halo exchange.");
+    } catch (const std::exception& error) {
+        localError = error.what();
     }
-    const HaloBlockPlan* local = localPlan();
-    if (!local) throw std::runtime_error("Integer identifier COPY has no local halo plan.");
-    const std::vector<int> counts = rankInteriorCounts(1);
-    std::vector<int> displacements(static_cast<std::size_t>(mpiSize_),0);
-    int total=0;
-    for (int rank=0;rank<mpiSize_;++rank) {
-        displacements[static_cast<std::size_t>(rank)]=total;
-        total+=counts[static_cast<std::size_t>(rank)];
-    }
-    std::vector<std::int64_t> send;
-    send.reserve(static_cast<std::size_t>(geometry.NX()*geometry.NY()*geometry.NZ()));
-    const int ng=geometry.NG();
-    for (int k=ng;k<ng+geometry.NZ();++k)
-        for (int j=ng;j<ng+geometry.NY();++j)
-            for (int i=ng;i<ng+geometry.NX();++i)
-                send.push_back(values[static_cast<std::size_t>(geometry.getIdx(i,j,k))]);
-    const bool layoutValid = counts[static_cast<std::size_t>(mpiRank_)]
-        == static_cast<int>(send.size());
-    if (!backend_->allRanksAgree(layoutValid)) {
-        throw std::runtime_error(
-            "Integer identifier COPY requires one local pressure block per rank.");
-    }
-    std::vector<std::int64_t> received(static_cast<std::size_t>(total),-1);
-    std::copy(send.begin(),send.end(),
-              received.begin()+displacements[static_cast<std::size_t>(mpiRank_)]);
-    backend_->exchangeNeighbours(send,counts,displacements,
-                                 communicationRanks(),4113,received);
-    const auto offset = [&](int donorBlock,int interior) -> std::size_t {
-        const int rank=ownerRank(donorBlock);
-        if (rank<0 || rank>=mpiSize_ || interior<0
-            || interior>=counts[static_cast<std::size_t>(rank)]) {
-            throw std::runtime_error("Integer identifier COPY has an invalid donor.");
-        }
-        return static_cast<std::size_t>(displacements[static_cast<std::size_t>(rank)]
-                                        +interior);
-    };
-    const auto writeInterior = [&](int interior,std::int64_t value) {
-        if (interior<0 || interior>=geometry.NX()*geometry.NY()*geometry.NZ()) {
-            throw std::runtime_error("Integer identifier COPY has an invalid owner point.");
-        }
-        const int i=interior%geometry.NX()+ng;
-        const int j=(interior/geometry.NX())%geometry.NY()+ng;
-        const int k=interior/(geometry.NX()*geometry.NY())+ng;
-        values[static_cast<std::size_t>(geometry.getIdx(i,j,k))]=value;
-    };
-    for (const HaloInterfaceSyncGroup& group:plan_->interfaceSyncGroups) {
-        const bool localParticipant=std::any_of(
-            group.points.begin(),group.points.end(),
-            [blockId](const HaloInterfacePoint& point) {
-                return point.blockId==blockId;
-            });
-        if (!localParticipant) continue;
-        if (group.canonicalOwner<0
-            || group.canonicalOwner>=static_cast<int>(group.points.size())) {
-            throw std::runtime_error("Integer identifier COPY has no canonical owner.");
-        }
-        const auto& owner=group.points[static_cast<std::size_t>(group.canonicalOwner)];
-        const auto reference=received[offset(owner.blockId,owner.interiorIndex)];
-        for (const auto& point:group.points) {
-            received[offset(point.blockId,point.interiorIndex)]=reference;
-            if (point.blockId==blockId) writeInterior(point.interiorIndex,reference);
-        }
-    }
-    for (const HaloCellMapping& mapping:local->cells) {
-        if (mapping.kind!=HaloMappingKind::DirectCopy) {
-            throw std::runtime_error(
-                "Integer identifier COPY cannot interpolate a GlobalDof identity.");
-        }
-        const auto value=received[offset(mapping.donorBlock,
-                                         mapping.donorInteriorIndex)];
-        values[static_cast<std::size_t>(geometry.getIdx(
-            mapping.ownerIJK[0],mapping.ownerIJK[1],mapping.ownerIJK[2]))]=value;
+    if (!backend_->allRanksAgree(localError.empty()))
+        throw std::runtime_error(localError.empty()
+            ? "Integer identifier COPY preparation failed on another rank." : localError);
+
+    auto& copy = *selected;
+    for (std::size_t i = 0; i < copy.sendFrom.size(); ++i) copy.send[i] = values[copy.sendFrom[i]-first];
+    for (std::size_t i = 0; i < copy.localFrom.size(); ++i) copy.local[i] = values[copy.localFrom[i]-first];
+    backend_->exchangeSlices(copy.send, copy.slices, 1, 4113, copy.received);
+    for (const auto& target : copy.targets) {
+        const auto& snapshot = target.local ? copy.local : copy.received;
+        values[target.cell-first] = snapshot[target.record];
     }
 #else
     (void)geometry;
     (void)blockId;
     (void)values;
+    (void)xyPlane;
 #endif
 }
 
@@ -1285,116 +1788,315 @@ void HaloExchange::exchangeScalarBlockValues(
 #endif
 }
 
+namespace {
+
+std::size_t faceViewIndex(const std::vector<State::DistributedFieldView*>& fields, int block) {
+    std::size_t index = fields.size();
+    for (std::size_t n = 0; n < fields.size(); ++n) {
+        if (!fields[n] || fields[n]->blockId != block) continue;
+        if (index != fields.size())
+            throw std::runtime_error("Duplicate canonical face workspace for block " + std::to_string(block));
+        index = n;
+    }
+    if (index == fields.size())
+        throw std::runtime_error("Missing canonical face workspace for block " + std::to_string(block));
+    return index;
+}
+
+std::array<int,4> faceBlockShape(const Field& field) {
+    return {field.NX(), field.NY(), field.NZ(), field.NG()};
+}
+
+} // namespace
+
+HaloExchange::FaceCopyPlan HaloExchange::makeFaceCopyPlan(
+        const std::vector<State::DistributedFieldView*>& fields) const {
+    FaceCopyPlan copy;
+    const auto& groups = plan_->interfaceFluxSyncGroups;
+    if (rank_ < 0 || rank_ >= size_ || groups.size() > std::numeric_limits<int>::max())
+        throw std::runtime_error("Canonical face layout exceeds the backend rank or payload range.");
+    copy.counts.resize(size_);
+    for (const auto& group : groups) {
+        if (group.canonicalOwner < 0 || std::size_t(group.canonicalOwner) >= group.faces.size())
+            throw std::runtime_error("Canonical face group has no valid owner.");
+        for (const auto& face : group.faces) {
+            const int rank = ownerRank(face.blockId);
+            if (rank < 0 || rank >= size_ || face.direction < 0 || face.direction > 2
+                || !std::isfinite(face.orientation) || std::abs(std::abs(face.orientation) - 1.0) > 1.0e-12)
+                throw std::runtime_error("Invalid canonical face rank, direction or orientation.");
+        }
+        ++copy.counts[ownerRank(group.faces[group.canonicalOwner].blockId)];
+    }
+    int total = 0;
+    for (int count : copy.counts) {
+        copy.displacements.push_back(total);
+        total += count;
+    }
+    copy.send.resize(copy.counts[rank_]);
+    copy.received.resize(total);
+    copy.producers.reserve(copy.send.size());
+
+    // 每个进程都按同一组序推进偏移，但只缓存本地需要读写的面。
+    auto next = copy.displacements;
+    for (const auto& group : groups) {
+        const auto& owner = group.faces[group.canonicalOwner];
+        const int offset = next[ownerRank(owner.blockId)]++;
+        for (const auto& face : group.faces) {
+            if (ownerRank(face.blockId) != rank_) continue;
+            std::size_t block = 0;
+            while (block < copy.blocks.size() && copy.blocks[block].id != face.blockId) ++block;
+            if (block == copy.blocks.size()) {
+                const auto view = faceViewIndex(fields, face.blockId);
+                copy.blocks.push_back({face.blockId, faceBlockShape(*fields[view]->geometry), view});
+            }
+            const Field& field = *fields[copy.blocks[block].view]->geometry;
+            if (!validInterfaceFluxFace(field, face) || face.i < 0 || face.j < 0 || face.k < 0)
+                throw std::runtime_error("Canonical face index lies outside its block.");
+            if (&face == &owner) copy.producers.push_back(copy.replicas.size());
+            copy.replicas.push_back({block, field.getIdx(face.i, face.j, face.k),
+                                     face.direction, offset, face.orientation});
+        }
+    }
+    if (copy.producers.size() != copy.send.size())
+        throw std::runtime_error("Canonical face producer count differs from the rank payload.");
+    return copy;
+}
+
 void HaloExchange::synchronizeCanonicalFaceFlux(
         const std::vector<State::DistributedFieldView*>& fields) const {
-    if (!plan_ || plan_->interfaceFluxSyncGroups.empty()) return;
-    const auto viewFor = [&](int blockId) -> State::DistributedFieldView& {
-        for (auto* view:fields) {
-            if (view && view->blockId==blockId && view->components==3) return *view;
-        }
-        throw std::runtime_error("Canonical face has no local three-component workspace.");
-    };
 #if SF_USE_MPI
-    if (!mpiEnabled_) return;
-    std::vector<int> counts((size_t)mpiSize_, 0);
-    int participantCount = 0;
-    for (const HaloInterfaceFluxSyncGroup& group :
-         plan_->interfaceFluxSyncGroups) {
-        for (const HaloInterfaceFace& face : group.faces) {
-            const int owner = ownerRank(face.blockId);
-            if (owner < 0 || owner >= mpiSize_) {
-                broadcast("Fatal: ",
-                          "Eulerian face flux references an invalid rank.");
-                throw std::runtime_error("Invalid canonical face exchange contract.");
-            }
-            ++counts[(size_t)owner];
-            ++participantCount;
-        }
+    if (!mpiEnabled_ || !plan_ || plan_->interfaceFluxSyncGroups.empty()) return;
+    if (fields.empty() || !fields.front())
+        throw std::runtime_error("Canonical face COPY requires a workspace.");
+    const auto kind = fields.front()->exchange;
+    const bool oriented = kind == State::ExchangeKind::CanonicalFaceFlux;
+    if (!oriented && kind != State::ExchangeKind::CanonicalFaceCoefficient)
+        throw std::runtime_error("Canonical face COPY requires flux or coefficient semantics.");
+    for (const auto* view : fields) {
+        if (!view || view->components != 3 || view->exchange != kind
+            || view->faceAxis != fields.front()->faceAxis || view->xyPlane != fields.front()->xyPlane)
+            throw std::runtime_error("Canonical face COPY needs matching three-direction workspaces, axis and xyPlane.");
+        view->validate();
     }
-    std::vector<int> displacements((size_t)mpiSize_, 0);
-    int totalCount = 0;
-    for (int rank = 0; rank < mpiSize_; ++rank) {
-        displacements[(size_t)rank] = totalCount;
-        totalCount += counts[(size_t)rank];
+    if (soleFaceBlock_ >= 0) {
+        // 单字段可能来自单个本地视图，也可能来自一个字段的多块列表。
+        // 两种表示使用相同的单列记录，只有自定义读写保留回调。
+        transferFaces(fields[faceViewIndex(fields, soleFaceBlock_)], 1);
+        return;
     }
-    std::vector<int> offsets((size_t)participantCount, -1);
-    std::vector<int> cursors((size_t)mpiSize_, 0);
-    int participant = 0;
-    for (const HaloInterfaceFluxSyncGroup& group :
-         plan_->interfaceFluxSyncGroups) {
-        for (const HaloInterfaceFace& face : group.faces) {
-            const int owner = ownerRank(face.blockId);
-            offsets[(size_t)participant++] = displacements[(size_t)owner]
-                + cursors[(size_t)owner]++;
+    if (fields.front()->faceAxis != -1 || fields.front()->xyPlane != -1)
+        throw std::runtime_error("Axis- or plane-restricted canonical face COPY requires one block per rank.");
+    auto& copy = faceCopy_;
+    if (copy.counts.empty()) {
+        copy = makeFaceCopyPlan(fields);
+    } else {
+        for (auto& block : copy.blocks) {
+            block.view = faceViewIndex(fields, block.id);
+            if (block.shape != faceBlockShape(*fields[block.view]->geometry))
+                throw std::runtime_error("Canonical face block shape changed. Reconfigure halo exchange.");
         }
     }
 
-    std::vector<double> sendBuffer;
-    sendBuffer.reserve((size_t)counts[(size_t)mpiRank_]);
-    for (const HaloInterfaceFluxSyncGroup& group :
-         plan_->interfaceFluxSyncGroups) {
-        for (const HaloInterfaceFace& face : group.faces) {
-            if (ownerRank(face.blockId) != mpiRank_) continue;
-            auto& view=viewFor(face.blockId);
-            const Field& field=*view.geometry;
-            if (!validInterfaceFluxFace(field, face)
-                || !std::isfinite(face.orientation)
-                || std::abs(std::abs(face.orientation) - 1.0) > 1.0e-12) {
-                broadcast("Fatal: ",
-                          "Eulerian canonical face descriptor is invalid.");
-                throw std::runtime_error("Invalid canonical face exchange contract.");
-            }
-            const double value = view.read(field.getIdx(face.i,face.j,face.k),face.direction);
-            if (!std::isfinite(value)) {
-                broadcast("Fatal: ",
-                          "Eulerian canonical face flux is non-finite.");
-                throw std::runtime_error("Invalid canonical face exchange contract.");
-            }
-            sendBuffer.push_back(value);
-        }
+    // 通量先转为规范方向，写回时再转为本地方向。压差也随方向反转，故响应系数原值传送。
+    for (std::size_t n = 0; n < copy.producers.size(); ++n) {
+        const auto& face = copy.replicas[copy.producers[n]];
+        const auto& view = *fields[copy.blocks[face.block].view];
+        const double value = view.read(face.cell, face.direction);
+        copy.send[n] = oriented ? Numerics::CanonicalFace::orient(value, face.orientation) : value;
+        if (!std::isfinite(copy.send[n]))
+            throw std::runtime_error("Canonical face owner produced a non-finite value.");
     }
-    if ((int)sendBuffer.size() != counts[(size_t)mpiRank_]) {
-        broadcast("Fatal: ",
-                  "Eulerian canonical face-flux pack count mismatch.");
-        throw std::runtime_error("Invalid canonical face exchange contract.");
-    }
-    std::vector<double> allData((size_t)totalCount, 0.0);
-    exchangeNeighbourPayload(
-        sendBuffer, counts, displacements, 4104, allData);
-
-    participant = 0;
-    for (const HaloInterfaceFluxSyncGroup& group :
-         plan_->interfaceFluxSyncGroups) {
-        if (group.faces.empty() || group.canonicalOwner < 0
-            || group.canonicalOwner >= (int)group.faces.size()) {
-            broadcast("Fatal: ",
-                      "Eulerian canonical face owner is invalid.");
-            throw std::runtime_error("Invalid canonical face exchange contract.");
-        }
-        const HaloInterfaceFace& canonical =
-            group.faces[(size_t)group.canonicalOwner];
-        const double canonicalValue=
-            Numerics::CanonicalFace::orient(
-                allData[(size_t)offsets[(size_t)(
-                    participant+group.canonicalOwner)]],
-                canonical.orientation);
-        if (!std::isfinite(canonicalValue)) {
-            broadcast("Fatal: ",
-                      "Eulerian synchronized face flux is non-finite.");
-            throw std::runtime_error("Invalid canonical face exchange contract.");
-        }
-        for (const HaloInterfaceFace& face : group.faces) {
-            if (ownerRank(face.blockId)==mpiRank_) {
-                auto& view=viewFor(face.blockId);
-                view.write(view.geometry->getIdx(face.i,face.j,face.k),face.direction,
-                    Numerics::CanonicalFace::orient(canonicalValue,face.orientation));
-            }
-        }
-        participant += (int)group.faces.size();
+    // 没有持有面的进程仍须接收邻居数据，并与其零长度接收配对。
+    exchangeNeighbourPayload(copy.send, copy.counts, copy.displacements, 4104, copy.received);
+    for (const auto& face : copy.replicas) {
+        const double value = copy.received[face.offset];
+        const double local = oriented ? Numerics::CanonicalFace::orient(value, face.orientation) : value;
+        if (!std::isfinite(local))
+            throw std::runtime_error("Canonical face COPY received a non-finite value.");
+        fields[copy.blocks[face.block].view]->write(face.cell, face.direction, local);
     }
 #else
     (void)fields;
 #endif
+}
+
+HaloExchange::FaceBatchPlan HaloExchange::makeFaceBatchPlan(const Field& field, int axis, int xyPlane) const {
+    if (soleFaceBlock_ < 0)
+        throw std::runtime_error("Canonical face batch requires one owned block per rank.");
+    if (xyPlane != -1) requireXYPlane(*plan_,xyPlane);
+    FaceBatchPlan copy;
+    const auto& info = plan_->blockInfos[soleFaceBlock_];
+    copy.shape = {info.nx,info.ny,info.nz,info.ng};
+    if (copy.shape != faceBlockShape(field))
+        throw std::runtime_error("Canonical face batch geometry differs from the communication plan.");
+    const auto localFace = [&](const HaloInterfaceFace& face) {
+        if (face.blockId != soleFaceBlock_ || !validInterfaceFluxFace(field,face)
+            || face.i < 0 || face.j < 0 || face.k < 0
+            || (xyPlane >= 0 && (face.direction == 2 || face.k != field.NG()+xyPlane)))
+            throw std::runtime_error("Canonical face batch references an invalid local face.");
+        return FaceBatchPlan::Face{field.getIdx(face.i,face.j,face.k),face.direction,face.orientation};
+    };
+
+    struct Peer {
+        std::vector<std::size_t> outgoing;
+        std::vector<std::size_t> incoming;
+        std::size_t records = 0;
+    };
+    std::map<int,Peer> peers;
+    // 双方按同一个全局组序过滤出各自的 (发送进程, 接收进程) 子序列。
+    // 因此不需逐步交换全局面号，四块交点也只由规范持有者向真正需要的进程发送。
+    for (const auto& group : plan_->interfaceFluxSyncGroups) {
+        if (group.canonicalOwner < 0 || static_cast<std::size_t>(group.canonicalOwner) >= group.faces.size())
+            throw std::runtime_error("Canonical face batch has no valid owner.");
+        const auto& owner = group.faces[group.canonicalOwner];
+        if (axis >= 0 || xyPlane >= 0) {
+            // 全局面组的成员必须同时属于所选逻辑轴。轴置换需要另行定义跨块的分向次序。
+            if (owner.direction < 0 || owner.direction > 2 ||
+                std::any_of(group.faces.begin(),group.faces.end(),[&](const auto& f) {
+                    return f.direction != owner.direction;
+                }))
+                throw std::runtime_error("Restricted face COPY requires matching logical axes on all shared faces.");
+            // 先按全局组核对每份副本，再决定是否保留。不能只用本块的 k 或 NG 筛选。
+            if (xyPlane >= 0) {
+                const auto layer = [&](const HaloInterfaceFace& f) {
+                    if (f.blockId < 0 || f.blockId >= size_)
+                        throw std::runtime_error("Single-plane face COPY references an invalid block.");
+                    const auto& block = plan_->blockInfos[f.blockId];
+                    if (f.k < block.ng - (f.direction == 2 ? 1 : 0) || f.k >= block.ng + block.nz)
+                        throw std::runtime_error("Single-plane face COPY references an invalid z index.");
+                    return f.k - block.ng;
+                };
+                const int z = layer(owner);
+                for (const auto& face : group.faces)
+                    if (layer(face) != z)
+                        throw std::runtime_error("Single-plane face COPY requires all replicas to be in the same layer.");
+                if (owner.direction == 2 || z != xyPlane) continue;
+            }
+            if (axis >= 0 && owner.direction != axis) continue;
+        }
+        const int source = ownerRank(owner.blockId);
+        const auto ownerIndex = copy.owners.size();
+        if (source == rank_) copy.owners.push_back(localFace(owner));
+        bool receiving = false;
+        for (const auto& face : group.faces) {
+            if (face.blockId < 0 || face.blockId >= size_ || face.direction < 0 || face.direction > 2
+                || !std::isfinite(face.orientation) || std::abs(std::abs(face.orientation)-1.) > 1.e-12)
+                throw std::runtime_error("Invalid block, direction or orientation in a canonical face batch.");
+            const int destination = ownerRank(face.blockId);
+            if (source == rank_) {
+                if (destination == rank_) {
+                    copy.targets.push_back({localFace(face),ownerIndex,false});
+                } else {
+                    auto& outgoing = peers[destination].outgoing;
+                    if (outgoing.empty() || outgoing.back() != ownerIndex) outgoing.push_back(ownerIndex);
+                }
+            } else if (destination == rank_) {
+                auto& peer = peers[source];
+                if (!receiving) { ++peer.records; receiving = true; }
+                peer.incoming.push_back(copy.targets.size());
+                copy.targets.push_back({localFace(face),peer.records-1,true});
+            }
+        }
+    }
+    for (const auto& [peer,links] : peers) {
+        copy.slices.push_back({peer,copy.sendFrom.size(),links.outgoing.size(),
+                               copy.receiveCount,links.records});
+        copy.sendFrom.insert(copy.sendFrom.end(),links.outgoing.begin(),links.outgoing.end());
+        for (const auto target : links.incoming)
+            copy.targets[target].record += copy.receiveCount;
+        copy.receiveCount += links.records;
+    }
+    copy.compiled = true;
+    return copy;
+}
+
+void HaloExchange::synchronizeCanonicalFaceBatch(
+        const std::vector<State::DistributedFieldView>& fields) const {
+    if (!active() || plan_->interfaceFluxSyncGroups.empty()) return;
+    if (fields.size() < 2 || fields.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::runtime_error("Invalid number of fields in a canonical face batch.");
+    transferFaces(fields.data(),fields.size());
+}
+
+void HaloExchange::transferFaces(
+        const State::DistributedFieldView* fields, std::size_t width) const {
+    // 单字段原本允许任意访问器，保持读写语义和调用次序。多字段须为相互独立的
+    // 标准工作数组。访问器只决定本地取值方式，不决定消息标签、邻居或记录宽度。
+    struct Channel {
+        double* data;
+        int stride, first;
+        bool oriented;
+        std::size_t slot(const FaceBatchPlan::Face& face) const {
+            return static_cast<std::size_t>(face.direction)*stride + (face.cell-first);
+        }
+    };
+    Channel single{};
+    std::vector<Channel> batch(width > 1 ? width : 0);
+    Channel* channels = width == 1 ? &single : batch.data();
+    for (std::size_t c = 0; c < width; ++c) {
+        const auto& view = fields[c];
+        const bool oriented = view.exchange == State::ExchangeKind::CanonicalFaceFlux;
+        if (width > 1) view.validate();
+        const auto* access = view.workspaceAccess();
+        if (width == 1 && !access) {
+            channels[c] = {nullptr,0,0,oriented};
+            continue;
+        }
+        if (!access || view.blockId != soleFaceBlock_ || view.geometry != fields[0].geometry
+            || view.components != 3 || view.location != State::FieldLocation::Face
+            || view.faceAxis != fields[0].faceAxis || view.xyPlane != fields[0].xyPlane
+            || (!oriented && view.exchange != State::ExchangeKind::CanonicalFaceCoefficient))
+            throw std::runtime_error("Canonical face batch needs local flux or coefficient workspaces with the same axis and xyPlane.");
+        double* data = access->values->data();
+        for (std::size_t j = 0; j < c; ++j)
+            if (fields[j].name == view.name || channels[j].data == data)
+                throw std::runtime_error("Canonical face batch field names and storage must be distinct.");
+        channels[c] = {data,access->layout.stride,access->layout.firstCell(),oriented};
+    }
+    const auto& mesh = *fields[0].geometry;
+    const int axis = fields[0].faceAxis;
+    const int plane = fields[0].xyPlane;
+    auto& copy = faceBatches_[{axis,plane}];
+    if (!copy.compiled) copy = makeFaceBatchPlan(mesh,axis,plane);
+    if (copy.shape != faceBlockShape(mesh))
+        throw std::runtime_error("Canonical face batch shape changed. Reconfigure halo exchange.");
+    if (copy.owners.size() > copy.canonical.max_size()/width
+        || copy.sendFrom.size() > copy.send.max_size()/width
+        || copy.receiveCount > copy.received.max_size()/width)
+        throw std::runtime_error("Canonical face batch exceeds local storage range.");
+    copy.canonical.resize(copy.owners.size()*width);
+    copy.send.resize(copy.sendFrom.size()*width);
+    copy.received.resize(copy.receiveCount*width);
+    // 先读取整批的全部持有值，再改写任何副本。每个字段只发当前面的一个数。
+    for (std::size_t n = 0; n < copy.owners.size(); ++n) {
+        const auto& face = copy.owners[n];
+        for (std::size_t c = 0; c < width; ++c) {
+            const auto& channel = channels[c];
+            const double value = channel.data ? channel.data[channel.slot(face)]
+                                              : fields[c].read(face.cell,face.direction);
+            const double canonical = channels[c].oriented
+                ? Numerics::CanonicalFace::orient(value,face.orientation) : value;
+            if (!std::isfinite(canonical))
+                throw std::runtime_error("Non-finite canonical face owner value in " + fields[c].name);
+            copy.canonical[n*width+c] = canonical;
+        }
+    }
+    for (std::size_t n = 0; n < copy.sendFrom.size(); ++n)
+        std::copy_n(copy.canonical.data()+copy.sendFrom[n]*width,width,copy.send.data()+n*width);
+    backend_->exchangeSlices(copy.send,copy.slices,static_cast<int>(width),4116,copy.received);
+    for (const auto& target : copy.targets) {
+        const auto& face = target.face;
+        const auto& records = target.remote ? copy.received : copy.canonical;
+        for (std::size_t c = 0; c < width; ++c) {
+            const double value = records[target.record*width+c];
+            const double local = channels[c].oriented
+                ? Numerics::CanonicalFace::orient(value,face.orientation) : value;
+            if (!std::isfinite(local))
+                throw std::runtime_error("Non-finite canonical face copy in " + fields[c].name);
+            if (channels[c].data) channels[c].data[channels[c].slot(face)] = local;
+            else fields[c].write(face.cell,face.direction,local);
+        }
+    }
 }
 
 void HaloExchange::assembleCanonicalInterfaceFluxes(
@@ -1649,7 +2351,7 @@ void HaloExchange::assembleCanonicalInterfaceFluxes(
             if (!fluxes[(size_t)b] || !residuals[(size_t)b]) {
                 throw std::runtime_error("missing local face-flux/residual workspace.");
             }
-            Math::assembleConvectiveFluxResidual(
+            Math::assembleFaceFluxResidual(
                 blocks[(size_t)b].field, *fluxes[(size_t)b], *residuals[(size_t)b]);
         }
     }

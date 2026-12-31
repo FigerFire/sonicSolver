@@ -9,6 +9,9 @@
 ///       -> equation assembly and committed interface state
 ///
 /// 调用者提供 runtime synchronization；本文件不拥有 timestep 或 runner authority。
+///
+/// @par 接口约定
+/// 分开调用步准备、RHS 装配和压力校正准备。重初始化使用自己的伪时间阶段，物理时间继续由宿主提交。
 
 #include "core/interfaces/SF_equationCoupling.h"
 #include "core/interfaces/SF_executionRuntime.h"

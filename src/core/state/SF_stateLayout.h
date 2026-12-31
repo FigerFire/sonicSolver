@@ -2,6 +2,9 @@
 
 /// @file SF_stateLayout.h
 /// @brief 方程组主变量与算法更新策略的值类型描述。
+///
+/// @par 接口约定
+/// 通过声明的布局和状态注册记录定位字段或分量。借用 patch 或变量记录时保留原 owner；不能仅用字段名假定内存偏移。
 
 #include <cmath>
 #include <stdexcept>

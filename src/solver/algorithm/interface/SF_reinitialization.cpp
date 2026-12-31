@@ -1,5 +1,5 @@
 /// @file SF_reinitialization.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 在固定参考水平集下执行重初始化的伪时间阶段。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/

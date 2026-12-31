@@ -4,14 +4,21 @@
 /// @brief Composition snapshot of independent WHAT and STATE channels.
 /// EquationRegistry owns mathematics; StateRegistry owns base variables.
 /// Numerical storage and execution metadata remain separate from mathematical definitions.
+///
+/// @par 接口约定
+/// 此处描述数学关系或其算子。符号和算子携带形状与量纲；得到表达式不等于已选择空间格式或求解顺序。
 
 #include "core/system/SF_formula.h"
+#include "core/config/types/SF_termRecipe.h"
+#include "core/config/types/SF_boundaryReconstruction.h"
 #include "core/interfaces/SF_immersedSystem.h"
 #include "core/system/SF_stateRegistry.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace SF::System {
@@ -23,6 +30,8 @@ struct ContributionRecord {
     std::string id;
     std::string name;
     Provenance origin;
+    /// @brief id 是实例身份，module 是贡献实现类别；均不参与 runtime dispatch。
+    std::string module;
 };
 
 struct SystemModification {
@@ -39,7 +48,46 @@ struct ConstraintDescriptor {
     std::string equation;
     std::string multiplierUnknown;
     Provenance origin;
+    /// @brief 实现该约束的已声明数学成员；不拥有调度或数值实现。
+    std::vector<std::string> equations;
 };
+
+/// @brief 读守恒 backing 的 halo，按闭合类型写回节点或发布分侧模板。
+struct PackedBoundaryState {
+    std::string storage;
+    /// @brief 声明时 0 表示借用完整活动布局，编译后由实际执行的 STATE 给出正分量数。
+    int components = 0;
+    /// @brief 固定边界不依赖阶段时刻或 dt，能参加分离的 prepare/RHS 阶段。
+    bool stationaryStageReady = false;
+    std::optional<FDM::ViscousScheme> requiredDiffusion;
+};
+
+/// @brief 编译后的黏性相容关系。实际动量调用确定应力、对流系数、黏度和读版本。
+struct ViscousWallLaw {
+    FDM::ViscousWallRecipe method;
+    std::optional<std::string> exteriorPatch; ///< 规则外壁给出整面集合，浸入壁面由几何绑定读点和目标。
+    using Velocity=std::array<double,3>;
+    /// 全局定值速度 [m/s] 或配合速度零梯度的定值表压 [Pa]。静止 Ghost 为零速度。
+    std::variant<Velocity,double> prescribed=Velocity{};
+    double advectionDensity=0.; ///< 恒密度平面动量左端 div(U⊗U) 的权重乘密度，kg/m³。
+    std::array<double,3> forceDensity{}; ///< 实际速度 RHS 的均匀体力密度 ρ Σ wᵢ gᵢ，全局分量 [Pa/m]。
+    double mu=0.; ///< Pa s，与已编译动量项一致。
+    std::string response; ///< 需要 U、p 时引用实际面通量预测所借用的动量调用。
+    bool pressureOpening() const { return std::holds_alternative<double>(prescribed); }
+};
+
+enum class BoundaryStep { Physical, Halo, Reconstruct, Publish, ReplicaHalo };
+
+inline const char* toString(BoundaryStep step) {
+    switch (step) {
+    case BoundaryStep::Physical: return "physical boundary";
+    case BoundaryStep::Halo: return "halo COPY";
+    case BoundaryStep::Reconstruct: return "ghost reconstruction";
+    case BoundaryStep::Publish: return "ghost publication";
+    case BoundaryStep::ReplicaHalo: return "halo COPY for replicas";
+    }
+    return "unknown boundary operation";
+}
 
 /// @brief Boundary closure is a stencil contract, not an artificial equation.
 struct BoundaryClosureContract {
@@ -49,10 +97,30 @@ struct BoundaryClosureContract {
     std::vector<std::string> writes;
     /// @brief Stage time is the spatial operator's time; final closure uses step-end time.
     bool atEverySpatialEvaluation = true;
-    std::vector<std::string> order;
+    std::vector<BoundaryStep> order;
     Provenance origin;
     std::vector<std::string> capabilities;
     std::vector<CapabilityBinding> boundCapabilities;
+    std::optional<PackedBoundaryState> packedState;
+    std::optional<ViscousWallLaw> viscousWall;
+
+    /// @brief 发布位置独立于状态布局。分侧样本可以服务守恒量或独立的速度和压力。
+    enum class Publication { PhysicalBoundary, ImmersedGhost, ImmersedSamples };
+    Publication publication = Publication::PhysicalBoundary;
+    bool publishesSamples() const { return publication==Publication::ImmersedSamples; }
+    bool needsImmersedPort() const { return publication!=Publication::PhysicalBoundary; }
+    bool isPlaneWall() const { return viscousWall && viscousWall->exteriorPatch.has_value(); }
+    bool usesVelocityPressureWall() const { return viscousWall && !packedState && !viscousWall->method.thermal; }
+};
+
+/// @brief 闭合说明引用现有数学/STATE；不复制公式或持有执行 authority。
+struct ClosureDescriptor {
+    std::string description;
+    std::vector<std::string> equations;
+    std::vector<std::string> states;
+    Provenance origin;
+    /// @brief 显式闭合输出，不能与 states（依赖引用）混淆；每个输出仅一个闭合。
+    std::vector<std::string> outputs;
 };
 
 /// @brief Composition 完成、algorithmic transformation 开始前的数学系统。
@@ -64,7 +132,7 @@ struct RawEquationSystem {
     /// @brief 方程 AST 是唯一数学定义。
     EquationRegistry registry;
     std::vector<ConstraintDescriptor> constraints;
-    std::vector<std::string> closures;
+    std::vector<ClosureDescriptor> closures;
     std::vector<std::string> boundaries;
     std::vector<BoundaryClosureContract> boundaryClosures;
     std::vector<std::string> dependencies;
@@ -108,7 +176,10 @@ enum class OperationStage {
 /// @brief Operation 需要的数值能力；不指名具体 implementation provider。
 enum class OperationCapability {
     ScalarExplicit,
+    ParticleExplicit,
     TemporalSynchronization,
+    PhysicalTimeCommit,
+    StatePublication,
     ConservativeExplicit,
     SingleFluidTurbulenceTransport,
     LevelSetExecution,
@@ -118,12 +189,17 @@ enum class OperationCapability {
     MomentumPredictor,
     PressureCorrection,
     PressureLinearSolve,
+    ElectricLinearSolve,
+    MagneticLinearSolve,
+    ThermalLinearSolve, ///< 稳态温度约束的线性系统，独立于压力、电势与磁矢势。
+    SparseLinearSolve,
     PressureBoundary,
     VelocityCorrection,
     FluxCorrection,
     EulerianPhaseExecution,
     EulerianTurbulenceExecution,
-    ImmersedConstraint
+    ImmersedConstraint,
+    ParticleDragSolve
 };
 enum class OperationRecipeRole { Convection, Diffusion };
 
@@ -172,7 +248,7 @@ struct ExecutableEquationSystem {
     std::vector<ConstraintDescriptor> constraints;
     /// @brief Formulation 产生的 executable operations（唯一 authority）。
     std::vector<ExecutableOperation> operations;
-    std::vector<std::string> closures;
+    std::vector<ClosureDescriptor> closures;
     std::vector<std::string> boundaries;
     std::vector<BoundaryClosureContract> boundaryClosures;
     std::vector<std::string> dependencies;

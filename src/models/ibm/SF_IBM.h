@@ -1,5 +1,8 @@
 /// @file SF_IBM.h
 /// @brief IBM 对 application/solver 暴露的薄 facade。
+///
+/// @par 接口约定
+/// 仅绑定 Ghost 几何、边界重构和静止壁面 SST 数据。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -13,7 +16,10 @@
 #include "core/interfaces/SF_immersedTurbulenceBoundary.h"
 #include "geoProcessing/SF_STLGeometry.h"
 #include "method/ghost/SF_ghost.h"
-#include "method/SF_method.h"
+#include "method/ghost/SF_viscousStencil.h"
+#include <memory>
+#include <functional>
+
 
 #include <string>
 #include <vector>
@@ -34,13 +40,22 @@ public:
 
     bool active() const { return active_; }
     bool usesGhostCells() const;
-    bool usesForcing() const;
+    /// @brief 在当前绑定的几何上检查两个不同物理流体节点间的可见性，不依赖节点分类或扫掠壁距。
+    /// @param[in] reader,target 同一 patch 的平铺节点号，随几何变化需重新查询。
+    bool visible(int reader,int target) const;
+    /// @brief 仅在步末更新显式 step 几何，返回节点分类是否改变。
+    bool commitGeometry(Field&,double time);
+    /// @brief 位姿变化后在新几何上重新发布已请求的组合壁距。
+    void onGeometryChange(std::function<void(Field&)> publish) { publishDistance_=std::move(publish); }
+    /// @brief 空间算子借用本 patch 的分侧模板，存活到下次 setup。
+    FDM::IStencilBoundary* stencilBoundary() { return stencil_.get(); }
+
 
     const FDM::ImmersedMethodSelection& methodSelection() const override;
     const FDM::ImmersedMethodCapabilities& capabilities() const override;
     const FDM::ImmersedAlgorithmDescriptor& algorithmDescriptor() const override;
     const std::vector<FDM::ImmersedFluidPort>& fluidPorts() const override;
-    FDM::ImmersedStorageView storageView(FDM::ImmersedStorageKind kind) const override;
+
 
     /// @brief 在指定物理时刻刷新 ghost 状态。
     /// @param field 待闭合的守恒场。
@@ -50,28 +65,16 @@ public:
     void applySST(const Field& field,double laminarMu,std::vector<double>& k,
                   std::vector<double>& omega,std::vector<double>& muT) const override;
 
-    FDM::ImmersedConstraintResult applyConstraint(
-        const std::vector<Field*>& fields, double targetTime, double dt);
-    /// @brief 注入 solver 提供的 Runtime；forcing 数学核不直接接触 MPI。
-    void setExecutionRuntime(FDM::IExecutionRuntime* runtime);
-    const FDM::ImmersedSurfaceSystem& prepareMonolithicSystem(
-        Field& field, double targetTime, double dt);
-    FDM::ImmersedConstraintResult acceptMonolithicSolution(
-        Field& field, double targetTime, double dt,
-        const FDM::ImmersedKKTState& state);
-
-    /// @brief 发布 output force/mask 的 canonical replicas，保留原数值存储。
-    void publishDiagnostics(Field& field);
-    double constraintMask(const Field& field, int i, int j, int k) const;
-    Vector3 multiplier(const Field& field, int i, int j, int k) const;
-
 private:
     const Field* wallField_ = nullptr;
     bool active_ = false;
     GeoProcessing::STLGeometry geometry_;
+    double geometryTime_=0.;
+    std::function<void(Field&)> publishDistance_;
     GhostIBM::WeightBuilder ghostWeights_;
+    std::unique_ptr<GhostIBM::ViscousStencil> stencil_;
     GhostIBM::GhostCellIBM ghostCell_;
-    Forcing::ImmersedForcingSystem forcing_;
+
     IBMRuntimeConfig config_;
     FDM::ImmersedMethodSelection selection_;
     FDM::ImmersedMethodCapabilities capabilities_;

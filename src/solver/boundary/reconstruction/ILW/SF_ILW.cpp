@@ -17,36 +17,36 @@ namespace Boundary {
 namespace ILW {
 
 void setFixedValueScalar(Field& field, int i, int j, int k,
-                         double bcValue, int vIdx, int accuracyOrder, int axis) {
+                         double bcValue, int vIdx, int accuracyOrder,int axis,double alpha) {
     FixedValue::applyScalar(
-        field, i, j, k, bcValue, vIdx, accuracyOrder, axis);
+        field, i, j, k, bcValue, vIdx, accuracyOrder, axis,alpha);
 }
 
 void setFixedValueVector3(Field& field, int i, int j, int k,
                           const SF::Vector3& bcValue, int vIdx,
-                          int accuracyOrder, int axis) {
+                          int accuracyOrder,int axis,double alpha) {
     FixedValue::applyVector3(
-        field, i, j, k, bcValue, vIdx, accuracyOrder, axis);
+        field, i, j, k, bcValue, vIdx, accuracyOrder, axis,alpha);
 }
 
 void setZeroGradientScalar(Field& field, int i, int j, int k, int vIdx,
-                           int accuracyOrder, int axis) {
-    ZeroGradient::applyScalar(field, i, j, k, vIdx, accuracyOrder, axis);
+                           int accuracyOrder,int axis,double alpha) {
+    ZeroGradient::applyScalar(field, i, j, k, vIdx, accuracyOrder, axis,alpha);
 }
 
 void setZeroGradientVector3(Field& field, int i, int j, int k, int vIdx,
-                            int accuracyOrder, int axis) {
-    ZeroGradient::applyVector3(field, i, j, k, vIdx, accuracyOrder, axis);
+                            int accuracyOrder,int axis,double alpha) {
+    ZeroGradient::applyVector3(field, i, j, k, vIdx, accuracyOrder, axis,alpha);
 }
 
 void setSymmetryScalar(Field& field, int i, int j, int k, int vIdx,
-                       int accuracyOrder, int axis) {
-    Symmetry::applyScalar(field, i, j, k, vIdx, accuracyOrder, axis);
+                       int accuracyOrder,int axis,double alpha) {
+    Symmetry::applyScalar(field, i, j, k, vIdx, accuracyOrder, axis,alpha);
 }
 
 void setSymmetryVector3(Field& field, int i, int j, int k, int vIdx,
-                        int accuracyOrder, int axis) {
-    Symmetry::applyVector3(field, i, j, k, vIdx, accuracyOrder, axis);
+                        int accuracyOrder,int axis,double alpha) {
+    Symmetry::applyVector3(field, i, j, k, vIdx, accuracyOrder, axis,alpha);
 }
 
 void setEmptyScalar(Field& field, int i, int j, int k, int vIdx, int axis) {

@@ -1,5 +1,5 @@
 /// @file SF_levelSet.cpp
-/// @brief Level Set 输运、重初始化或界面几何模型实现。
+/// @brief 把界面几何、材料属性、表面源项与压力跳跃提供给活动的流动方程。
 
 #include "SF_levelSet.h"
 #include "SF_publicationTrace.h"

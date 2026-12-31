@@ -1,11 +1,12 @@
 /// @file SF_TENO5.cpp
-/// @brief WENO/TENO/对流重建数值格式实现。
+/// @brief 用五点模板和 TENO 光滑度选择计算标量重构值。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
 /*----------code by LPF, 2026.03.23-----------*/
 
 #include "SF_TENO5.h"
+#include "SF_tenoWeights.h"
 
 #include <atomic>
 #include <cmath>
@@ -66,9 +67,17 @@ double teno5_core(const double* v) {
     constexpr int q = 6;
 
     const double tau5 = std::abs(b0 - b2);
-    const double gamma0 = std::pow(1.0 + tau5 / (b0 + eps), q);
-    const double gamma1 = std::pow(1.0 + tau5 / (b1 + eps), q);
-    const double gamma2 = std::pow(1.0 + tau5 / (b2 + eps), q);
+    const double beta[]={b0,b1,b2};
+    double indicator[3];
+    // 对通常量级保留已经使用的求值顺序。2^(160*6) 及三个权重的和仍在双精度范围内。
+    // 大间断附近若有常值子模板，先同除最大底数再取六次幂，筛选公式和 CT 不变。
+    if (std::isfinite(tau5) && std::isfinite(b1) &&
+        tau5*0x1p-160<=std::min({b0,b1,b2})+eps) {
+        for (int k=0;k<3;++k) indicator[k]=std::pow(1.0+tau5/(beta[k]+eps),q);
+    } else {
+        Numerics::TENO::scaledSixthPowers(beta,tau5,eps,indicator);
+    }
+    const auto& [gamma0,gamma1,gamma2]=indicator;
     const double gammaSum = requireFiniteGammaSum(gamma0 + gamma1 + gamma2);
 
     const double c0 = (gamma0 / gammaSum < ct) ? 0.0 : 1.0;

@@ -1,5 +1,5 @@
 /// @file SF_phaseGravity.cpp
-/// @brief 重力源项物理模型实现。
+/// @brief 给每相动量加入 m_k g。机械功不再作为热源加入分相静焓。
 
 #include "SF_phaseGravity.h"
 
@@ -52,16 +52,11 @@ public:
                         state.primary.phaseMass.values()[(size_t)cell];
                     const std::array<double, 3> acceleration{
                         setting.value.x, setting.value.y, setting.value.z};
-                    double power = 0.0;
                     for (int component = 0; component < 3; ++component) {
                         sources.momentum[phase][(size_t)component]
                             .values()[(size_t)cell] +=
                             mass * acceleration[(size_t)component];
-                        power += state.primitive.velocity[(size_t)component]
-                                     .values()[(size_t)cell]
-                               * acceleration[(size_t)component];
                     }
-                    sources.energy[phase].values()[(size_t)cell] += mass * power;
                 }
             }
         });

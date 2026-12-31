@@ -1,17 +1,11 @@
-#include "core/system/SF_operationIds.h"
-#include "solver/system/SF_eulerianAssembly.h"
-#include "solver/system/SF_eulerianTurbulence.h"
 /// @file SF_eulerianStepper.cpp
-/// @brief 双欧拉运行时状态与数值回调绑定；顺序只来自 CompiledSolvePlan。
+/// @brief 双欧拉运行时状态与数值回调绑定，顺序只来自编译后的执行计划。
 
 #include "solver/algorithm/eulerian/SF_eulerianStepper.h"
-#include "solver/system/SF_solvePlan.h"
-#include "solver/run/SF_planExecutor.h"
-
-#include "SF_phaseGravity.h"
-#include "SF_phaseMRF.h"
-#include "SF_phaseWallHeat.h"
-#include "SF_phaseChange.h"
+#include "core/system/SF_operationIds.h"
+#include "solver/algorithm/time/SF_time.h"
+#include "solver/system/SF_eulerianAssembly.h"
+#include "solver/system/SF_eulerianTurbulence.h"
 
 #include <algorithm>
 #include <array>
@@ -21,34 +15,6 @@
 namespace SF::EulerianEulerian {
 
 namespace {
-struct PhaseSourceRegistration {
-    FDM::SourceKind kind;
-    bool wallHeat;
-    std::unique_ptr<Physics::PhaseSystems::PhaseEquationSource> (*make)(
-        const FDM::SourceConfig&);
-};
-
-const std::array<PhaseSourceRegistration,3>& phaseSourceContributions() {
-    static const std::array<PhaseSourceRegistration,3> registry{{
-        {FDM::SourceKind::Gravity,false,
-         [](const FDM::SourceConfig& config) {
-             return Physics::PhaseSystems::makePhaseGravitySource(
-                 config.gravity);
-         }},
-        {FDM::SourceKind::MRF,false,
-         [](const FDM::SourceConfig& config) {
-             return Physics::PhaseSystems::makePhaseMRFSource(
-                 config.rotating);
-         }},
-        {FDM::SourceKind::WallHeat,true,
-         [](const FDM::SourceConfig& config) {
-             return Physics::PhaseSystems::makePhaseWallHeatSource(
-                 config.wallHeat);
-         }}
-    }};
-    return registry;
-}
-
 State::VariableDescriptor distributedScalar(
         const std::string& name, int depth,
         State::UpdatePolicy policy = State::UpdatePolicy::LocalImplicit,
@@ -67,24 +33,21 @@ State::VariableDescriptor distributedScalar(
 
 EulerianStepper::EulerianStepper(
         Physics::PhaseSystems::PhaseSystem& system,
-        FDM::SolverConfig config,
+        Turbulence::EquationSystem& turbulence,
+        Physics::PhaseSystems::PhaseSourceRegistry& sources,
+        Physics::PhaseSystems::PhaseBoundaryApplicator& boundary,
         const System::ExecutableEquationSystem& equations,
         const System::CompiledNumericalSystem& numerics,
         const System::CompiledSolvePlan& solvePlan,
         const System::RuntimeRequirements& requirements)
     : system_(system), executable_(equations), numerics_(numerics),
       solve_(solvePlan),
-      runtime_(requirements), config_(std::move(config)),
-      turbulence_(config_.turbulence),
-      equations_(system_, config_.pressure, workspace_) {
-    FDM::validatePressureCorrectionConfig(config_.pressure);
-    // compiled HOW 与 raw config 必须一致（runtime 只执行 compiled policy）。
-    if (numerics_.dt.cfl != config_.numerics.cfl
-        || numerics_.dt.maxDeltaT != config_.numerics.maxDeltaT) {
-        throw std::runtime_error(
-            "EulerianStepper received a compiled dt policy that disagrees "
-            "with its solver configuration.");
-    }
+      runtime_(requirements),inputs_([&]() -> const System::PhaseNumericalConfig& {
+          const auto* inputs=System::requiredPhaseInputs({equations,numerics,solvePlan,requirements});
+          if(!inputs)throw std::runtime_error("Eulerian operations have no compiled phase resource contract.");
+          return *inputs;
+      }()),turbulence_(turbulence),boundary_(boundary),sourceRegistry_(sources),
+      equations_(system_,inputs_,workspace_) {
     if (numerics_.phaseTransport.convection
         != FDM::PhaseConvectionScheme::Upwind) {
         throw std::runtime_error(
@@ -98,45 +61,25 @@ EulerianStepper::EulerianStepper(
             "EulerianStepper requires the shared-pressure constraint "
             "formulation in its executable equation system.");
     }
-    bool wallHeatEnabled = false;
-    for (FDM::SourceKind kind : config_.sources.enabled) {
-        const auto found = std::find_if(
-            phaseSourceContributions().begin(),
-            phaseSourceContributions().end(),
-            [kind](const PhaseSourceRegistration& item) {
-                return item.kind == kind;
-            });
-        if (found == phaseSourceContributions().end()) {
-            throw std::runtime_error(
-                "No Eulerian equation contribution is registered for SourceKind.");
-        }
-        wallHeatEnabled = wallHeatEnabled || found->wallHeat;
-        sourceRegistry_.add(found->make(config_.sources));
-    }
-    if (system_.config().phaseChange.enabled
-        && Physics::PhaseChange::normalizeModel(
-            system_.config().phaseChange.model) == "rpi"
-        && !wallHeatEnabled) {
-        throw std::runtime_error(
-            "Eulerian RPI requires a wallHeatFlux boundary so the unified "
-            "wall-boiling ledger can assemble mass, momentum and enthalpy.");
-    }
     std::vector<std::string> phaseNames;
     for (const auto& phase:system_.phases()) phaseNames.push_back(phase.name);
     System::validateEulerianAssemblyBindings(solve_.compiledProgram,phaseNames,system_.referencePhaseIndex());
     workspace_.setupLike(system_);
-    turbulence_.initialize(system_);
-    System::validateEulerianTurbulenceBindings(solve_.compiledProgram,phaseNames,config_.turbulence);
+    System::validateEulerianTurbulenceBindings(solve_.compiledProgram,phaseNames,turbulence_.config());
     equations_.attachTurbulence(&turbulence_);
 }
 
-void EulerianStepper::registerState(State::StateBundle& state) {
-    Field& geometry = const_cast<Field&>(system_.geometry());
+void EulerianStepper::registerState(State::StateBundle& state,int localBlockId) {
+    Field& geometry=state.singlePatch();
+    if(state_ || &geometry!=&system_.geometry() || localBlockId<0)
+        throw std::invalid_argument("Eulerian state registration needs one unbound PhaseSystem patch and its block ID.");
+    state_=&state;
+    localBlockId_=localBlockId;
     const int depth = geometry.NG();
     state.registerAuxiliary(
         distributedScalar("pressure", depth,
                           State::UpdatePolicy::PressureCorrection),
-        0, geometry, system_.sharedPressure());
+        localBlockId, geometry, system_.sharedPressure());
     for (size_t phase = 0; phase < system_.phases().size(); ++phase) {
         auto& phaseState = system_.phases()[phase];
         auto& primary = phaseState.primary;
@@ -145,21 +88,21 @@ void EulerianStepper::registerState(State::StateBundle& state) {
         auto addLocalScalar = [&](const std::string& suffix,
                                   ScalarField& value) {
             state.distributed.add(State::scalarView(
-                prefix + suffix, 0, geometry, value, 0,
+                prefix + suffix, localBlockId, geometry, value, 0,
                 State::HaloSyncStage::None, State::ExchangeKind::None));
         };
         auto addLocalVector = [&](const std::string& suffix,
                                   Physics::PhaseSystems::PhaseVectorField& value) {
             state.distributed.add(State::scalarComponentsView(
-                prefix + suffix, 0, geometry,
+                prefix + suffix, localBlockId, geometry,
                 {&value[0], &value[1], &value[2]}, 0,
                 State::HaloSyncStage::None, State::ExchangeKind::None));
         };
         state.registerAuxiliary(
             distributedScalar(prefix + "mass", depth),
-            0, geometry, primary.phaseMass);
+            localBlockId, geometry, primary.phaseMass);
         state.distributed.add(State::scalarComponentsView(
-            prefix + "momentum", 0, geometry,
+            prefix + "momentum", localBlockId, geometry,
             {&primary.momentum[0], &primary.momentum[1],
              &primary.momentum[2]}, depth,
             State::HaloSyncStage::BeforeRHS
@@ -167,7 +110,7 @@ void EulerianStepper::registerState(State::StateBundle& state) {
                 | State::HaloSyncStage::BeforeOutput));
         state.registerAuxiliary(
             distributedScalar(prefix + "enthalpy", depth),
-            0, geometry, primary.phaseEnthalpy);
+            localBlockId, geometry, primary.phaseEnthalpy);
         addLocalScalar("alpha", primitive.alpha);
         addLocalScalar("density", primitive.density);
         addLocalVector("velocity", primitive.velocity);
@@ -178,7 +121,7 @@ void EulerianStepper::registerState(State::StateBundle& state) {
         state.registerAuxiliary(
             distributedScalar(prefix + "momentumDiagonal", depth,
                               State::UpdatePolicy::DerivedOnly),
-            0, geometry, diagonal);
+            localBlockId, geometry, diagonal);
         addLocalVector("predictedVelocity",
                        workspace_.predictedVelocity.at(phase));
         addLocalVector("previousVelocity",
@@ -190,13 +133,13 @@ void EulerianStepper::registerState(State::StateBundle& state) {
         addLocalScalar("previousEnthalpy",
                        workspace_.previousPhaseEnthalpy.at(phase));
         state.distributed.add(State::workspaceView(
-            prefix + "volumeFaceFlux", 0, geometry,
+            prefix + "volumeFaceFlux", localBlockId, geometry,
             workspace_.faceFlux.at(phase).volume, 3, depth,
             State::HaloSyncStage::None,
             State::ExchangeKind::CanonicalFaceFlux,
             State::FieldLocation::Face));
         state.distributed.add(State::workspaceView(
-            prefix + "massFaceFlux", 0, geometry,
+            prefix + "massFaceFlux", localBlockId, geometry,
             workspace_.faceFlux.at(phase).mass, 3, depth,
             State::HaloSyncStage::None,
             State::ExchangeKind::CanonicalFaceFlux,
@@ -206,7 +149,7 @@ void EulerianStepper::registerState(State::StateBundle& state) {
     for (auto& turbulence:turbulence_.states()) {
         const auto prefix="phase"+std::to_string(turbulence.phaseIndex)+".";
         const auto addTurbulence=[&](const std::string& suffix,ScalarField& value) {
-            if (!value.empty()) state.registerAuxiliary(distributedScalar(prefix+suffix,depth),0,geometry,value);
+            if (!value.empty()) state.registerAuxiliary(distributedScalar(prefix+suffix,depth),localBlockId,geometry,value);
         };
         addTurbulence("k",turbulence.kineticEnergy.variable);
         addTurbulence("epsilon",turbulence.dissipation.variable);
@@ -216,17 +159,17 @@ void EulerianStepper::registerState(State::StateBundle& state) {
     state.registerAuxiliary(
         distributedScalar("pressureCorrection", depth,
                           State::UpdatePolicy::PressureCorrection),
-        0, geometry, workspace_.pressureCorrection);
+        localBlockId, geometry, workspace_.pressureCorrection);
     state.registerAuxiliary(
         distributedScalar("previousPressure", depth,
                           State::UpdatePolicy::DerivedOnly),
-        0, geometry, workspace_.previousPressure);
+        localBlockId, geometry, workspace_.previousPressure);
 }
 
 void EulerianStepper::applyBoundaryAndSynchronize() {
     boundary_.applySharedPressure(
         system_.geometry(), system_.sharedPressure(),
-        config_.boundaries.pressure);
+        inputs_.pressureBoundary);
     for (size_t phase = 0; phase < system_.phases().size(); ++phase) {
         boundary_.apply(system_.geometry(), system_.phaseProperties(phase),
                         system_.phases()[phase]);
@@ -336,8 +279,11 @@ void EulerianStepper::assembleCanonicalPhaseFlux() {
 }
 
 double EulerianStepper::stableTimeStep(double cfl) {
-    const double transportLimit = equations_.stableTimeStep(cfl);
-    // compiled dt policy 是 dt 上限的唯一 authority。
+    if (!prepared_)throw std::logic_error("Eulerian time-step estimate requires bound rows.");
+    double transportLimit = equations_.stableTimeStep(cfl);
+    // 相间项可依赖试算区间。先统一所有规范行的输运上限，再用同一时间区间估算源项限制。
+    if (services_.executionRuntime->distributed())
+        transportLimit=services_.executionRuntime->globalMinimum(transportLimit);
     const double probeDt = std::min(transportLimit, numerics_.dt.maxDeltaT);
     if (!std::isfinite(probeDt) || probeDt <= 0.0) {
         throw std::runtime_error(
@@ -376,10 +322,7 @@ void EulerianStepper::bindSolvePlan(
         throw std::runtime_error(
             "EulerianStepper received a plan other than its resolved plan.");
     }
-    const auto required = System::SolvePlanner::requiredOperations(plan);
-    const bool planSolvesTurbulence = std::find(
-        required.begin(),required.end(),System::OpIds::EeTurbulenceSolve)
-        != required.end();
+    const bool planSolvesTurbulence = System::requiresOperation(runtime_,System::OpIds::EeTurbulenceSolve);
     if (planSolvesTurbulence != turbulence_.hasTransportEquations()) {
         throw std::runtime_error(
             "Compiled Plan turbulence operations do not match the resolved "
@@ -389,23 +332,10 @@ void EulerianStepper::bindSolvePlan(
 }
 
 void EulerianStepper::bindState(State::StateBundle& state) {
-    state.validatePatches();
-    if (&state.singlePatch() != &system_.geometry()) {
-        throw std::runtime_error(
-            "Eulerian EulerianStepper requires its PhaseSystem geometry "
-            "as the single StateBundle patch.");
-    }
-    if (state_ && state_ != &state) {
-        throw std::runtime_error(
-            "EulerianStepper cannot switch StateBundle after stepping begins.");
-    }
-    state_ = &state;
-    equations_.setExecutionRuntime(services_.executionRuntime);
-    if (state.distributed.empty()) {
-        state.registerConservativeState();
-        registerState(state);
-    }
-    if (services_.executionRuntime) services_.executionRuntime->attachState(state);
+    if (&state!=state_ || &state.singlePatch()!=&system_.geometry() || !services_.executionRuntime)
+        throw std::runtime_error("Eulerian execution requires its registered phase state, patch and runtime.");
+    services_.executionRuntime->attachState(state);
+    equations_.bindRows(*services_.executionRuntime,localBlockId_);
 }
 
 void EulerianStepper::prepare(FDM::SolverState& state) {
@@ -417,6 +347,7 @@ void EulerianStepper::prepare(FDM::SolverState& state) {
         throw std::runtime_error(
             "EulerianStepper::prepare requires a StateBundle.");
     }
+    if (prepared_) throw std::logic_error("EulerianStepper is already prepared.");
     bindState(*state.bundle);
     realizedState_ = System::realizeState(executable_.state,runtime_,*state.bundle,solve_.compiledProgram.stateViews);
     for (const auto& view:solve_.compiledProgram.stateViews) {
@@ -425,52 +356,40 @@ void EulerianStepper::prepare(FDM::SolverState& state) {
         if (fields.size()!=1) throw std::runtime_error("Eulerian provider view lacks existing backing: "+view.storage);
         realizedState_.bindView(view.symbol,view.kind,*fields.front());
     }
+    registerOperations();
+    operations_.retain(runtime_.report.requiredOperations);
+    Run::PlanExecutor::sealBindings(solve_,operations_);
+    prepared_=true;
 }
 
 FDM::StepResult EulerianStepper::advance(FDM::SolverState& state) {
-    if (!servicesBound_) {
-        throw std::runtime_error("EulerianStepper requires bindServices before advance.");
-    }
-    if (!solveStagesBound_) {
-        throw std::runtime_error(
-            "EulerianStepper requires bindSolvePlan before advance.");
-    }
-    if (!state.bundle) {
-        throw std::runtime_error("EulerianStepper::advance requires a StateBundle.");
-    }
-    bindState(*state.bundle);
-    double dt = 0.0;
-    // solver-owned registry 跨 timestep 复用；绑定顺序不变。
-    operations_.clear();
-    registerOperations(operations_,state,dt);
-    operations_.retain(System::assignedOperations(
-        runtime_,{"flow.eulerian-pressure","flow.eulerian-turbulence"}));
-    const Run::PlanTraceContext trace{state_->step,state_->time,&dt};
+    if (!prepared_) throw std::logic_error("EulerianStepper requires prepare before advance.");
+    if (state.bundle!=state_ || &state_->singlePatch()!=&system_.geometry())
+        throw std::runtime_error("EulerianStepper cannot switch state or patch after binding.");
+    nextEvent_=state.nextEvent;
+    pendingDt_=0.;
+    lastSummary_={};
+    const Run::PlanTraceContext trace{state_->step,state_->time,&pendingDt_};
     Run::PlanExecutor::execute(solve_,operations_,&trace);
-    return {true,dt,state_->time,state_->step,false,false,{}};
+    return {true,state_->dt,state_->time,state_->step,false,false,{}};
 }
 
-void EulerianStepper::registerOperations(
-        Run::OpRegistry& operations,
-        FDM::SolverState& solverState,
-        double& dt) {
-    lastSummary_ = {};
-    operations.bind(System::OpIds::EeDtCompute,"flow.eulerian-pressure",[&] {
-        dt=std::min({
-            solverState.maximumTimeStep,
+void EulerianStepper::registerOperations() {
+    operations_.bind(System::OpIds::EeDtCompute,"flow.eulerian-pressure",[this] {
+        pendingDt_=std::min({
+            nextEvent_.time-state_->time,
             numerics_.dt.maxDeltaT,
             stableTimeStep(numerics_.dt.cfl)});
-        if (services_.executionRuntime) {
-            dt=services_.executionRuntime->globalMinimum(dt);
-        }
-        if(!std::isfinite(dt)||dt<=0.0
-            ||dt>solverState.maximumTimeStep) {
+        pendingDt_=services_.executionRuntime->globalMinimum(pendingDt_);
+        pendingDt_=Time::stepToEvent(state_->time,nextEvent_,pendingDt_,numerics_.dt.stepAlignment);
+        if(!std::isfinite(pendingDt_)||pendingDt_<=0.0
+            ||pendingDt_>nextEvent_.time-state_->time) {
             throw std::runtime_error(
                 "Eulerian EulerianStepper produced an invalid time step.");
         }
     });
-    operations.bind(System::OpIds::EeStepBegin,"flow.eulerian-pressure",[&] {
-        if (!std::isfinite(dt) || dt <= 0.0) {
+    operations_.bind(System::OpIds::EeStepBegin,"flow.eulerian-pressure",[this] {
+        if (!std::isfinite(pendingDt_) || pendingDt_ <= 0.0) {
             throw std::runtime_error(
                 "Eulerian Plan began a step before computing a valid dt.");
         }
@@ -479,40 +398,40 @@ void EulerianStepper::registerOperations(
                 "Eulerian Plan retained an unpublished pressure correction.");
         }
         equations_.beginTurbulenceStep(state_->step);
-        equations_.resetTurbulenceDiagnostics(); equations_.refreshRowMap();
+        equations_.resetTurbulenceDiagnostics();
         applyBoundaryAndSynchronize(); system_.validateState("pre-interphase");
     });
-    operations.bind(System::OpIds::EeInterphaseCompute,"flow.eulerian-pressure",[&] { system_.computeInterphase(dt,workspace_.previousVelocity); });
-    operations.bind(System::OpIds::EeSourcesAssemble,"flow.eulerian-pressure",[&] { sourceRegistry_.assemble(system_,dt); });
+    operations_.bind(System::OpIds::EeInterphaseCompute,"flow.eulerian-pressure",[this] { system_.computeInterphase(pendingDt_,workspace_.previousVelocity); });
+    operations_.bind(System::OpIds::EeSourcesAssemble,"flow.eulerian-pressure",[this] { sourceRegistry_.assemble(system_,pendingDt_); });
     if (turbulence_.active()) {
-        operations.bind(System::OpIds::EeTurbulencePrepare,"flow.eulerian-turbulence",[&] {
+        operations_.bind(System::OpIds::EeTurbulencePrepare,"flow.eulerian-turbulence",[this] {
             turbulence_.prepare(system_);
             equations_.publishTurbulenceCoefficients(state_->step,lastSummary_.outerCorrectors);
             synchronizeTurbulenceState();
         });
     }
-    operations.bind(System::OpIds::EeSourcesValidate,"flow.eulerian-pressure",[&] {
-        equations_.validateSourceStep(dt);
+    operations_.bind(System::OpIds::EeSourcesValidate,"flow.eulerian-pressure",[this] {
+        equations_.validateSourceStep(pendingDt_);
     });
-    operations.bind(System::OpIds::EeMomentumDiagonal,"flow.eulerian-pressure",[&] { equations_.initializeMomentumDiagonal(dt); });
-    operations.bind(System::OpIds::EeMomentumFlux,"flow.eulerian-pressure",[&] { equations_.buildMomentumInterpolatedFlux(); });
-    operations.bind(System::OpIds::EeFaceFluxCanonical,"flow.eulerian-pressure",[&] { assembleCanonicalPhaseFlux(); });
-    operations.bind(System::OpIds::EeContinuityAssemble,"flow.eulerian-pressure",[&] { equations_.assembleContinuity(dt,lastSummary_); });
-    operations.bind(System::OpIds::EeBoundaryPrepare,"flow.eulerian-pressure",[&] { applyBoundaryAndSynchronize(); });
-    operations.bind(System::OpIds::EeMomentumSolve,"flow.eulerian-pressure",[&] { equations_.solveMomentumPredictors(dt); });
-    operations.bind(System::OpIds::EeInterphaseCorrect,"flow.eulerian-pressure",[&] { equations_.applySemiImplicitInterphase(dt); });
-    operations.bind(System::OpIds::EeBoundaryAfterMomentum,"flow.eulerian-pressure",[&] { applyBoundaryAndSynchronize(); });
-    operations.bind(System::OpIds::EeDiagonalSync,"flow.eulerian-pressure",[&] { synchronizeMomentumDiagonal(); });
-    operations.bind(System::OpIds::EeMomentumFluxAfter,"flow.eulerian-pressure",[&] { equations_.buildMomentumInterpolatedFlux(); });
-    operations.bind(System::OpIds::EeFaceFluxCanonicalAfter,"flow.eulerian-pressure",[&] { assembleCanonicalPhaseFlux(); });
-    operations.bind(System::OpIds::EePressureSolve,"flow.eulerian-pressure",[&] {
+    operations_.bind(System::OpIds::EeMomentumDiagonal,"flow.eulerian-pressure",[this] { equations_.initializeMomentumDiagonal(pendingDt_); });
+    operations_.bind(System::OpIds::EeMomentumFlux,"flow.eulerian-pressure",[this] { equations_.buildMomentumInterpolatedFlux(); });
+    operations_.bind(System::OpIds::EeFaceFluxCanonical,"flow.eulerian-pressure",[this] { assembleCanonicalPhaseFlux(); });
+    operations_.bind(System::OpIds::EeContinuityAssemble,"flow.eulerian-pressure",[this] { equations_.assembleContinuity(pendingDt_,lastSummary_); });
+    operations_.bind(System::OpIds::EeBoundaryPrepare,"flow.eulerian-pressure",[this] { applyBoundaryAndSynchronize(); });
+    operations_.bind(System::OpIds::EeMomentumSolve,"flow.eulerian-pressure",[this] { equations_.solveMomentumPredictors(pendingDt_); });
+    operations_.bind(System::OpIds::EeInterphaseCorrect,"flow.eulerian-pressure",[this] { equations_.applySemiImplicitInterphase(pendingDt_); });
+    operations_.bind(System::OpIds::EeBoundaryAfterMomentum,"flow.eulerian-pressure",[this] { applyBoundaryAndSynchronize(); });
+    operations_.bind(System::OpIds::EeDiagonalSync,"flow.eulerian-pressure",[this] { synchronizeMomentumDiagonal(); });
+    operations_.bind(System::OpIds::EeMomentumFluxAfter,"flow.eulerian-pressure",[this] { equations_.buildMomentumInterpolatedFlux(); });
+    operations_.bind(System::OpIds::EeFaceFluxCanonicalAfter,"flow.eulerian-pressure",[this] { assembleCanonicalPhaseFlux(); });
+    operations_.bind(System::OpIds::EePressureSolve,"flow.eulerian-pressure",[this] {
         if (pendingPressureCorrection_) {
             throw std::runtime_error(
                 "Pressure solve started before the previous result was published.");
         }
         pendingPressureCorrection_=equations_.solvePressureCorrection();
     });
-    operations.bind(System::OpIds::EePressurePublish,"flow.eulerian-pressure",[&] {
+    operations_.bind(System::OpIds::EePressurePublish,"flow.eulerian-pressure",[this] {
         if (!pendingPressureCorrection_) {
             throw std::runtime_error(
                 "Pressure publish has no pending linear-solve result.");
@@ -526,25 +445,33 @@ void EulerianStepper::registerOperations(
         ++lastSummary_.pressureCorrections;
         pendingPressureCorrection_.reset();
     });
-    operations.bind(System::OpIds::EePressureSync,"flow.eulerian-pressure",[&] { synchronizePressureCorrection(); });
-    operations.bind(System::OpIds::EePhaseCorrect,"flow.eulerian-pressure",[&] { equations_.correctAllPhases(); });
-    operations.bind(System::OpIds::EeFaceFluxCorrect,"flow.eulerian-pressure",[&] { equations_.correctCanonicalFaceFlux(); });
-    operations.bind(System::OpIds::EeBoundaryAfterPressure,"flow.eulerian-pressure",[&] { applyBoundaryAndSynchronize(); });
-    operations.bind(System::OpIds::EeFaceFluxCanonicalPressure,"flow.eulerian-pressure",[&] { assembleCanonicalPhaseFlux(); });
-    operations.bind(System::OpIds::EeEnergySolve,"flow.eulerian-pressure",[&] { equations_.solvePhaseEnergy(dt); });
+    operations_.bind(System::OpIds::EePressureSync,"flow.eulerian-pressure",[this] { synchronizePressureCorrection(); });
+    operations_.bind(System::OpIds::EePhaseCorrect,"flow.eulerian-pressure",[this] { equations_.correctAllPhases(); });
+    operations_.bind(System::OpIds::EeFaceFluxCorrect,"flow.eulerian-pressure",[this] { equations_.correctCanonicalFaceFlux(); });
+    operations_.bind(System::OpIds::EeBoundaryAfterPressure,"flow.eulerian-pressure",[this] { applyBoundaryAndSynchronize(); });
+    operations_.bind(System::OpIds::EeFaceFluxCanonicalPressure,"flow.eulerian-pressure",[this] { assembleCanonicalPhaseFlux(); });
+    operations_.bind(System::OpIds::EeEnergySolve,"flow.eulerian-pressure",[this] { equations_.solvePhaseEnergy(pendingDt_); });
     if (turbulence_.hasTransportEquations()) {
-        operations.bind(System::OpIds::EeTurbulenceSolve,"flow.eulerian-turbulence",[&] {
-            equations_.solveTurbulence(dt,state_->step,lastSummary_.outerCorrectors);
+        operations_.bind(System::OpIds::EeTurbulenceSolve,"flow.eulerian-turbulence",[this] {
+            equations_.solveTurbulence(pendingDt_,state_->step,lastSummary_.outerCorrectors);
         });
+        operations_.bind(System::OpIds::EeTurbulenceBoundary,"flow.eulerian-turbulence",[this] { equations_.applyTurbulenceBoundary(); });
+        operations_.bind(System::OpIds::EeTurbulenceValidate,"flow.eulerian-turbulence",[this] { turbulence_.validate(system_,"linear solve"); });
+        operations_.bind(System::OpIds::EeTurbulenceRefresh,"flow.eulerian-turbulence",[this] { equations_.refreshTurbulenceClosure(); });
     }
-    if(turbulence_.hasTransportEquations()) {
-        operations.bind(System::OpIds::EeTurbulenceBoundary,"flow.eulerian-turbulence",[&] { equations_.applyTurbulenceBoundary(); });
-        operations.bind(System::OpIds::EeTurbulenceValidate,"flow.eulerian-turbulence",[&] { turbulence_.validate(system_,"linear solve"); });
-        operations.bind(System::OpIds::EeTurbulenceRefresh,"flow.eulerian-turbulence",[&] { equations_.refreshTurbulenceClosure(); });
-    }
-    operations.bind(System::OpIds::EeBoundaryFinal,"flow.eulerian-pressure",[&] { applyBoundaryAndSynchronize(); });
-    operations.bind(System::OpIds::EeOuterValidate,"flow.eulerian-pressure",[&] { system_.validateState("PIMPLE outer corrector"); ++lastSummary_.outerCorrectors; });
-    operations.bind(System::OpIds::EeStepCommit,"flow.eulerian-pressure",[&] {
+    operations_.bind(System::OpIds::EeBoundaryFinal,"flow.eulerian-pressure",[this] { applyBoundaryAndSynchronize(); });
+    operations_.bind(System::OpIds::EeOuterValidate,"flow.eulerian-pressure",[this] { system_.validateState("PIMPLE outer corrector"); ++lastSummary_.outerCorrectors; });
+    operations_.bind(System::OpIds::EeStepCommit,"flow.eulerian-pressure",[this] { commitPhaseFields(); });
+    operations_.bind(System::OpIds::TimeCommit,"flow.eulerian-pressure",[this] {
+        if (pendingPressureCorrection_)
+            throw std::runtime_error("Eulerian timestep cannot commit with an unpublished pressure correction.");
+        state_->dt=pendingDt_;
+        state_->time+=pendingDt_;
+        ++state_->step;
+    });
+}
+
+void EulerianStepper::commitPhaseFields() {
     equations_.commitTimeLevel(state_->step);
     lastSummary_.pressureStructureRebuilds =
         equations_.pressureReuseStatistics().structureRebuilds;
@@ -559,13 +486,11 @@ void EulerianStepper::registerOperations(
     lastSummary_.turbulenceStructureRebuilds =
         turbulenceReuse.structureRebuilds;
     lastSummary_.turbulenceLinearSolves = turbulenceReuse.solves;
-    for (int cell = 0; cell < system_.geometry().TotalSize(); ++cell) {
+    // 与代数行使用同一规范持有者，否则共享点的体积分会在全局归约时重复。
+    for (int cell : equations_.ownedCells()) {
         int i = 0, j = 0, k = 0;
         system_.geometry().getIJK(cell, i, j, k);
         const auto& geometry = system_.config().eulerianEulerian;
-        if (!Ops::solved(
-                system_.geometry(), i, j, k,
-                geometry.axisymmetric, geometry.radialCoordinate)) continue;
         double emptyThickness = 1.0;
         bool representativePlane = true;
         const std::array<int,3> coordinates{i,j,k};
@@ -615,17 +540,6 @@ void EulerianStepper::registerOperations(
         lastSummary_.maxAlphaSumError = std::max(
             lastSummary_.maxAlphaSumError, std::abs(sum - 1.0));
     }
-    });
-    operations.bind(System::OpIds::EeTimeCommit,"flow.eulerian-pressure",[&] {
-        if (pendingPressureCorrection_) {
-            throw std::runtime_error(
-                "Eulerian timestep cannot commit with an unpublished "
-                "pressure correction.");
-        }
-        state_->dt=dt;
-        state_->time+=dt;
-        ++state_->step;
-    });
 }
 
 } // namespace SF::EulerianEulerian

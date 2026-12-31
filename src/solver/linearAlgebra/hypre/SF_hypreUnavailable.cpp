@@ -33,7 +33,7 @@ HypreSolverSession::HypreSolverSession(HypreSolverSession&&) noexcept =
 HypreSolverSession& HypreSolverSession::operator=(
     HypreSolverSession&&) noexcept = default;
 
-SolveResult HypreSolverSession::solve(const SparseSystem&) {
+SolveResult HypreSolverSession::solve(const SparseSystem&, MatrixRevision, std::exception_ptr) {
     throw std::runtime_error(
         "HYPRE solve requested from a build without HYPRE/MPI.");
 }

@@ -8,6 +8,7 @@
 #include "SF_symmetry.h"
 
 #include "SF_zeroGradient.h"
+#include "SF_thermodynamicClosure.h"
 
 #include <algorithm>
 #include <cmath>
@@ -80,14 +81,6 @@ void applyVector3(Field& field, int i, int j, int k, int axis, int vIdx) {
     const int momentum = field.hasStateModel()
         ? field.stateModel()->momentumIndex(0) : RU;
     const bool velocity = vIdx == momentum;
-    auto density = [&](int a,int b,int c) {
-        double rho = 0.;
-        const int count = field.hasStateModel() ? field.stateModel()->densityVariableCount() : 1;
-        for (int n=0;n<count;++n) rho += field(a,b,c,n);
-        if (!std::isfinite(rho) || rho<=0.)
-            throw std::runtime_error("symmetry/slip velocity requires finite positive density.");
-        return rho;
-    };
     int ri = 0, rj = 0, rk = 0;
     nearestInteriorCell(field, i, j, k, ri, rj, rk);
 
@@ -98,7 +91,7 @@ void applyVector3(Field& field, int i, int j, int k, int axis, int vIdx) {
         j < ng || j >= field.NY() + ng ||
         k < ng || k >= field.NZ() + ng) {
         reflectNormal(value, axis);
-        if (velocity) value = (density(i,j,k)/density(ri,rj,rk))*value;
+        if (velocity) value = (densityAt(field,i,j,k)/densityAt(field,ri,rj,rk))*value;
         field.setVal<SF::Vector3>(i, j, k, vIdx, value);
         return;
     }
@@ -113,7 +106,7 @@ void applyVector3(Field& field, int i, int j, int k, int axis, int vIdx) {
         if (donor[axis]==ng && extent>1) ++donor[axis];
         else if (donor[axis]==ng+extent-1 && extent>1) --donor[axis];
         // The Neumann law is on U_t, even when density has a different law.
-        value = (density(i,j,k)/density(donor[0],donor[1],donor[2]))*value;
+        value = (densityAt(field,i,j,k)/densityAt(field,donor[0],donor[1],donor[2]))*value;
     }
     zeroNormal(value, axis);
     field.setVal<SF::Vector3>(i, j, k, vIdx, value);
@@ -123,7 +116,7 @@ void applyVector3(Field& field, int i, int j, int k, int axis, int vIdx) {
         SF::Vector3 ghostValue =
             field.getVal<SF::Vector3>(bi, bj, bk, vIdx);
         reflectNormal(ghostValue, axis);
-        if (velocity) ghostValue = (density(gi,gj,gk)/density(bi,bj,bk))*ghostValue;
+        if (velocity) ghostValue = (densityAt(field,gi,gj,gk)/densityAt(field,bi,bj,bk))*ghostValue;
         field.setVal<SF::Vector3>(gi, gj, gk, vIdx, ghostValue);
     };
     forBoundaryGhostsAlongAxis(field, i, j, k, axis, reflectGhost);

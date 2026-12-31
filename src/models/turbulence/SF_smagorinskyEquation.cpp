@@ -1,5 +1,5 @@
 /// @file SF_smagorinskyEquation.cpp
-/// @brief 可注册湍流输运方程与模型操作实现。
+/// @brief 为 Smagorinsky 亚格子模型提供代数闭合操作。
 
 #include "SF_equationModels.h"
 

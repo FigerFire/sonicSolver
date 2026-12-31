@@ -2,6 +2,9 @@
 
 /// @file SF_solveStrategy.h
 /// @brief 与方程数学内容正交的类型化求解/耦合策略。
+///
+/// @par 接口约定
+/// 枚举的字符串表示供配置或日志使用，不构造对应策略。
 
 namespace SF::FDM {
 

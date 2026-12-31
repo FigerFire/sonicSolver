@@ -1,5 +1,5 @@
 /// @file SF_vtkPartitionWriter.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 为分区结果写出相应的 VTK 数据或索引。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/
@@ -48,13 +48,7 @@ bool ResultWriter::writePartitionUnstructuredVTK(
     const bool writeTemperatureBoundaryIds =
         !pieces.empty()
         && hasTemperatureBoundaryScalar(pieces.front().extraScalars);
-    std::vector<std::string> bcNames;
-    appendBoundaryZoneNames(config_.densityBoundary, bcNames);
-    appendBoundaryZoneNames(config_.velocityBoundary, bcNames);
-    appendBoundaryZoneNames(config_.pressureBoundary, bcNames);
-    if (writeTemperatureBoundaryIds) {
-        appendBoundaryZoneNames(config_.temperatureBoundary, bcNames);
-    }
+    const auto bcNames = boundaryZoneNames(config_, writeTemperatureBoundaryIds);
     std::map<std::string, int> setToId;
     for (size_t sid = 0; sid < bcNames.size(); ++sid) {
         setToId[bcNames[sid]] = (int)sid + 1;
@@ -82,9 +76,7 @@ bool ResultWriter::writePartitionUnstructuredVTK(
                 }
             }
         };
-        for (const auto& bc : config_.densityBoundary) mark(masks.rho, bc.name);
-        for (const auto& bc : config_.velocityBoundary) mark(masks.velocity, bc.name);
-        for (const auto& bc : config_.pressureBoundary) mark(masks.pressure, bc.name);
+        markFlowBoundaryIds(config_, mark, masks.rho, masks.velocity, masks.pressure);
         if (writeTemperatureBoundaryIds) {
             for (const auto& bc : config_.temperatureBoundary) {
                 mark(masks.temperature, bc.name);

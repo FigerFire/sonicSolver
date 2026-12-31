@@ -1,5 +1,8 @@
 /// @file SF_edges.h
-/// @brief 结构网格 block、edge 与生成流程实现。
+/// @brief 由端点和定义参数计算直线或圆弧边上的位置。
+///
+/// @par 接口约定
+/// 块面编号和边的参数方向均由顶点次序决定；相同顶点集合可用于查归属，但不能替代计算法向所需的有向次序。
 
 /*--------------Sonic Fluid-------------------*/
 /*---------copyright by Li Pengfei------------*/
@@ -74,80 +77,44 @@ public:
 // ============================================================
 
 /// 过三点 (v0, v1, mid) 计算圆弧几何参数
-/// @return radius, angle, center, axis, startDir, bitangent
+/// 写入圆心、半径、轴、圆心角（弧度）和两条面内基向量；三点共线时无法确定圆弧。
 inline void arcGeometry(const Vector3& v0, const Vector3& v1, const Vector3& mid,
                          Vector3& center, double& radius,
                          Vector3& axis, double& angle,
                          Vector3& startDir, Vector3& bitangent) {
-    Vector3 a = v1 - v0;
-    Vector3 b = mid - v0;
-    axis = cross(a, b);
-    double len = std::sqrt(axis.x*axis.x + axis.y*axis.y + axis.z*axis.z);
-    if (len < 1e-20) { center = v0; radius = 0; angle = 0; startDir = {1,0,0}; bitangent = {0,1,0}; return; }
-    axis.x /= len; axis.y /= len; axis.z /= len;
+    const Vector3 a = v1 - v0;
+    const Vector3 b = mid - v0;
+    const double scale = std::max(norm(a), norm(b));
+    if (!(scale > 0) || !std::isfinite(scale))
+        throw std::runtime_error("Arc requires three distinct finite points");
 
-    Vector3 mAB = (v0 + v1) * 0.5;
-    Vector3 mAC = (v0 + mid) * 0.5;
-    Vector3 dAB = v1 - v0;
-    Vector3 dAC = mid - v0;
-    Vector3 nAB = cross(axis, dAB);
-    Vector3 nAC = cross(axis, dAC);
+    // Solve the two bisector conditions in the plane of the points. Scaling
+    // by the chord accommodates different units without selecting a coordinate plane.
+    const Vector3 u = a / scale;
+    const Vector3 v = b / scale;
+    const Vector3 w = cross(u, v);
+    const double w2 = dot(w, w);
+    if (!(w2 > 1e-28))
+        throw std::runtime_error("Arc requires three non-collinear points");
 
-    // Solve midAB + t1*nAB = midAC + t2*nAC → use yz plane
-    double det = nAB.y * nAC.z - nAB.z * nAC.y;
-    if (std::abs(det) < 1e-12) det = nAB.x * nAC.z - nAB.z * nAC.x;
-    if (std::abs(det) < 1e-12) det = nAB.x * nAC.y - nAB.y * nAC.x;
-    double t1 = 0;
-    if (std::abs(det) > 1e-20) {
-        double dx = mAC.x - mAB.x, dy = mAC.y - mAB.y, dz = mAC.z - mAB.z;
-        if (std::abs(nAB.y * nAC.z - nAB.z * nAC.y) > 1e-12)
-            t1 = (dy * nAC.z - dz * nAC.y) / det;
-        else
-            t1 = (dx * nAC.y - dy * nAC.x) / (det + 1e-20);
-    }
-    center = { mAB.x + t1 * nAB.x, mAB.y + t1 * nAB.y, mAB.z + t1 * nAB.z };
-
-    startDir = v0 - center;
-    radius = std::sqrt(startDir.x*startDir.x + startDir.y*startDir.y + startDir.z*startDir.z);
-    if (radius < 1e-20) { angle = 0; startDir = {1,0,0}; bitangent = {0,1,0}; return; }
-    startDir.x /= radius; startDir.y /= radius; startDir.z /= radius;
-
-    Vector3 endDir = v1 - center;
-    double endLen = std::sqrt(endDir.x*endDir.x + endDir.y*endDir.y + endDir.z*endDir.z);
-    endDir.x /= (endLen + 1e-20); endDir.y /= (endLen + 1e-20); endDir.z /= (endLen + 1e-20);
-
-    double dotProd = startDir.x*endDir.x + startDir.y*endDir.y + startDir.z*endDir.z;
-    if (dotProd > 1.0) dotProd = 1.0; if (dotProd < -1.0) dotProd = -1.0;
-    double shortAngle = std::acos(dotProd);
-
-    // 判断 mid 点是否在从 startDir→endDir 的短弧上 (绕 axis 方向)
-    Vector3 crSE = cross(startDir, endDir);
-    double signSE = crSE.x*axis.x + crSE.y*axis.y + crSE.z*axis.z;
-
-    Vector3 rMid = mid - center;
-    double rMidLen = std::sqrt(rMid.x*rMid.x + rMid.y*rMid.y + rMid.z*rMid.z);
-    Vector3 midDir = {rMid.x / (rMidLen + 1e-20), rMid.y / (rMidLen + 1e-20), rMid.z / (rMidLen + 1e-20)};
-    Vector3 crSM = cross(startDir, midDir);
-    double signSM = crSM.x*axis.x + crSM.y*axis.y + crSM.z*axis.z;
-
-    // mid 和 endDir 在 axis 同侧 → mid 在短弧上；否则在长弧上
-    bool midOnShortArc = (signSE * signSM >= 0);
-
-    if (midOnShortArc) {
-        angle = shortAngle;
-        // 确保 bitangent 指向 endDir 的方向
-        if (signSE < 0) {
-            axis.x = -axis.x; axis.y = -axis.y; axis.z = -axis.z;
-        }
-    } else {
-        angle = 2.0 * M_PI - shortAngle;
-        // 确保 bitangent 指向 mid 的方向 (先经过 mid 再到达 endDir)
-        if (signSM < 0) {
-            axis.x = -axis.x; axis.y = -axis.y; axis.z = -axis.z;
-        }
-    }
-
+    const Vector3 offset =
+        (cross(v, w) * dot(u, u) + cross(w, u) * dot(v, v)) * (scale / (2.0 * w2));
+    center = v0 + offset;
+    radius = norm(offset);
+    startDir = offset * (-1.0 / radius);
+    axis = w / std::sqrt(w2);
     bitangent = cross(axis, startDir);
+    const double full = 2.0 * std::acos(-1.0);
+    const auto positiveAngle = [&](const Vector3& direction) {
+        const double theta = std::atan2(dot(direction, bitangent), dot(direction, startDir));
+        return theta < 0 ? theta + full : theta;
+    };
+    angle = positiveAngle(v1 - center);
+    if (positiveAngle(mid - center) > angle) {
+        angle = full - angle;
+        axis = axis * -1.0;
+        bitangent = bitangent * -1.0;
+    }
 }
 
 /// 沿弧线求点 P(θ) = center + R*(cosθ*startDir + sinθ*bitangent)

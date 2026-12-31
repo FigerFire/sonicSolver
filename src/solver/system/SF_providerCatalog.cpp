@@ -1,3 +1,6 @@
+/// @file
+/// @brief 按 WHICH 已选方法查找数值实现并核对所需能力。
+
 #include "core/system/SF_operationIds.h"
 #include "SF_providerCatalog.h"
 
@@ -49,17 +52,25 @@ ResolvedOperationBinding ProviderCatalog::resolve(
 
 ProviderCatalog ProviderCatalog::builtIn() {
     ProviderCatalog catalog;
-    catalog.add({TemporalOps::Provider,{OperationCapability::TemporalSynchronization}});
-    catalog.add({"equation.thermal",{OperationCapability::ScalarExplicit}});
-    catalog.add({"equation.scalar-central2",{OperationCapability::ScalarExplicit}});
+    catalog.add({"execution.state",{OperationCapability::StatePublication}});
+    catalog.add({TemporalOps::Provider,{OperationCapability::TemporalSynchronization,OperationCapability::PhysicalTimeCommit}});
+    catalog.add({"equation.particle-explicit",{OperationCapability::ParticleExplicit}});
+    catalog.add({"equation.particle-drag",{OperationCapability::ParticleDragSolve}});
+    catalog.add({"equation.face-projection",{OperationCapability::PressureLinearSolve}});
+    catalog.add({"equation.current-projection",{OperationCapability::ElectricLinearSolve}});
+    catalog.add({"equation.axial-magnetics",{OperationCapability::MagneticLinearSolve}});
+    catalog.add({"equation.vector-magnetics",{OperationCapability::MagneticLinearSolve}});
+    catalog.add({"equation.steady-conduction",{OperationCapability::ThermalLinearSolve}});
+    catalog.add({"equation.cell-explicit",{OperationCapability::ScalarExplicit,OperationCapability::PhysicalTimeCommit}});
+    catalog.add({"equation.scalar-central2",{OperationCapability::ScalarExplicit,OperationCapability::SparseLinearSolve}});
     catalog.add({"equation.scalar-transport",{OperationCapability::ScalarExplicit}});
     catalog.add({"equation.scalar-shared-flux",{OperationCapability::ScalarExplicit}});
-    catalog.add({"equation.stage-scalar-transport",{OperationCapability::ScalarExplicit}});
-    catalog.add({"flow.homogeneous",{OperationCapability::ConservativeExplicit}});
+    catalog.add({"equation.capacity-transport",{OperationCapability::ScalarExplicit}});
+    catalog.add({"closure.sst-nonlocal",{OperationCapability::ScalarExplicit}});
+    catalog.add({"flow.homogeneous",{OperationCapability::ConservativeExplicit,OperationCapability::PhysicalTimeCommit}});
     catalog.add({"interface.level-set",{OperationCapability::LevelSetExecution}});
-    catalog.add({"flow.turbulence-closure",{OperationCapability::SingleFluidTurbulenceClosure}});
-    catalog.add({"flow.turbulence",{OperationCapability::SingleFluidTurbulenceTransport}});
     catalog.add({"flow.conservative",{
+        OperationCapability::PhysicalTimeCommit,
         OperationCapability::ConservativeExplicit,
         OperationCapability::PressureSchedule,
         OperationCapability::MomentumPredictor,
@@ -69,6 +80,7 @@ ProviderCatalog ProviderCatalog::builtIn() {
         OperationCapability::VelocityCorrection,
         OperationCapability::FluxCorrection}});
     const std::vector<OperationCapability> constantPressure{
+        OperationCapability::PhysicalTimeCommit,
         OperationCapability::PressureSchedule,
         OperationCapability::FixedTimeIteration,
         OperationCapability::MomentumPredictor,
@@ -79,11 +91,14 @@ ProviderCatalog ProviderCatalog::builtIn() {
         OperationCapability::FluxCorrection};
     catalog.add({"flow.pressure-operators",constantPressure});
     catalog.add({"flow.rhie-chow",constantPressure});
-    catalog.add({"flow.eulerian-turbulence",{OperationCapability::EulerianTurbulenceExecution}});
+    catalog.add({"flow.eulerian-turbulence",{OperationCapability::EulerianTurbulenceExecution,
+        OperationCapability::SparseLinearSolve}});
     catalog.add({"flow.eulerian-pressure",{
+        OperationCapability::PhysicalTimeCommit,
         OperationCapability::EulerianPhaseExecution,
+        OperationCapability::SparseLinearSolve,
         OperationCapability::PressureLinearSolve}});
-    catalog.add({"ibm.constraint",{OperationCapability::ImmersedConstraint}});
+
     return catalog;
 }
 } // namespace SF::System

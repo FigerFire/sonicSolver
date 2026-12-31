@@ -2,6 +2,9 @@
 
 /// @file SF_equationSystem.h
 /// @brief 可注册到求解工作流的湍流输运方程系统。
+///
+/// @par 接口约定
+/// 区分输运的未知量、模型闭合出的涡黏度和向已有方程提供的系数。模型选中一种闭合关系以后，仍需相应的状态和执行位置。
 
 #include "SF_config.h"
 #include "SF_phaseSystem.h"
@@ -26,7 +29,6 @@ struct PhaseEquationState {
     TransportEquationState dissipation;
     TransportEquationState specificDissipation;
     ScalarField eddyViscosity;
-    ScalarField wallDistance;
 };
 
 /// @brief 湍流物理只提供状态与系数，线性方程由 workflow 统一求解。

@@ -3,6 +3,9 @@
 /// @file SF_globalEntityId.h
 /// @brief IBM 与分布式装配共享的强类型全局实体身份。
 /// @details 这些值是数学/拓扑身份，不是 patch-local index、MPI rank 或线性后端行号。
+///
+/// @par 接口约定
+/// 实体标识用于跨局部存储或编号的对应。它的数值不能直接当作本地数组槽位。
 
 #include <cstdint>
 #include <stdexcept>

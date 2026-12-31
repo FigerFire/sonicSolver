@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <map>
 /// @file SF_configTypes.h
 /// @brief 求解器配置的强类型值对象入口。
 ///
@@ -11,9 +13,13 @@
 ///   压力基算法 -> core/config/types/SF_pressureConfigTypes.h
 ///   时间配方   -> core/config/types/SF_timeRecipe.h
 ///   term 配方  -> core/config/types/SF_termRecipe.h
+///
+/// @par 接口约定
+/// 配置查询返回已选的边界或算法类型。名称转换供配置和显示使用；实际是否可执行还依赖编译结果及运行资源。
 
 #include "core/state/SF_valueTypes.h"
 #include "core/config/SF_equationComposition.h"
+#include "core/config/SF_runControl.h"
 
 #include "core/config/types/SF_ibmConfigTypes.h"
 #include "core/config/types/SF_turbulenceConfigTypes.h"
@@ -22,8 +28,12 @@
 #include "core/config/types/SF_termRecipe.h"
 #include "core/config/types/SF_linearSolverConfigTypes.h"
 
+#include <array>
+#include <cmath>
 #include <limits>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace SF::FDM {
@@ -33,6 +43,7 @@ struct NumericsConfig {
     double startTime = 0.0;
     double cfl = 1.0;
     double maxDeltaT = std::numeric_limits<double>::max();
+    Time::StepAlignment stepAlignment = Time::StepAlignment::Clip;
     EquationFormulation formulation =
         EquationFormulation::ConservativeFluxDifference;
     ConvectionScheme convection = ConvectionScheme::WENO5;
@@ -41,12 +52,9 @@ struct NumericsConfig {
     FluxSplitter flux = FluxSplitter::StegerWarming;
     InterfaceFluxPolicy interfaceFlux =
         InterfaceFluxPolicy::SharedInterfaceFlux;
-    IBMBoundaryScheme ibmBoundary = IBMBoundaryScheme::LowOrder;
-    int ilwOrder = 0;
     TimeRecipe timeRecipe = builtInTimeRecipe(TimeRecipeId::ClassicalRK4);
     bool timeRecipeDeclared = false;
     NumericalRecipeSet recipes{
-        timeRecipe,
         TermRecipe::convectionRecipe(
             TermRecipeId::Weno5Steger,ConvectionScheme::WENO5,
             FluxSplitter::StegerWarming,3),
@@ -58,12 +66,83 @@ struct NumericsConfig {
     double prandtl = 0.72;
     double idealGasGamma = 1.4;
     double idealGasConstant = 287.05;
+    /// @brief 未选择时保持原面通量、选步和残差路径。
+    std::optional<ConvexFluxLimiting> positivity;
+    SmoothFlux smoothFlux=SmoothFlux::ReconstructedStates;
 };
 
-/// @brief 求解器边界值配置。
+/// @brief Solver-owned wall distance selection. Tolerance has mesh length units.
+struct WallDistanceConfig {
+    bool requested=false,physical=false,immersed=false,sweep=false;
+    std::vector<std::string> patches;
+    double tolerance=1.e-10;
+    int band=3,iterations=64;
+};
+struct TranslationPair {
+    std::string lower,upper;
+    int axis=-1;
+    double length=0.; // 沿轴正向的物理长度，m
+};
+/// @brief 一个亚音速端面只接收一组耦合物理约束。速度正方向指向域外。
+struct CharacteristicPatch {
+    enum class Kind { TotalInlet, StaticOutlet, NonReflectingOutlet };
+    Kind kind;
+    std::string name;
+    double pressure=0., temperature=0., normalVelocity=0.; // Pa, K, m/s
+    std::array<double,3> direction{}; // 全局单位向量
+    /// @brief 非反射出口的平均静压目标 [Pa] 与松弛时间 [s]。缺省时入射不变量恒定。
+    struct MeanPressure { double target, relaxationTime; };
+    std::optional<MeanPressure> meanPressure;
+};
+
+/// @brief 同一物理端面上同时给定密度、全局速度和绝对压力。端点及其法向外层共用给定态。
+struct FixedStatePatch {
+    /// @brief 一个坐标区间内的静态原始量，量纲与内场一致。
+    struct State {
+        double density;                ///< kg/m³
+        std::array<double,3> velocity; ///< m/s
+        double pressure;               ///< Pa
+    };
+    std::string name;
+    int axis=-1;               ///< 切向物理坐标 x/y/z 对应 0/1/2。整面常值时无切向选择。
+    std::vector<double> cuts;  ///< 严格递增的坐标分界，单位同网格。分界点归低坐标一侧。
+    std::vector<State> states; ///< 从低到高共有 cuts.size()+1 个状态。
+
+    /// @brief 先检查与网格无关的输入。各段支撑、交线相容性及能量反算在绑定时检查。
+    void validate() const {
+        const auto source="fixedState "+name+": ";
+        if (states.size()!=cuts.size()+1 || (cuts.empty() ? axis!=-1 : axis<0 || axis>2))
+            throw std::invalid_argument(source+"provide one state or a transverse axis and one more state than cuts");
+        for (std::size_t n=0;n<cuts.size();++n)
+            if (!std::isfinite(cuts[n]) || (n && !(cuts[n]>cuts[n-1])))
+                throw std::invalid_argument(source+"cuts must be finite and strictly increasing");
+        for (const auto& state:states) {
+            if (!(state.density>0.) || !(state.pressure>0.) ||
+                !std::isfinite(state.density) || !std::isfinite(state.pressure))
+                throw std::invalid_argument(source+"each state requires finite positive rho and p");
+            for (double u:state.velocity)
+                if (!std::isfinite(u)) throw std::invalid_argument(source+"non-finite velocity");
+        }
+    }
+};
+
 struct BoundaryConfig {
-    bool ilwEnabled = false;
-    int ilwOrder = 0;
+    std::vector<CharacteristicPatch> characteristics;
+    std::vector<FixedStatePatch> fixedStates;
+    std::optional<TranslationPair> periodic;
+    WallDistanceConfig wallDistance;
+    ExteriorReconstruction reconstruction;
+    std::map<std::string,ExteriorReconstruction> patchReconstruction;
+    ExteriorReconstruction reconstructionFor(const std::string& patch) const {
+        const auto method=patchReconstruction.find(patch);
+        return method==patchReconstruction.end()?reconstruction:method->second;
+    }
+    int exteriorAccuracy() const {
+        int order=reconstruction.accuracy();
+        for(const auto& entry:patchReconstruction) order=std::max(order,entry.second.accuracy());
+        return order;
+    }
+    std::string reconstructionOrigin = "default exterior boundary: Linear";
     std::vector<BCSetting<Vector3>> velocity;
     std::vector<BCSetting<double>> pressure;
     std::vector<BCSetting<double>> density;

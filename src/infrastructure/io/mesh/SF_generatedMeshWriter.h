@@ -42,7 +42,8 @@ void writeMultiZoneSFM(
     const std::vector<int>& blockSizes,
     int nGhost,
     const FacePatchRegions& facePatchSets,
-    const std::vector<std::map<std::string, std::vector<int>>>& pointSets);
+    const std::vector<std::map<std::string, std::vector<int>>>& pointSets,
+    const std::map<std::string, std::string>& patchTypes);
 
 /// @brief 写出VTM多块索引文件。
 void writeVTM(const std::string& filename,

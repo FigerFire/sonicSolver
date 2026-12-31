@@ -4,7 +4,7 @@
 /// Data flow:
 ///   linked backends (infrastructure / linear algebra)
 ///       -> BuildCapabilities
-///       -> BuildRequest
+///       -> compiled resource validation
 ///       -> RuntimeRequirement
 ///
 /// 这里只汇总“本 binary 实际链接了什么”。case 需要什么由 equation/system
@@ -12,10 +12,12 @@
 
 #include "SF_hostCapabilities.h"
 
-// 两个 backend 通过互斥实现回答自身是否真的存在：
+// 各后端通过实际链接的实现报告能力。
 // - Parallel::mpiCompiled()   : SF_mpi 真实后端 vs serial stub
 // - LinearAlgebra::hypreBackendLinked() : 真实 HYPRE ParCSR vs 占位实现
+// - LinearAlgebra::sparseLDLTBackendLinked() : Eigen 稀疏分解 vs 占位实现
 #include "SF_parallelContext.h"
+#include "solver/linearAlgebra/SF_linearAlgebra.h"
 #include "solver/linearAlgebra/hypre/SF_hypre.h"
 
 namespace SF::Application {
@@ -24,8 +26,8 @@ System::BuildCapabilities detectBuildCapabilities() {
     System::BuildCapabilities capabilities;
     capabilities.mpi = Parallel::mpiCompiled();
     capabilities.hypre = LinearAlgebra::hypreBackendLinked();
-    // 分布式线性系统 = GlobalDofId 到 ParCSR row 的映射；它需要同时存在
-    // 真实通信后端和 HYPRE 后端。
+    capabilities.sparseLDLT = LinearAlgebra::sparseLDLTBackendLinked();
+    // KKT 等要求分布式 ParCSR，不能用集中 SPD 参考解满足该能力。
     capabilities.distributedLinearSystem =
         capabilities.mpi && capabilities.hypre;
     // canonical ConstraintGlobalDof ownership 依赖真实 owner->COPY 通信。

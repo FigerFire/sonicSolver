@@ -1,5 +1,5 @@
 /// @file SF_vtkStructuredWriter.cpp
-/// @brief case 配置、场或 VTK 结果的基础设施 IO 实现。
+/// @brief 把结构点、坐标和字段写为 VTK 结构网格数据。
 
 /*--------------Sonic Fluid-------------------*/
 /*----------IO private implementation---------*/
@@ -85,13 +85,7 @@ void ResultWriter::writeToDisk(const SF::Field& field,
         const auto& allSets = field.getAllSets();
 
         // 只收集 boundaryField 实际引用的集合名。set 名称只是标签，不携带物理语义。
-        std::vector<std::string> bcNames;
-        appendBoundaryZoneNames(config_.densityBoundary, bcNames);
-        appendBoundaryZoneNames(config_.velocityBoundary, bcNames);
-        appendBoundaryZoneNames(config_.pressureBoundary, bcNames);
-        if (writeTemperatureBoundaryIds) {
-            appendBoundaryZoneNames(config_.temperatureBoundary, bcNames);
-        }
+        const auto bcNames = boundaryZoneNames(config_, writeTemperatureBoundaryIds);
 
         // 建立name→ID映射(1-based)
         std::map<std::string, int> setToId;
@@ -129,9 +123,7 @@ void ResultWriter::writeToDisk(const SF::Field& field,
         std::vector<int> uMask((size_t)field.TotalSize(), 0);
         std::vector<int> pMask((size_t)field.TotalSize(), 0);
         std::vector<int> tMask((size_t)field.TotalSize(), 0);
-        for (const auto& bc : config_.densityBoundary) markSetId(rhoMask, bc.name);
-        for (const auto& bc : config_.velocityBoundary) markSetId(uMask, bc.name);
-        for (const auto& bc : config_.pressureBoundary) markSetId(pMask, bc.name);
+        markFlowBoundaryIds(config_, markSetId, rhoMask, uMask, pMask);
         if (writeTemperatureBoundaryIds) {
             for (const auto& bc : config_.temperatureBoundary) {
                 markSetId(tMask, bc.name);
@@ -157,7 +149,9 @@ void ResultWriter::writeToDisk(const SF::Field& field,
         out << "        <!-- BC_ID legend: 0=interior/internal-shared/unconfigured";
         for (size_t sid = 0; sid < bcNames.size(); ++sid)
             out << ", " << (sid + 1) << "=" << bcNames[sid];
-        out << "; variable BC_ID arrays use the same legend and follow per-variable boundaryField order on overlaps -->\n";
+        out << "; variable BC_ID arrays use the same legend and follow per-variable boundaryField order on overlaps";
+        if (!config_.prescribedStateBoundaries.empty()) out << ", with prescribed states marked last";
+        out << " -->\n";
     }
 
     for (const auto& array : extraScalars) {

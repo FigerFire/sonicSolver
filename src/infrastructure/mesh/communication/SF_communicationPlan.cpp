@@ -8,6 +8,7 @@
 #include "SF_communicationPlan.h"
 #include "SF_MultiBlockMesh.h"
 #include "core/field/SF_field.h"
+#include "core/mesh/SF_meshBoundaryGeometry.h"
 #include "methods/numerics/structured/SF_structured.h"
 #include "core/interfaces/SF_log.h"
 
@@ -1273,31 +1274,6 @@ int coordinateForAxis(int i, int j, int k, int axis) {
     return k;
 }
 
-int configuredBoundaryAxis(const Field& f,
-                           const std::vector<int>& indices) {
-    std::vector<int> candidates;
-    int ng = f.NG();
-    for (int axis = 0; axis < 3; ++axis) {
-        bool allOnBoundary = true;
-        int nPhysical = 0;
-        int lo = ng;
-        int hi = ng + axisSize(f, axis) - 1;
-        for (int idx : indices) {
-            int i, j, k;
-            f.getIJK(idx, i, j, k);
-            if (!isPhysicalPoint(f, i, j, k)) continue;
-            ++nPhysical;
-            int c = coordinateForAxis(i, j, k, axis);
-            if (c != lo && c != hi) {
-                allOnBoundary = false;
-                break;
-            }
-        }
-        if (nPhysical > 0 && allOnBoundary) candidates.push_back(axis);
-    }
-    return candidates.size() == 1 ? candidates.front() : -1;
-}
-
 std::unordered_set<int> configuredPhysicalBoundaryGhosts(
         const Field& f,
         const std::vector<std::string>& names) {
@@ -1306,7 +1282,7 @@ std::unordered_set<int> configuredPhysicalBoundaryGhosts(
     for (const std::string& name : names) {
         auto it = sets.find(name);
         if (it == sets.end()) continue;
-        int axis = configuredBoundaryAxis(f, it->second);
+        const int axis = StructuredMesh::BoundaryGeometry::structuredBoundaryAxis(f,it->second);
         if (axis < 0) continue;
 
         for (int idx : it->second) {
@@ -2054,19 +2030,21 @@ bool buildHaloExchangePlan(std::vector<MeshBlockField>& blocks,
         return false;
     }
     plan.tolerance = options.tolerance;
-    plan.haloWidth = options.requiredHaloWidth;
+    plan.halo = options.halo;
+    // 源区盒式支撑由持有者直接覆盖。普通映射只处理相邻块的实际轴向需求与共享面标号。
+    const int direct=plan.halo.direct();
 
-    if (plan.haloWidth <= 0) {
+    if (options.halo.axial<0 || options.halo.box<0 || direct<=0) {
         broadcast("Fatal: ",
                   "numerics-required halo width must be positive.");
         return false;
     }
     for (size_t b = 0; b < blocks.size(); ++b) {
         blocks[b].field.clearCommunicationHaloMask();
-        if (plan.haloWidth > blocks[b].field.NG()) {
+        if (plan.halo.storage() > blocks[b].field.NG()) {
             broadcast(
                 "Fatal: ",
-                "numerics requires " + std::to_string(plan.haloWidth)
+                "numerics requires " + std::to_string(plan.halo.storage())
                 + " halo layers but patch " + std::to_string(b)
                 + " allocated only "
                 + std::to_string(blocks[b].field.NG()) + ".");
@@ -2083,7 +2061,7 @@ bool buildHaloExchangePlan(std::vector<MeshBlockField>& blocks,
     }
     ConformalGhostMap conformalGhosts;
     if (!buildConformalGhostMap(
-            blocks, conformalGhosts, plan, plan.haloWidth)) {
+            blocks, conformalGhosts, plan, direct)) {
         return false;
     }
 
@@ -2109,7 +2087,7 @@ bool buildHaloExchangePlan(std::vector<MeshBlockField>& blocks,
                     if (!isGhostPoint(f, i, j, k)) continue;
                     int ownerIndex = f.getIdx(i, j, k);
                     const int ghostLayer = activeGhostLayer(f, i, j, k);
-                    if (ghostLayer == 0 || ghostLayer > plan.haloWidth) {
+                    if (ghostLayer == 0 || ghostLayer > direct) {
                         continue;
                     }
                     if (physicalGhostIds.count(ownerIndex) != 0) continue;
@@ -2236,7 +2214,7 @@ bool buildHaloExchangePlan(std::vector<MeshBlockField>& blocks,
         << ", physicalSync=" << plan.synchronizedPhysicalPoints
         << ", fluxSync=" << plan.synchronizedInterfaceFluxes
         << ", unmappedGhost=" << plan.unmappedGhostCells
-        << ", haloWidth=" << plan.haloWidth
+        << ", haloWidth=" << plan.halo.storage() << ", directLayers=" << direct << ", boxLayers=" << options.halo.box
         << ", tolerance="
         << plan.tolerance;
     broadcast("haloExchange preprocess: ", msg.str());

@@ -2,6 +2,9 @@
 
 /// @file SF_resultWriter.h
 /// @brief 求解结果输出会话，独立于 case 解析器。
+///
+/// @par 接口约定
+/// 输出路径、字段描述和可读数据由写出端接收，分片文件与集合索引保留同一步的信息。写出仅采样当前状态。
 
 #include "SF_valueTypes.h"
 
@@ -26,6 +29,8 @@ struct ResultWriterConfig {
     std::vector<BCSetting<double>> pressureBoundary;
     std::vector<BCSetting<double>> temperatureBoundary;
     bool ibmOutputEnabled = false;
+    /// 联立给定 ρ、U、p 的端面名，仅供 BC_ID 标记，不复制边界状态或重算边界值。
+    std::vector<std::string> prescribedStateBoundaries;
 };
 
 /// @brief VTK/VTU/VTM/PVD 求解结果输出器。
@@ -78,6 +83,7 @@ public:
     void saveStep(const Field&,int step,double physicalTime,const std::vector<ScalarField>&,int blockId=-1);
     void savePiecesStep(const std::vector<FieldPiece>&,int step,double physicalTime);
     void save(const Field& field, int step);
+    /// @brief 按调用方提交的时刻 [s] 写帧。所有 double time 重载共用可往返文件名，按 PVD 的 file 查找。
     void save(const Field& field, double time);
     void save(const Field& field, int step, int blockId);
     void save(const Field& field, double time, int blockId);

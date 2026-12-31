@@ -3,6 +3,8 @@
 
 #include "SF_systemValidator.h"
 #include "SF_solvePlan.h"
+#include "SF_executionContract.h"
+#include "core/system/SF_operationIds.h"
 
 #include <set>
 #include <stdexcept>
@@ -25,11 +27,7 @@ void validateComposition(const RawEquationSystem& raw) {
             throw std::runtime_error(
                 "Raw equation system has an invalid/duplicate unknown.");
         }
-        if (unknown.id == "pPrime") {
-            throw std::runtime_error(
-                "Raw equation system contains algorithmic pressure-correction "
-                "workspace 'pPrime'.");
-        }
+
     }
 }
 
@@ -84,28 +82,80 @@ void validateTransformations(const ResolvedSimulationSystem& system) {
     }
 }
 
-void validatePlanNode(const SolvePlanNode& node) {
+void validateStageStorage(const StateRegistry& state,const CompiledExecutionProgram& program,
+                          const SolvePlanNode& node) {
+    if(node.kind==PlanNodeKind::StageLoop) {
+        std::set<OpId> stageOperations;
+        const auto collect=[&](const auto& self,const SolvePlanNode& item)->void {
+            if(!item.operation.empty())stageOperations.insert(item.operation);
+            for(const auto& child:item.children)if(child.kind!=PlanNodeKind::StageLoop)self(self,child);
+        };
+        collect(collect,node);
+        std::vector<const TemporalParticipant*> participants;
+        std::set<std::string> publications;
+        for(const auto& participant:program.temporalParticipants)if(stageOperations.count(participant.rhs)) {
+            for(const auto& other:participants) {
+                if(other->rhs==participant.rhs || other->advance==participant.advance)
+                    throw std::runtime_error("Duplicate stage RHS/advance ownership in scope "+node.id+": "+participant.identity+" and "+other->identity);
+                for(const auto& a:participant.targets)for(const auto& b:other->targets) {
+                    const auto& x=state.at(a);const auto& y=state.at(b);
+                    if(x.storageBinding==y.storageBinding && !x.storageKey.empty() && x.storageKey==y.storageKey
+                        && x.location==y.location && x.componentOffset<y.componentOffset+y.components
+                        && y.componentOffset<x.componentOffset+x.components)
+                        throw std::runtime_error("Overlapping temporal STATE writers in scope "+node.id+": "+a+" and "+b+" storage="+x.storageKey);
+                }
+            }
+            for(const auto& output:participant.stageProvides)if(!publications.insert(output).second)
+                throw std::runtime_error("Duplicate stage resource publication in scope "+node.id+": "+output);
+            participants.push_back(&participant);
+        }
+    }
+    for(const auto& child:node.children)validateStageStorage(state,program,child);
+}
+
+void validatePlanNode(const SolvePlanNode& node,const ResolvedSimulationSystem& system,
+                      int& commits,bool repeated=false,const std::string& path="root") {
     if (node.id.empty()) {
-        throw std::runtime_error("Compiled solve plan contains an unnamed node.");
+        throw std::runtime_error("Unnamed plan node at "+path+" children="+std::to_string(node.children.size())+" name="+node.name+" operation="+node.operation+" owner="+node.provider+" occurrence="+node.occurrence);
     }
     if (node.children.empty() && node.operation.empty()) {
         throw std::runtime_error(
             "Compiled solve-plan leaf '"+node.id
             +"' has no explicit runtime operation ID.");
     }
-    for (const auto& child : node.children) validatePlanNode(child);
+    if(node.repetitions<1 || (node.children.empty() && node.repetitions!=1))
+        throw std::runtime_error("Invalid compiled repetition count at "+node.id);
+    if(node.kind==PlanNodeKind::StageLoop && node.repetitions!=system.timeRecipe.stageCount())
+        throw std::runtime_error("Stage count disagrees with selected time recipe at "+node.id);
+    repeated=repeated || node.repetitions>1 || node.kind==PlanNodeKind::StageLoop
+        || (node.checkAtEntry && node.minimumIterations==0);
+    if(node.operation==OpIds::TimeCommit && (++commits>1 || repeated))
+        throw std::runtime_error("Physical clock commit must occur once outside repeated or optional scopes: "+node.id);
+    if(!node.operation.empty()) {
+        const auto& bindings=system.runtime.operationBindings;
+        const auto binding=std::find_if(bindings.begin(),bindings.end(),
+            [&](const auto& item){return item.operation==node.operation;});
+        if(binding!=bindings.end() && binding->status==BindingStatus::Resolved
+            && (node.provider.empty() || node.provider!=binding->provider))
+            throw std::runtime_error("Compiled operation ownership disagrees with its runtime binding: "+node.operation);
+    }
+    for(std::size_t i=0;i<node.children.size();++i)
+        validatePlanNode(node.children[i],system,commits,repeated,path+"/"+node.id+"["+std::to_string(i)+"]");
 }
 
 } // namespace
 
 void validate(const ResolvedSimulationSystem& system) {
-    if (system.coupling.status==CouplingStatus::Invalid)
-        throw std::runtime_error("Invalid explicitly selected coupling preset: "+system.coupling.reason);
     validateComposition(system.rawSystem);
     validateTransformations(system);
-    validatePlanNode(system.solvePlan.root);
+    if(system.timeRecipe.id()!=system.numericalSystem.time.recipe.id())
+        throw std::runtime_error("Compiled stage coefficients disagree with the selected time recipe.");
+    int commits=0;
+    validatePlanNode(system.solvePlan.root,system,commits);
     const auto& executable = system.executableSystem;
     validateCompiledEquations(executable);
+    validateStageStorage(executable.state,system.solvePlan.compiledProgram,system.solvePlan.root);
+    validateMathematicalCoverage(executable,system.solvePlan,system.runtime.report.status==RuntimeStatus::Runnable);
     std::set<std::string> providers;
     for (const auto& provider : system.runtime.providerRequirements) {
         if (provider.id.empty() || provider.responsibility.empty()
@@ -122,15 +172,22 @@ void validate(const ResolvedSimulationSystem& system) {
                 "Resolved system has an invalid/duplicate runtime-service requirement.");
         }
     }
-    const bool hasEulerianProvider =
-        providers.count("flow.eulerian-pressure") != 0;
-    const bool hasConservativeProvider =
-        providers.count("flow.conservative") != 0;
-    const bool hasPressureProvider=providers.count("flow.pressure-operators")!=0;
-    if ((int)hasEulerianProvider+(int)hasConservativeProvider+(int)hasPressureProvider>1
-        || (providers.count("flow.rhie-chow") && !hasPressureProvider)) {
-        throw std::runtime_error(
-            "Resolved system cannot bind two flow operation provider groups.");
+    const int packed=requiredPackedComponents(executable.state,system.solvePlan.compiledProgram,"conservative");
+    const auto* pressure=requiredPressureInputs(programOf(system));
+    const auto* phase=requiredPhaseInputs(programOf(system));
+    // Phase and single-field storage/publication contracts are not composable yet.
+    // Ordinary packed/named/closure composition is checked by actual operations
+    // and STATE lifetimes, not by how many provider names are present.
+    if (phase && (packed || pressure))
+        throw std::runtime_error("Unsupported resource assembly: phase old-time/shared-pressure layout cannot yet share the single-field packed or pressure-correction workspace and clock binding.");
+    if (pressure && packed)
+        throw std::runtime_error("Unsupported resource assembly: constant-density U/p correction storage and packed conservative storage require distinct, not yet composable pressure publication bindings.");
+    for(const auto& binding:system.runtime.operationBindings) {
+        if(binding.status!=BindingStatus::Resolved || binding.provider!="flow.rhie-chow")continue;
+        if(binding.operation==OpIds::FaceFluxPredict && !programOf(system).numerics.facePrediction)
+            throw std::runtime_error("Face prediction lacks its compiled surfaceFlux resource/response contract");
+        if(binding.operation==OpIds::FluxCorrect && !pressure)
+            throw std::runtime_error("Flux correction lacks its pressure-correction resource contract; prediction alone does not supply it");
     }
     std::set<OpId> resolvedBindings;
     std::set<OpId> missingBindings;
@@ -165,17 +222,6 @@ void validate(const ResolvedSimulationSystem& system) {
                 "Plan operation '"+id+"' has no provider resolution result.");
         }
     }
-    const auto validateOwners=[&](const auto& self,const SolvePlanNode& node)->void {
-        if (!node.operation.empty()) {
-            const auto binding=std::find_if(system.runtime.operationBindings.begin(),system.runtime.operationBindings.end(),
-                [&](const auto& item) { return item.operation==node.operation; });
-            if (binding!=system.runtime.operationBindings.end() && binding->status==BindingStatus::Resolved
-                && (node.provider.empty() || node.provider!=binding->provider))
-                throw std::runtime_error("Compiled operation ownership disagrees with its runtime binding: "+node.operation);
-        }
-        for (const auto& child:node.children) self(self,child);
-    };
-    validateOwners(validateOwners,system.solvePlan.root);
     if (std::set<OpId>(system.runtime.report.missingOperations.begin(),
                        system.runtime.report.missingOperations.end())
             != missingBindings
@@ -208,40 +254,6 @@ void validate(const ResolvedSimulationSystem& system) {
                 "Resolved system has an invalid multiplier constraint.");
         }
     }
-    std::set<std::string> blocks;
-    for (const auto& block : system.solvePlan.blocks) {
-        if (block.id.empty() || block.strategy.empty()
-            || !blocks.insert(block.id).second) {
-            throw std::runtime_error(
-                "Resolved system has an invalid/duplicate solve block.");
-        }
-        if (block.strategyKind == FDM::SolveStrategyKind::AlgebraicUpdate) {
-            throw std::runtime_error(
-                "Solve block '"+block.id
-                +"' has no executable typed solve strategy.");
-        }
-        for (const auto& equation : block.equations) {
-            if (equations.find(equation) == equations.end()) {
-                throw std::runtime_error(
-                    "Solve block '"+block.id
-                    +"' references undeclared equation '"+equation+"'.");
-            }
-        }
-        for (const auto& constraint : block.constraints) {
-            if (constraints.find(constraint) == constraints.end()) {
-                throw std::runtime_error(
-                    "Solve block '"+block.id
-                    +"' references undeclared constraint '"+constraint+"'.");
-            }
-        }
-        for (const auto& unknown : block.unknowns) {
-            if (unknowns.find(unknown) == unknowns.end()) {
-                throw std::runtime_error(
-                    "Solve block '"+block.id
-                    +"' references undeclared unknown '"+unknown+"'.");
-            }
-        }
-    }
     for (const auto& call:system.solvePlan.compiledProgram.steps) {
         (void)executable.registry.at(call.source.equation);
         if (call.target.resources.empty())
@@ -260,19 +272,11 @@ void validate(const ResolvedSimulationSystem& system) {
             throw std::runtime_error(
                 "Resolved system repeats capability '"+requirement.name+"'.");
         }
-        if (requirement.required && !requirement.available) {
-            throw std::runtime_error(
-                "Resolved system requires unavailable capability '"
+        // 缺少后端是可说明的能力缺口。只在报告漏掉阻断条件时判定编译结果自相矛盾。
+        if (requirement.required && !requirement.available
+            && (system.runtime.report.status==RuntimeStatus::Runnable || system.runtime.report.reason.empty()))
+            throw std::runtime_error("Runtime report omits unavailable capability '"
                 +requirement.name+"': "+requirement.detail+".");
-        }
-        if (!requirement.available
-            && system.runtime.report.status == RuntimeStatus::Runnable) {
-            // 不允许 "input says A / compiled says B / runtime silently runs C"：
-            // 任何 unavailable capability 都必须让系统不可执行。
-            throw std::runtime_error(
-                "Resolved system is reported Runnable while capability '"
-                +requirement.name+"' is unavailable: "+requirement.detail+".");
-        }
     }
     std::set<std::string> workspaces;
     for (const auto& workspace : system.runtime.workspaceRequirements) {

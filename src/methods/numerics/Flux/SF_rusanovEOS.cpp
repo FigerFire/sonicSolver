@@ -1,5 +1,5 @@
 /// @file SF_rusanovEOS.cpp
-/// @brief 可压缩通量或 Riemann 数值格式实现。
+/// @brief 由活动状态模型闭合压力及声速，构造 Rusanov 面通量并估算稳定步长。
 
 #include "SF_rusanovEOS.h"
 #include "SF_canonicalFace.h"
@@ -104,12 +104,12 @@ void div(Field& field, FluxField& fluxField, Residual& residual,
     direction(Math::XI);
     direction(Math::ETA);
     direction(Math::ZETA);
-    Math::assembleConvectiveFluxResidual(field, fluxField, residual);
+    Math::assembleFaceFluxResidual(field, fluxField, residual);
 }
 
 double deltaT(const Field& field,
               const Physics::FluidStateModel::Model& equations,
-              double cfl) {
+              double cfl, double viscousCv, const FDM::ITransportModel* transport,double diffusionRate) {
     if (field.NVar() != equations.variableCount()
         || !std::isfinite(cfl) || cfl <= 0.0)
         throw std::runtime_error("EOS-aware deltaT received invalid input.");
@@ -127,16 +127,42 @@ double deltaT(const Field& field,
         const double uz = std::abs(state.velocity[0]*field.ZeX(i,j,k)
                                  + state.velocity[1]*field.ZeY(i,j,k)
                                  + state.velocity[2]*field.ZeZ(i,j,k));
+        const int wall=std::abs(field.slipWallNormal(i,j,k));
+        const auto inverseWidth=[&](int axis) {return wall==axis+1?2.:1.;};
         double spectralRadius = 0.0;
         if (Math::isDirectionActive(Math::XI))
-            spectralRadius += ux + state.soundSpeed*Math::vecMag(
-                field.XiX(i,j,k), field.XiY(i,j,k), field.XiZ(i,j,k));
+            spectralRadius += inverseWidth(0)*(ux + state.soundSpeed*Math::vecMag(
+                field.XiX(i,j,k), field.XiY(i,j,k), field.XiZ(i,j,k)));
         if (Math::isDirectionActive(Math::ETA))
-            spectralRadius += ue + state.soundSpeed*Math::vecMag(
-                field.EtX(i,j,k), field.EtY(i,j,k), field.EtZ(i,j,k));
+            spectralRadius += inverseWidth(1)*(ue + state.soundSpeed*Math::vecMag(
+                field.EtX(i,j,k), field.EtY(i,j,k), field.EtZ(i,j,k)));
         if (Math::isDirectionActive(Math::ZETA))
-            spectralRadius += uz + state.soundSpeed*Math::vecMag(
-                field.ZeX(i,j,k), field.ZeY(i,j,k), field.ZeZ(i,j,k));
+            spectralRadius += inverseWidth(2)*(uz + state.soundSpeed*Math::vecMag(
+                field.ZeX(i,j,k), field.ZeY(i,j,k), field.ZeZ(i,j,k)));
+        if (viscousCv!=0.0) {
+            if (!(viscousCv>0 && state.density>0 && state.dynamicViscosity>=0
+                  && state.thermalConductivity>0) || !std::isfinite(viscousCv)
+                  || !std::isfinite(state.thermalConductivity))
+                throw std::runtime_error("Invalid transport data for explicit viscous CFL.");
+            // Longitudinal momentum and internal energy share the larger rate.
+            const double mu=transport?transport->dynamicViscosity(field,i,j,k,state.dynamicViscosity)
+                                     :state.dynamicViscosity;
+            if(!std::isfinite(mu) || mu<0)throw std::runtime_error("Invalid effective viscosity in CFL estimate");
+            const double kappa=transport?transport->thermalConductivity(field,i,j,k,state.thermalConductivity)
+                                        :state.thermalConductivity;
+            if(!std::isfinite(kappa) || !(kappa>0.))
+                throw std::runtime_error("Invalid effective conductivity in CFL estimate");
+            const double diffusivity=std::max(4.0*mu/3.0,kappa/viscousCv)/state.density;
+            const auto square=[](double x){return x*x;};
+            double metric=0;
+            if(Math::isDirectionActive(Math::XI)) metric+=square(inverseWidth(0)*Math::vecMag(
+                field.XiX(i,j,k),field.XiY(i,j,k),field.XiZ(i,j,k)));
+            if(Math::isDirectionActive(Math::ETA)) metric+=square(inverseWidth(1)*Math::vecMag(
+                field.EtX(i,j,k),field.EtY(i,j,k),field.EtZ(i,j,k)));
+            if(Math::isDirectionActive(Math::ZETA)) metric+=square(inverseWidth(2)*Math::vecMag(
+                field.ZeX(i,j,k),field.ZeY(i,j,k),field.ZeZ(i,j,k)));
+            spectralRadius+=diffusionRate*diffusivity*metric;
+        }
         if (!std::isfinite(spectralRadius) || spectralRadius <= 0.0)
             throw std::runtime_error("EOS-aware deltaT found zero/invalid spectral radius.");
         result = std::min(result, cfl/spectralRadius);

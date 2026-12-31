@@ -1,64 +1,27 @@
-/*--------------Sonic Fluid-------------------*/
-/*---------copyright by Li Pengfei------------*/
-/*----------code by LPF, 2026.03.23-----------*/
-
 #pragma once
 
 /// @file SF_lowOrder.h
-/// @brief IBM近壁WENO模板不可用时的一阶低阶面通量。
-///
-/// 低阶通量不是用户层的主体格式，而是一个显式命名的局部回退模块。
-/// 当WENO模板碰到IBM_GHOST_CELL/SOLID_CELL时，求解器不能继续跨固体区域
-/// 做高阶重构，此时使用本模块的一阶左右状态面通量闭合该面。
+/// @brief 使用相邻守恒状态及已绑定的可选流体支撑计算近壁面通量。
 
-#include "SF_field.h"
 #include "SF_face.h"
 #include "SF_config.h"
 
-namespace SF {
-namespace Flux {
-namespace LowOrderFlux {
+namespace SF::Physics::FluidStateModel { class Model; }
 
-/// @brief 近IBM回退通量类型。
-enum class Method {
-    /// @brief 一阶左右常值 + Roe Riemann通量。
-    FirstOrderRoe,
-    /// @brief 一阶左右常值 + Lax-Friedrichs通量分裂。
-    FirstOrderLaxFriedrichs,
-    /// @brief 一阶左右常值 + Steger-Warming通量分裂。
-    FirstOrderStegerWarming,
-    /// @brief 一阶左右常值 + FluidStateModel-aware Rusanov 通量。
-    FirstOrderRusanov
-};
+namespace SF::Flux::LowOrderFlux {
 
-/// @brief 从用户通量方法映射到近IBM低阶回退方法。
-/// @param method 用户配置的主体flux方法。
-/// @return 对应的低阶回退方法；Lax-Wendroff近壁默认回退到Roe。
-Method fallbackFor(FDM::FluxSplitter method);
-
-/// @brief 计算一个一阶低阶面通量。
-/// @param qL 左侧守恒状态。
-/// @param qR 右侧守恒状态。
-/// @param normal 面单位法向，方向从左侧指向右侧。
-/// @param method 低阶回退通量类型。
-/// @param flux 输出未乘面积的法向数值通量。
-void flux(const double qL[5], const double qR[5],
-          const double normal[3],
-          Method method,
-          double flux[5],
-          double gamma = 1.4);
-
-/// @brief 计算指定面的一阶低阶通量并写入Field残差数组。
-/// @param field 结构网格场。
-/// @param i 面左侧单元的i索引。
-/// @param j 面左侧单元的j索引。
-/// @param k 面左侧单元的k索引。
-/// @param d 面所属的计算坐标方向。
-/// @param method 低阶回退通量类型。
+/// @brief 根据已选 near-wall 数值方法和可用支撑写入一个有向面。
+/// @param[in,out] fluxField 接收该方向该面经过度量投影的守恒通量。
+/// @param[in] field 提供几何及当前已准备的节点守恒态。
+/// @param[in] i,j,k 面的 lower 端点。
+/// @param[in] direction 从 lower 指向相邻 upper 的计算方向。
+/// @param[in] method 实际绑定的两态通量方法。
+/// @param[in] gamma 理想气体通量核使用的比热比。
+/// @param[in] thermodynamics Rusanov 核使用的活动状态模型。
+/// @param[in] upstream,downstream 分别允许读取额外偏移 −1、+2 的流体供体；两者均关闭时直接使用相邻两态。
 void storeFaceFlux(FluxField& fluxField, Field& field, int i, int j, int k,
-                   Math::Dir d, Method method,
-                   double gamma = 1.4);
+                   Math::Dir direction, FDM::FluxSplitter method, double gamma,
+                   const Physics::FluidStateModel::Model& thermodynamics,
+                   bool upstream, bool downstream);
 
-} // namespace LowOrderFlux
-} // namespace Flux
-} // namespace SF
+} // namespace SF::Flux::LowOrderFlux

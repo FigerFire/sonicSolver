@@ -22,8 +22,9 @@ struct GeometryStorage {
     std::vector<double> wallDistance;
     std::vector<double> canonicalFaceMetrics;
     std::vector<unsigned char> canonicalFaceMetricMask;
-    /// @brief canonical face 仅允许唯一 owner 计算数值通量。
-    std::vector<unsigned char> canonicalFaceOwnerMask;
+    /// @brief 分区前的度量覆盖所有面。是否进入共享面通信表由拓扑单独确定。
+    enum class FaceRole : unsigned char { Local, Owner, Replica };
+    std::vector<FaceRole> faceRoles;
 };
 
 /// @brief 物理边界集合、求解 mask 和通信分类元数据。
@@ -32,6 +33,8 @@ struct BoundaryMetadata {
     std::map<std::string, BCType> faceMarkers;
     std::vector<int> cellType;
     std::vector<unsigned char> solverMask;
+    /// Signed Cartesian outward direction, encoded as ±(axis+1). Zero is not an integrated slip node.
+    std::vector<signed char> slipWallNormals;
     std::vector<unsigned char> communicationHaloMask;
     /// @brief interior 点对应的全局 Eulerian 自由度；ghost 默认为 -1。
     std::vector<int> globalDofId;

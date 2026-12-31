@@ -1,7 +1,7 @@
 #include "infrastructure/io/mesh/SF_meshParameters.h"
 #include "infrastructure/mesh/createMesh/SF_meshGen.h"
 /// @file SF_editor.cpp
-/// @brief GUI 几何编辑与参数面板实现。
+/// @brief 通过 GUI 操作编辑项目中的几何参数。
 
 #include "SF_editor.h"
 

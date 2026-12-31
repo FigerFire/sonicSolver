@@ -12,11 +12,15 @@
 /// 1. Solver Algorithm 只依赖一个小接口 `ITransportModel`
 /// 2. RAS / LES / DNS 具体公式留在各自子目录
 /// 3. 湍流标量状态独立于 `SF::Field`，避免污染主守恒变量存储
+///
+/// @par 接口约定
+/// 区分输运的未知量、模型闭合出的涡黏度和向已有方程提供的系数。模型选中一种闭合关系以后，仍需相应的状态和执行位置。
 
 #include "SF_field.h"
 #include "SF_config.h"
 #include "core/interfaces/SF_transportModel.h"
 #include "core/state/SF_distributedField.h"
+#include "core/system/SF_stateViews.h"
 
 #include <memory>
 #include <string>
@@ -189,10 +193,6 @@ public:
         throw std::runtime_error("Selected model has no once-step transport closure.");
     }
 
-    virtual FDM::TransportStageCoefficients stageCoefficients(const Field&,const FDM::TransportStageSamples&,
-        const FDM::TurbulenceConfig&,int,int,int) const {
-        throw std::runtime_error("Selected turbulence model has no stage closure.");
-    }
     /// @brief 读取当前单元的湍流附加动力粘度。
     /// @param flow 主流场。
     /// @param state 湍流标量存储。
@@ -211,12 +211,14 @@ public:
 class Manager final : public FDM::ITransportModel {
 public:
     /// @brief 从强类型配置构造管理器。
+    /// @param[in] wall 可选的浸入壁面湍流边界端口，由调用者持有。
     /// @param config 湍流配置值对象。
-    explicit Manager(FDM::TurbulenceConfig config,const FDM::IImmersedTurbulenceBoundary* wall=nullptr);
+    /// @param[in] feedback 由实际牛顿通量公式编译的牵引与热反馈。模型持有系数副本，不在单元循环重读选项。
+    Manager(FDM::TurbulenceConfig config,FDM::EddyTransport feedback,const FDM::IImmersedTurbulenceBoundary* wall=nullptr);
 
     /// @brief 根据配置创建模型及原数组初值；随后由 solver 初始化 BC/闭合。
     /// @param field 主流场。
-    /// @return 成功创建有效模型时返回true。
+    /// @return 成功创建并初始化与声明相同的模型时返回 true，未启用时返回 false。家族与模型冲突会报错。
     bool initialize(const Field& field);
 
     /// @brief 当前是否真的启用了某个湍流模型。
@@ -242,20 +244,21 @@ public:
     /// @param j j方向索引。
     /// @param k k方向索引。
     /// @param laminarMu 基础层流动力粘度。
-    /// @return `laminarMu + mu_t`。
+    /// @return 应力反馈启用时为 `laminarMu + mu_t`，否则只保留原系数。
     double dynamicViscosity(const Field& field,
                             int i, int j, int k,
                             double laminarMu) const override;
+    /// @brief 同一 μ_t 发布的湍流热导率，κ_eff=κ+μ_t c_p/Pr_t [W/(m K)]。仅在 WHAT 有热反馈时读取。
+    double thermalConductivity(const Field&,int,int,int,double molecular) const override;
     std::vector<std::string> stageScalarTargets() const override;
-    FDM::TransportStageCoefficients stageCoefficients(const Field&,const FDM::TransportStageSamples&,int,int,int) const override;
     FDM::ScalarEquationData stageScalarData(const Field&,const std::string&) const override;
-    void publishStageViscosity(const Field&,const std::vector<double>&) override;
     std::vector<std::string> distributedReadFields() const override;
     std::vector<std::string> distributedWriteFields() const override;
     int distributedHaloDepth() const override;
     /// @brief Publish non-owning views of the existing Manager arrays; no second storage.
     void registerDistributed(State::DistributedFieldRegistry& registry,
-                             int blockId, Field& geometry);
+                             int blockId,Field& geometry,const std::vector<System::FieldPublication>& publications);
+    bool hasStageViscosityPublication() const override { return stageViscosity_; }
 
     /// @brief 只读访问湍流标量场，用于诊断和VTK输出。
     /// @return 当前模型自管的 k / epsilon / omega / mu_t 标量缓存。
@@ -263,7 +266,12 @@ public:
     ScalarFields& scalarFields() { return state_; }
 
 private:
-    bool stageClosurePublished_=false;
+    /// @brief 读取实际 mu_t backing 的发布代次，不由闭合执行器注入模型状态。
+    std::function<bool()> viscosityPublished_;
+    /// 既有单元或已准备分区副本的 μ_t [Pa s]，物理域外按相同边界延拓。读取不会触发求解。
+    double eddyAt(const Field&,int,int,int) const;
+    FDM::EddyTransport feedback_;
+    bool stageViscosity_=false;
     const FDM::IImmersedTurbulenceBoundary* wall_;
     FDM::TurbulenceConfig config_;
     ScalarFields state_;
@@ -300,7 +308,7 @@ double strainRateMagnitude(const Field& flow, int i, int j, int k);
 /// @param j j方向索引。
 /// @param k k方向索引。
 /// @param filterScale 额外尺度倍率。
-/// @return 近似网格滤波尺度。
+/// @return filterScale * cbrt(1/|J|) [m]。尺度非正、非有限或逆雅可比退化时报告错误。
 double characteristicFilterWidth(const Field& flow,
                                  int i, int j, int k,
                                  double filterScale);

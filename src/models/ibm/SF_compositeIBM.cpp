@@ -437,48 +437,8 @@ bool CompositeIB::setupLocalPatches(
                 field, blockGeometries_[(size_t)patchId], config_)) {
             broadcast("Fatal: ",
                       "IBM local closure preprocessing failed for patch "
-                      + std::to_string(patchId));
+                      + std::to_string(patchId) + ", rank=" + std::to_string(mpiRank));
             return false;
-        }
-        if (config_.ilwEnabled) {
-            const int requestedOrder = config_.requestedTaylorOrder();
-            for (int k = field.NG(); k < field.NG() + field.NZ(); ++k) {
-                for (int j = field.NG(); j < field.NG() + field.NY(); ++j) {
-                    for (int i = field.NG(); i < field.NG() + field.NX(); ++i) {
-                        if (field.CellFlag(i, j, k) != IBM_GHOST_CELL) continue;
-                        const auto& storage =
-                            patchWeights_[(size_t)patchId].ilwStorage();
-                        const size_t cell = (size_t)field.getIdx(i, j, k);
-                        const bool hasPlan = storage.hasPlan(cell);
-                        const IBMILWPointPlan* plan = hasPlan
-                            ? &storage.plan(cell)
-                            : nullptr;
-                        if (plan && plan->maxOrder >= requestedOrder) continue;
-
-                        std::cerr
-                            << "[SF FATAL] MPI IBM ILW preprocessing incomplete"
-                            << ": rank=" << mpiRank
-                            << ", patch=" << patchId
-                            << ", ijk=(" << i << "," << j << "," << k << ")"
-                            << ", xyz=(" << field.X(i, j, k)
-                            << "," << field.Y(i, j, k)
-                            << "," << field.Z(i, j, k) << ")"
-                            << ", requestedTaylorOrder=" << requestedOrder
-                            << ", fluidSamples="
-                            << storage.fluidCount(cell)
-                            << ", normalSamples="
-                            << storage.normalCount(cell)
-                            << ", hasPlan=" << hasPlan
-                            << ", planMaxOrder="
-                            << (plan ? plan->maxOrder : 0)
-                            << ", useT2=" << (plan ? plan->useT2 : false)
-                            << ", higherFits="
-                            << (plan ? plan->higherFits.size() : 0)
-                            << std::endl;
-                        return false;
-                    }
-                }
-            }
         }
         patchReady_[(size_t)patchId] = 1;
         const auto& counts = patchWeights_[(size_t)patchId].counts();

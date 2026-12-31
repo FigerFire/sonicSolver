@@ -2,6 +2,9 @@
 
 /// @file SF_distributedConstraintLayout.h
 /// @brief 将 ConstraintGlobalDof 映射到 owner-only 的连续线性代数行。
+///
+/// @par 接口约定
+/// 分布式方程使用稳定的数学自由度标识，再映射到后端行号。组装或施加 Schur 操作时必须沿用同一编号。
 
 #include "core/interfaces/SF_executionRuntime.h"
 #include "core/model/SF_globalEntityId.h"
