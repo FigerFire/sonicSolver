@@ -23,8 +23,8 @@ tools/
 tools/*
 !tools/check_single_fluid_turbulence.py
 SonicSolver_*
-docs/
 docs/*
+!/docs/four-axis-guide.md
 library/
 
 !test/test_nativeEulerian.cpp
